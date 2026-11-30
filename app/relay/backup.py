@@ -72,15 +72,15 @@ def export(mode='all', agents=None, include_thinking=True, progress=None, cancel
     snapshot = dict(previous)
     scope = project.strip().replace('\\', '/').casefold()
     unchanged = 0
-    secret_sessions, secret_findings = 0, 0
+    finding_sessions, finding_total = 0, 0
     files, items, errors, seen = {}, [], [], set()
     total = 0
 
-    def _record_secrets(hits):
-        nonlocal secret_sessions, secret_findings
+    def _record_findings(hits):
+        nonlocal finding_sessions, finding_total
         if hits:
-            secret_sessions += 1
-            secret_findings += hits
+            finding_sessions += 1
+            finding_total += hits
 
     def add(agent, kind, source):
         nonlocal total, unchanged
@@ -98,7 +98,7 @@ def export(mode='all', agents=None, include_thinking=True, progress=None, cancel
             if redact_secrets:
                 conv = sensitive.redact_conversation(conv)
             else:
-                _record_secrets(sensitive.scan_conversation(conv)['total'])
+                _record_findings(sensitive.scan_conversation(conv)['total'])
             text = render_markdown(conv, include_thinking=include_thinking, lang=lang)
             content = {'conversations/%s/%s.md' % (agent, key): (text.encode('utf-8'), False)}
             item = {'key': key, 'agent': agent, 'title': source.title, 'id': source.id}
@@ -121,7 +121,7 @@ def export(mode='all', agents=None, include_thinking=True, progress=None, cancel
                     for name, (data, _) in native.items()
                     if not name.endswith('.zstd')
                 )
-                _record_secrets(hits)
+                _record_findings(hits)
             content = {'items/%s/%s' % (key, name): data for name, data in native.items()}
             item = {'key': key, 'origin': origin, 'manifest': metadata}
         size = sum(len(data) for data, executable in content.values())
@@ -179,14 +179,14 @@ def export(mode='all', agents=None, include_thinking=True, progress=None, cancel
     key = uuid.uuid4().hex
     manifest = {'kind': READING_KIND if mode == 'markdown' else KIND,
                 'mode': mode, 'created_at': iso(), 'items': items, 'errors': errors}
-    if secret_findings:
-        manifest['secrets'] = {'sessions': secret_sessions, 'total': secret_findings}
+    if finding_total:
+        manifest['findings'] = {'sessions': finding_sessions, 'total': finding_total}
     if parent:
         manifest.update(baseline=parent, snapshot=snapshot)
     result = archive.write_package(archive.storage_root() / 'backups' / (key + '.zip'), manifest, files)
     return {'ok': not errors, 'id': key, 'path': result['path'], 'processed': len(items), 'errors': errors,
             'download': '/api/backup-download?id=' + key, 'unchanged': unchanged,
-            'secrets': {'sessions': secret_sessions, 'total': secret_findings}}
+            'findings': {'sessions': finding_sessions, 'total': finding_total}}
 
 
 def download_path(key):
@@ -293,8 +293,8 @@ def inspect(package):
     health = {'sessions': sessions, 'skills': len(manifest['items']) - sessions,
               'files': len(files), 'bytes': sum(len(data) for data, _ in files.values()),
               'missing': len(errors), 'agents': dict(counts), 'incremental': bool(manifest.get('baseline'))}
-    if isinstance(manifest.get('secrets'), dict):
-        health['secrets'] = manifest['secrets']
+    if isinstance(manifest.get('findings'), dict):
+        health['findings'] = manifest['findings']
     return {'ok': True, 'count': len(manifest['items']), 'mode': manifest['mode'],
             'health': health,
             'projects': sorted(projects), 'skill_agents': sorted(skills), 'errors': manifest.get('errors', [])}
