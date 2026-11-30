@@ -403,3 +403,59 @@ class BackupTests(unittest.TestCase):
         for options in ({'projects': []}, {'conflict': 'overwrite'}, {'unknown': True}):
             with self.assertRaises(ValueError):
                 backup.plan(package, options)
+
+    def test_backup_secret_scan_markdown_redaction_and_list_backups(self):
+        from relay import ir
+        secret = 'ghp_' + 'A1' * 18
+        conv = ir.Conversation(turns=[ir.Turn(ir.USER, [ir.Block.text_block('token=' + secret)])])
+        self.sources['workbuddy'].write(conv, cwd=str(self.project), session_id='secret-id')
+        native_result = backup.export('sessions', ['workbuddy'], redact_secrets=True)
+        self.assertGreaterEqual(native_result['findings']['total'], 1)
+        self.assertEqual(native_result['findings']['unscanned'], 0)
+        _, native_files = archive.read_package(native_result['path'], backup.KIND)
+        self.assertTrue(any(secret.encode('utf-8') in data for data, _ in native_files.values()))
+        self.assertGreaterEqual(backup.inspect(native_result['path'])['health']['findings']['total'], 1)
+        md_result = backup.export('markdown', ['workbuddy'], redact_secrets=True)
+        self.assertEqual(md_result['findings']['total'], 0)
+        _, md_files = archive.read_package(md_result['path'], backup.READING_KIND)
+        self.assertTrue(any(b'[REDACTED:github-token]' in data for data, _ in md_files.values()))
+        self.assertFalse(any(secret.encode('utf-8') in data for data, _ in md_files.values()))
+        with patch.object(session_store, 'collect_session', return_value=(
+            None, {'kind': session_store.KIND, 'agent': 'workbuddy', 'session': {'id': 'z', 'cwd': str(self.project)}},
+            {'session.jsonl.zstd': (b'not-zstd', False)}
+        )):
+            unscanned_res = backup.export('sessions', ['workbuddy'])
+        self.assertGreaterEqual(unscanned_res['findings']['unscanned'], 1)
+        listed = backup.list_backups()
+        self.assertEqual(len(listed), 3)
+        self.assertEqual({row['mode'] for row in listed}, {'sessions', 'markdown'})
+
+    def test_backup_zstd_secret_scan_covers_multiframe_truncated_and_oversized_limits(self):
+        try:
+            import zstandard as zstd
+        except ImportError:
+            self.skipTest('zstandard not installed')
+        secret = 'ghp_' + 'B2' * 18
+        cctx = zstd.ZstdCompressor()
+        multi = cctx.compress(b'line 1\n') + cctx.compress(('token=' + secret + '\n').encode('utf-8'))
+        with patch.object(session_store, 'collect_session', return_value=(
+            None, {'kind': session_store.KIND, 'agent': 'workbuddy', 'session': {'id': 'z1', 'cwd': str(self.project)}},
+            {'session.jsonl.zstd': (multi, False)}
+        )):
+            res = backup.export('sessions', ['workbuddy'])
+        self.assertGreaterEqual(res['findings']['total'], 1)
+        self.assertEqual(res['findings']['unscanned'], 0)
+        truncated = multi[:-5]
+        with patch.object(session_store, 'collect_session', return_value=(
+            None, {'kind': session_store.KIND, 'agent': 'workbuddy', 'session': {'id': 'z2', 'cwd': str(self.project)}},
+            {'session.jsonl.zstd': (truncated, False)}
+        )):
+            trunc_res = backup.export('sessions', ['workbuddy'])
+        self.assertEqual(trunc_res['findings']['unscanned'], 1)
+        bomb = cctx.compress(b'A' * 4096)
+        with patch.object(archive, 'MAX_FILE', 1024), patch.object(session_store, 'collect_session', return_value=(
+            None, {'kind': session_store.KIND, 'agent': 'workbuddy', 'session': {'id': 'z3', 'cwd': str(self.project)}},
+            {'session.jsonl.zstd': (bomb, False)}
+        )):
+            bomb_res = backup.export('sessions', ['workbuddy'])
+        self.assertEqual(bomb_res['findings']['unscanned'], 1)

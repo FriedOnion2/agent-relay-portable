@@ -131,3 +131,24 @@ class SkillStoreTests(unittest.TestCase):
         source = self.fixture()
         with patch.object(archive.Path, "lstat", return_value=SimpleNamespace(st_mode=0o100644, st_file_attributes=0x400)), self.assertRaises(ValueError):
             archive.read_file(source / "SKILL.md")
+
+    def test_preview_restore_reports_file_diffs_and_cross_os_hints(self):
+        source = self.fixture()
+        (source / "scripts/win.bat").write_text("@echo off\r\necho C:\\work\\app\r\n", encoding="utf-8")
+        package = skill_store.store_skill("codex", str(source), self.root / "storage")["path"]
+        target = self.root / "destination"
+        existing = target / "sample-skill"
+        (existing / "scripts").mkdir(parents=True)
+        (existing / "SKILL.md").write_text("---\nname: sample-skill\n---\nOld instructions.\n", encoding="utf-8")
+        (existing / "local-only.txt").write_text("keep", encoding="utf-8")
+        with patch.object(skill_store, "_host_os_name", return_value="posix"):
+            preview = skill_store.preview_restore(package, agent="codex", skills_dir=str(target))
+        self.assertTrue(preview["exists"])
+        self.assertEqual(preview["modified"], ["SKILL.md"])
+        self.assertIn("scripts/run.sh", preview["added"])
+        self.assertEqual(preview["local_only"], ["local-only.txt"])
+        self.assertTrue(any(d["path"] == "SKILL.md" and "-Old instructions." in d["diff"] for d in preview["diffs"]))
+        self.assertTrue(any(".bat" in str(n) for n in preview["notes"]))
+        with patch.object(archive, "is_link", return_value=True):
+            linked = skill_store.preview_restore(package, agent="codex", skills_dir=str(target))
+        self.assertTrue(linked["is_symlink"])

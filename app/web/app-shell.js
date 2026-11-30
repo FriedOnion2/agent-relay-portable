@@ -146,6 +146,7 @@ function bind(){
   $('#skillAgent').onchange=loadSkills;
   $('#storeSkill').onclick=storeSelectedSkill;
   $('#refreshSkillPackages').onclick=refreshSkillPackages;
+  $('#previewSkill').onclick=previewSelectedSkill;
   $('#restoreSkill').onclick=restoreSelectedSkill;
   $('#btnStore').onclick = storeCurrent;
   $('#btnStorage').onclick = ()=>{ showPage('storage'); refreshStorage(); };
@@ -173,6 +174,21 @@ function bind(){
       download('session-agentrelay.json',JSON.stringify(result.session),'application/json;charset=utf-8');
       toast(tr('ui.gemini_session_downloaded'));
     }catch(error){toast(tr('ui.export_failed_error',{error:error.message}),true);}
+  };
+  $('#btnCopyHandoff').onclick=async()=>{
+    const selected=state.current;
+    if(!selected) return;
+    try{
+      const result=await api('/api/chat-handoff', {
+        method:'POST', headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({source:selected.source,id:selected.id,lang})
+      });
+      if(!navigator.clipboard) throw new Error('clipboard');
+      await navigator.clipboard.writeText(result.text);
+      toast(tr('ui.handoff_copied'));
+    }catch(error){
+      toast(error.message==='clipboard'?tr('ui.copy_failed_please_copy_manually'):tr('ui.export_failed_error',{error:error.message}),true);
+    }
   };
   for(const client of ['Claude','Gemini','Chat']){
     const key=client.toLowerCase();
