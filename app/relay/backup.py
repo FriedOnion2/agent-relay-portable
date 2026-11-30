@@ -1,6 +1,5 @@
 """Portable multi-agent backups built from the existing verified native packages."""
 import hashlib
-import io
 import re
 import tempfile
 import uuid
@@ -91,19 +90,23 @@ def export(mode='all', agents=None, include_thinking=True, progress=None, cancel
         except ImportError:
             return '', True
         try:
-            dctx = zstd.ZstdDecompressor(max_window_size=archive.MAX_FILE)
             decoded = bytearray()
-            with dctx.stream_reader(io.BytesIO(data), read_across_frames=True) as reader:
-                while True:
-                    remaining = archive.MAX_FILE - len(decoded) + 1
-                    chunk = reader.read(min(65536, remaining))
-                    if not chunk:
-                        break
-                    decoded.extend(chunk)
-                    if len(decoded) > archive.MAX_FILE:
+            offset = 0
+            while offset < len(data):
+                decoder = zstd.ZstdDecompressor(max_window_size=archive.MAX_FILE).decompressobj()
+                while offset < len(data) and not decoder.eof:
+                    # Cap input slice to 64 bytes so even maximally packed RLE blocks expand to <= 2 MiB per call.
+                    chunk = data[offset:offset + 64]
+                    offset += len(chunk)
+                    out = decoder.decompress(chunk)
+                    if len(decoded) + len(out) > archive.MAX_FILE:
                         return '', True
+                    decoded.extend(out)
+                if not decoder.eof:
+                    return '', True
+                offset -= len(decoder.unused_data)
             return decoded.decode('utf-8', 'ignore'), False
-        except (zstd.ZstdError, ValueError, OSError):
+        except (zstd.ZstdError, ValueError):
             return '', True
 
     def add(agent, kind, source):
