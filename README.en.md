@@ -35,7 +35,7 @@ Different tools store transcripts differently. AgentRelay separates native sessi
 - **Switching coding assistants mid-task without losing context:** take an ongoing Codex debugging session into Claude Code or DSH, or bring a CodeBuddy / Yuanbao design discussion into your local CLI agent after previewing what stays intact.
 - **Moving to a new machine or dual-booting Windows ↔ Ubuntu:** export conversations and Skill folders into a portable ZIP (and incremental deltas afterward), map project paths on the target machine, and restore without overwriting existing sessions.
 - **Building a searchable local knowledge base across tools:** index fragmented chats from multiple desktop/CLI clients into one local SQLite database, filter by source, project, tool, or date, and turn repeated workflows into reviewed Skills.
-- **Offline / air-gapped portability with secret checks:** keep the universal bundle plus `storage/` and `index/` on a removable drive, and scan or redact suspected API keys and passwords (`[REDACTED:kind]`) before migrating or exporting Markdown.
+- **Offline / air-gapped portability with secret checks:** keep the universal bundle plus `storage/` and `index/` on a removable drive; single/batch conversion and Markdown exports (including batch reading archives) can redact suspected API keys and passwords (`[REDACTED:kind]`), while native ZIP backups scan and warn without altering original files and remain unencrypted.
 
 ## Quick start
 

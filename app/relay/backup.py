@@ -72,7 +72,7 @@ def export(mode='all', agents=None, include_thinking=True, progress=None, cancel
     snapshot = dict(previous)
     scope = project.strip().replace('\\', '/').casefold()
     unchanged = 0
-    finding_sessions, finding_total = 0, 0
+    finding_sessions, finding_total, finding_unscanned = 0, 0, 0
     files, items, errors, seen = {}, [], [], set()
     total = 0
 
@@ -82,8 +82,34 @@ def export(mode='all', agents=None, include_thinking=True, progress=None, cancel
             finding_sessions += 1
             finding_total += hits
 
+    def _decode_member_text(name, data):
+        if not name.endswith('.zstd'):
+            return data.decode('utf-8', 'ignore'), False
+        try:
+            import zstandard as zstd
+        except ImportError:
+            return '', True
+        try:
+            decoded = bytearray()
+            offset = 0
+            while offset < len(data):
+                decoder = zstd.ZstdDecompressor(max_window_size=archive.MAX_FILE).decompressobj()
+                while offset < len(data) and not decoder.eof:
+                    chunk = data[offset:offset + 4096]
+                    offset += len(chunk)
+                    out = decoder.decompress(chunk)
+                    if len(decoded) + len(out) > archive.MAX_FILE:
+                        return '', True
+                    decoded.extend(out)
+                if not decoder.eof:
+                    return '', True
+                offset -= len(decoder.unused_data)
+            return decoded.decode('utf-8', 'ignore'), False
+        except (zstd.ZstdError, ValueError):
+            return '', True
+
     def add(agent, kind, source):
-        nonlocal total, unchanged
+        nonlocal total, unchanged, finding_unscanned
         path = source.path if kind == 'session' else source
         # Yuanbao can expose several logical sessions from one JSON file.
         entry = source.id if kind == 'session' and agent == 'yuanbao' else None
@@ -116,11 +142,13 @@ def export(mode='all', agents=None, include_thinking=True, progress=None, cancel
             if baseline:
                 snapshot[entry_key] = stamp
             if kind == 'session':
-                hits = sum(
-                    len(sensitive.scan_text(data.decode('utf-8', 'ignore')))
-                    for name, (data, _) in native.items()
-                    if not name.endswith('.zstd')
-                )
+                hits = 0
+                for name, (data, _) in native.items():
+                    text_data, skipped_scan = _decode_member_text(name, data)
+                    if skipped_scan:
+                        finding_unscanned += 1
+                    elif text_data:
+                        hits += len(sensitive.scan_text(text_data))
                 _record_findings(hits)
             content = {'items/%s/%s' % (key, name): data for name, data in native.items()}
             item = {'key': key, 'origin': origin, 'manifest': metadata}
@@ -179,14 +207,15 @@ def export(mode='all', agents=None, include_thinking=True, progress=None, cancel
     key = uuid.uuid4().hex
     manifest = {'kind': READING_KIND if mode == 'markdown' else KIND,
                 'mode': mode, 'created_at': iso(), 'items': items, 'errors': errors}
-    if finding_total:
-        manifest['findings'] = {'sessions': finding_sessions, 'total': finding_total}
+    findings = {'sessions': finding_sessions, 'total': finding_total, 'unscanned': finding_unscanned}
+    if finding_total or finding_unscanned:
+        manifest['findings'] = findings
     if parent:
         manifest.update(baseline=parent, snapshot=snapshot)
     result = archive.write_package(archive.storage_root() / 'backups' / (key + '.zip'), manifest, files)
     return {'ok': not errors, 'id': key, 'path': result['path'], 'processed': len(items), 'errors': errors,
             'download': '/api/backup-download?id=' + key, 'unchanged': unchanged,
-            'findings': {'sessions': finding_sessions, 'total': finding_total}}
+            'findings': findings}
 
 
 def download_path(key):

@@ -71,6 +71,7 @@ async function exportBackup(mode){
       return [status,tr('msg.backup_exported',{n:result.processed||0}),
         result.unchanged?tr('ui.backup_unchanged',{count:result.unchanged}):'',
         result.findings?.total?tr('ui.backup_secrets_warning',result.findings):'',
+        result.findings?.unscanned?tr('ui.backup_secrets_unscanned',result.findings):'',
         result.path||'',...backupErrors(result.errors)].filter(Boolean).join('\n');
     });
     if(result.download){
@@ -101,6 +102,7 @@ function renderBackupMapping(summary){
       health?tr('ui.backup_health_summary',health):'',
       health?.incremental?tr('ui.backup_delta_restore'):'',
       health?.findings?.total?tr('ui.backup_secrets_warning',health.findings):'',
+      health?.findings?.unscanned?tr('ui.backup_secrets_unscanned',health.findings):'',
       ...backupErrors(summary.errors)].filter(Boolean).join('\n');
   });
 }

@@ -149,3 +149,6 @@ class SkillStoreTests(unittest.TestCase):
         self.assertEqual(preview["local_only"], ["local-only.txt"])
         self.assertTrue(any(d["path"] == "SKILL.md" and "-Old instructions." in d["diff"] for d in preview["diffs"]))
         self.assertTrue(any(".bat" in str(n) for n in preview["notes"]))
+        with patch.object(archive, "is_link", return_value=True):
+            linked = skill_store.preview_restore(package, agent="codex", skills_dir=str(target))
+        self.assertTrue(linked["is_symlink"])

@@ -1165,6 +1165,7 @@
   "ui.handoff_copied": "接力文本已复制到剪贴板。",
   "ui.backup_redact": "阅读文件导出时脱敏密钥",
   "ui.backup_secrets_warning": "提醒：检测到 {sessions} 条会话含疑似敏感信息（共 {total} 处）；原生包未加密，外带请注意存放安全。",
+  "ui.backup_secrets_unscanned": "提醒：另有 {unscanned} 个压缩会话文件未能完成敏感信息扫描；原生包未加密。",
   "ui.preview_skill_diff": "检查差异 / 兼容性",
   "ui.skill_diff_summary": "新增 {added} · 修改 {modified} · 一致 {unchanged} · 仅本机 {local_only}",
   "ui.skill_exists_warning": "目标位置已存在同名目录（不会覆盖）。请核对下方差异，或填写新目录名另存。",

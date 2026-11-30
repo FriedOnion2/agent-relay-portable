@@ -1130,4 +1130,12 @@ test('copy handoff button copies generated text and skill preview renders diff s
   await previewing;
   assert.match(t.el('#skillDiffResult').textContent,/Added 1 · Modified 1/);
   assert.match(t.el('#skillDiffResult').textContent,/\+new/);
+  t.navigator.clipboard=undefined;
+  const copyFail=t.el('#btnCopyHandoff').onclick();
+  t.response(2,{ok:true,text:'handoff'});await copyFail;
+  assert.match(t.el('#toast').children[0].textContent,/Copy failed/);
+  const previewErr=t.el('#previewSkill').onclick();
+  t.response(3,{ok:false,error:'bad skill zip'},400);await previewErr;
+  assert.equal(t.el('#previewSkill').disabled,false);
+  assert.match(t.el('#toast').children[0].textContent,/bad skill zip/);
 });

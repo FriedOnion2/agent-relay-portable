@@ -409,14 +409,23 @@ class BackupTests(unittest.TestCase):
         secret = 'ghp_' + 'A1' * 18
         conv = ir.Conversation(turns=[ir.Turn(ir.USER, [ir.Block.text_block('token=' + secret)])])
         self.sources['workbuddy'].write(conv, cwd=str(self.project), session_id='secret-id')
-        native_result = backup.export('sessions', ['workbuddy'])
+        native_result = backup.export('sessions', ['workbuddy'], redact_secrets=True)
         self.assertGreaterEqual(native_result['findings']['total'], 1)
+        self.assertEqual(native_result['findings']['unscanned'], 0)
+        _, native_files = archive.read_package(native_result['path'], backup.KIND)
+        self.assertTrue(any(secret.encode('utf-8') in data for data, _ in native_files.values()))
         self.assertGreaterEqual(backup.inspect(native_result['path'])['health']['findings']['total'], 1)
         md_result = backup.export('markdown', ['workbuddy'], redact_secrets=True)
         self.assertEqual(md_result['findings']['total'], 0)
         _, md_files = archive.read_package(md_result['path'], backup.READING_KIND)
         self.assertTrue(any(b'[REDACTED:github-token]' in data for data, _ in md_files.values()))
         self.assertFalse(any(secret.encode('utf-8') in data for data, _ in md_files.values()))
+        with patch.object(session_store, 'collect_session', return_value=(
+            None, {'kind': session_store.KIND, 'agent': 'workbuddy', 'session': {'id': 'z', 'cwd': str(self.project)}},
+            {'session.jsonl.zstd': (b'not-zstd', False)}
+        )):
+            unscanned_res = backup.export('sessions', ['workbuddy'])
+        self.assertGreaterEqual(unscanned_res['findings']['unscanned'], 1)
         listed = backup.list_backups()
-        self.assertEqual(len(listed), 2)
+        self.assertEqual(len(listed), 3)
         self.assertEqual({row['mode'] for row in listed}, {'sessions', 'markdown'})
