@@ -7,7 +7,7 @@ from collections import Counter
 from datetime import date
 from pathlib import Path
 
-from . import archive, preview, registry, session_store, skill_store
+from . import archive, preview, registry, sensitive, session_store, skill_store
 from .adapters.markdown import render as render_markdown
 from .messages import text as message_text, error_text
 from .paths import iso, parse_iso
@@ -55,8 +55,8 @@ def _baseline(path):
 
 
 def export(mode='all', agents=None, include_thinking=True, progress=None, cancel=None, lang='zh',
-           *, project='', since='', baseline=''):
-    if mode not in MODES or type(include_thinking) is not bool:
+           *, project='', since='', baseline='', redact_secrets=False):
+    if mode not in MODES or type(include_thinking) is not bool or type(redact_secrets) is not bool:
         _fail('invalid_options')
     agents = list(registry._ADAPTERS) if agents is None else agents
     if (not isinstance(agents, list) or not agents or
@@ -72,8 +72,16 @@ def export(mode='all', agents=None, include_thinking=True, progress=None, cancel
     snapshot = dict(previous)
     scope = project.strip().replace('\\', '/').casefold()
     unchanged = 0
+    secret_sessions, secret_findings = 0, 0
     files, items, errors, seen = {}, [], [], set()
     total = 0
+
+    def _record_secrets(hits):
+        nonlocal secret_sessions, secret_findings
+        if hits:
+            secret_sessions += 1
+            secret_findings += hits
+
     def add(agent, kind, source):
         nonlocal total, unchanged
         path = source.path if kind == 'session' else source
@@ -87,6 +95,10 @@ def export(mode='all', agents=None, include_thinking=True, progress=None, cancel
             conv = registry.get(agent).read(source.id)
             if conv.truncated:
                 _fail('incomplete')
+            if redact_secrets:
+                conv = sensitive.redact_conversation(conv)
+            else:
+                _record_secrets(sensitive.scan_conversation(conv)['total'])
             text = render_markdown(conv, include_thinking=include_thinking, lang=lang)
             content = {'conversations/%s/%s.md' % (agent, key): (text.encode('utf-8'), False)}
             item = {'key': key, 'agent': agent, 'title': source.title, 'id': source.id}
@@ -103,6 +115,13 @@ def export(mode='all', agents=None, include_thinking=True, progress=None, cancel
                 return
             if baseline:
                 snapshot[entry_key] = stamp
+            if kind == 'session':
+                hits = sum(
+                    len(sensitive.scan_text(data.decode('utf-8', 'ignore')))
+                    for name, (data, _) in native.items()
+                    if not name.endswith('.zstd')
+                )
+                _record_secrets(hits)
             content = {'items/%s/%s' % (key, name): data for name, data in native.items()}
             item = {'key': key, 'origin': origin, 'manifest': metadata}
         size = sum(len(data) for data, executable in content.values())
@@ -160,11 +179,14 @@ def export(mode='all', agents=None, include_thinking=True, progress=None, cancel
     key = uuid.uuid4().hex
     manifest = {'kind': READING_KIND if mode == 'markdown' else KIND,
                 'mode': mode, 'created_at': iso(), 'items': items, 'errors': errors}
+    if secret_findings:
+        manifest['secrets'] = {'sessions': secret_sessions, 'total': secret_findings}
     if parent:
         manifest.update(baseline=parent, snapshot=snapshot)
     result = archive.write_package(archive.storage_root() / 'backups' / (key + '.zip'), manifest, files)
     return {'ok': not errors, 'id': key, 'path': result['path'], 'processed': len(items), 'errors': errors,
-            'download': '/api/backup-download?id=' + key, 'unchanged': unchanged}
+            'download': '/api/backup-download?id=' + key, 'unchanged': unchanged,
+            'secrets': {'sessions': secret_sessions, 'total': secret_findings}}
 
 
 def download_path(key):
@@ -268,11 +290,41 @@ def inspect(package):
             skills.add(inner['agent'])
     errors = manifest.get('errors', [])
     sessions = sum(item['manifest']['kind'] == session_store.KIND for item in manifest['items'])
+    health = {'sessions': sessions, 'skills': len(manifest['items']) - sessions,
+              'files': len(files), 'bytes': sum(len(data) for data, _ in files.values()),
+              'missing': len(errors), 'agents': dict(counts), 'incremental': bool(manifest.get('baseline'))}
+    if isinstance(manifest.get('secrets'), dict):
+        health['secrets'] = manifest['secrets']
     return {'ok': True, 'count': len(manifest['items']), 'mode': manifest['mode'],
-            'health': {'sessions': sessions, 'skills': len(manifest['items']) - sessions,
-                       'files': len(files), 'bytes': sum(len(data) for data, _ in files.values()),
-                       'missing': len(errors), 'agents': dict(counts), 'incremental': bool(manifest.get('baseline'))},
+            'health': health,
             'projects': sorted(projects), 'skill_agents': sorted(skills), 'errors': manifest.get('errors', [])}
+
+
+def list_backups(limit=30):
+    root = archive.storage_root() / 'backups'
+    if not root.is_dir():
+        return []
+    rows = []
+    for path in root.glob('*.zip'):
+        try:
+            if archive.is_link(path) or not path.is_file():
+                continue
+            manifest, _ = archive.read_package(path, full=False)
+            if manifest.get('kind') not in (KIND, READING_KIND):
+                continue
+            rows.append({
+                'id': path.stem,
+                'path': str(path),
+                'kind': manifest.get('kind'),
+                'mode': manifest.get('mode', 'all'),
+                'created_at': manifest.get('created_at', ''),
+                'count': len(manifest.get('items', [])),
+                'incremental': bool(manifest.get('baseline')),
+            })
+        except (OSError, ValueError, KeyError):
+            continue
+    rows.sort(key=lambda r: r['created_at'], reverse=True)
+    return rows[:limit]
 
 
 def _options(options):

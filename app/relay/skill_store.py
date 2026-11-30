@@ -1,7 +1,10 @@
 """Transfer complete SKILL.md directories as data, never run their instructions."""
 
 from .messages import text as message_text, error_text
+import difflib
+import hashlib
 import os
+import re
 import shutil
 import stat
 import tempfile
@@ -141,6 +144,98 @@ def store_skills(agent, paths=None, all_skills=False, skills_dir=None, root=None
     return {"ok":not errors, "stored":results, "errors":errors}
 
 
+def _host_os_name():
+    return os.name
+
+
+def _cross_os_notes(files):
+    notes = []
+    win_hint = posix_hint = False
+    for key, (data, _) in files.items():
+        low = key.lower()
+        if low.endswith((".bat", ".cmd", ".ps1")):
+            win_hint = True
+        if low.endswith(".sh") or data.startswith(b"#!"):
+            posix_hint = True
+        if low.endswith((".md", ".txt", ".py", ".sh", ".bat", ".cmd", ".ps1", ".json", ".yml", ".yaml", ".toml")) and len(data) <= 256 * 1024:
+            text = data.decode("utf-8", errors="ignore")
+            if re.search(r"(?<![A-Za-z0-9])[A-Za-z]:\\[^\s\"'`]+", text):
+                win_hint = True
+            if re.search(r"(?:/Users/|/home/)[^\s\"'`]+", text):
+                posix_hint = True
+    host_os = _host_os_name()
+    if host_os != "nt" and win_hint:
+        notes.append(message_text('msg.skill_cross_os_windows_hints'))
+    if host_os == "nt" and posix_hint:
+        notes.append(message_text('msg.skill_cross_os_posix_hints'))
+    return notes
+
+
+def preview_restore(package, agent=None, skills_dir=None, name=None):
+    manifest, files = archive.read_package(package, KIND)
+    _agent(manifest.get("agent"))
+    selected = agent or manifest.get("agent")
+    native = _agent(selected)
+    skill = manifest.get("skill")
+    if not isinstance(skill, dict):
+        raise ValueError(message_text('err.invalid_skill_package_metadata'))
+    name = skill_name(name or skill.get("name"))
+    if "skill/SKILL.md" not in files or any(not path.startswith("skill/") for path in files):
+        raise ValueError(message_text('err.skill_package_lacks_skill_md_or_contains_non_skill_entries'))
+    root = skill_roots(selected, skills_dir)[0]
+    destination = root / name
+    pkg_files = {key[len("skill/"):]: data for key, (data, _) in files.items()}
+    exists = destination.exists() or destination.is_symlink()
+    is_symlink = destination.is_symlink() or (destination.exists() and archive.is_link(destination))
+    added, modified, unchanged, local_only, diffs = [], [], [], [], []
+    if exists and not is_symlink and destination.is_dir():
+        local_map = {}
+        for folder, dirs, filenames in os.walk(destination, followlinks=False):
+            for child in list(dirs):
+                cur = Path(folder) / child
+                if child in SKIP_DIRS or archive.is_link(cur):
+                    dirs.remove(child)
+            for filename in filenames:
+                cur = Path(folder) / filename
+                if archive.is_link(cur):
+                    continue
+                rel = cur.relative_to(destination).as_posix()
+                try:
+                    local_map[rel] = archive.read_file(cur)
+                except (OSError, ValueError):
+                    local_map[rel] = None
+        for rel in sorted(pkg_files):
+            if rel not in local_map:
+                added.append(rel)
+            elif local_map[rel] is not None and hashlib.sha256(local_map[rel]).digest() == hashlib.sha256(pkg_files[rel]).digest():
+                unchanged.append(rel)
+            else:
+                modified.append(rel)
+                if len(diffs) < 10 and local_map[rel] is not None and len(pkg_files[rel]) <= 64 * 1024 and len(local_map[rel]) <= 64 * 1024:
+                    if b"\x00" not in pkg_files[rel] and b"\x00" not in local_map[rel]:
+                        old_lines = local_map[rel].decode("utf-8", errors="replace").splitlines()
+                        new_lines = pkg_files[rel].decode("utf-8", errors="replace").splitlines()
+                        patch_lines = list(difflib.unified_diff(old_lines, new_lines, fromfile="local/" + rel, tofile="package/" + rel, lineterm="", n=3))
+                        diffs.append({"path": rel, "diff": "\n".join(patch_lines[:80]), "truncated": len(patch_lines) > 80})
+        local_only = sorted(rel for rel in local_map if rel not in pkg_files)
+    else:
+        added = sorted(pkg_files)
+    return {
+        "ok": True,
+        "agent": native,
+        "name": name,
+        "destination": str(destination),
+        "exists": exists,
+        "is_symlink": is_symlink,
+        "added": added,
+        "modified": modified,
+        "unchanged": unchanged,
+        "local_only": local_only,
+        "diffs": diffs,
+        "notes": _cross_os_notes(files),
+    }
+
+
 def restore_skill(package, agent=None, skills_dir=None, name=None):
     manifest, files = archive.read_package(package, KIND)
     return restore_package(manifest, files, agent, skills_dir, name)
@@ -190,4 +285,5 @@ def restore_package(manifest, files, agent=None, skills_dir=None, name=None):
     return {"ok":True, "agent":native, "name":name, "path":str(destination),
             "excluded":manifest.get("excluded", []),
             "notes":[message_text('msg.skill_files_verified_and_copied_no_instructions_or_scripts_were_executed'),
-                     message_text('msg.check_discovery_and_compatibility_in_the_target_agent_script_dependencies_and_absolute_pat')]}
+                     message_text('msg.check_discovery_and_compatibility_in_the_target_agent_script_dependencies_and_absolute_pat'),
+                     *_cross_os_notes(files)]}

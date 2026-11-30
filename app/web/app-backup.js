@@ -35,7 +35,7 @@ function backupOptions(){
 }
 function backupBusy(busy){
   state.transferring=busy;updateActions();
-  for(const id of ['backupAll','backupSessions','backupMarkdown','backupProject','backupSince','backupBaseline','backupFile','backupPath','inspectBackup','previewBackup','backupConflict'])$('#'+id).disabled=busy;
+  for(const id of ['backupAll','backupSessions','backupMarkdown','backupProject','backupSince','backupBaseline','backupRedact','backupFile','backupPath','inspectBackup','previewBackup','backupConflict'])$('#'+id).disabled=busy;
   for(const input of $('#backupAgents').querySelectorAll('input'))input.disabled=busy;
   for(const row of [...backupState.projects,...backupState.skills])row.input.disabled=busy;
   $('#cancelBackup').disabled=!busy||!backupState.job;
@@ -63,12 +63,14 @@ async function exportBackup(mode){
   try{
     const job=await api('/api/backup-export',{method:'POST',headers:{'Content-Type':'application/json'},
       body:JSON.stringify({mode,agents,include_thinking:$('#backupThinking').checked,lang,
+        redact_secrets:mode==='markdown'&&!!$('#backupRedact').checked,
         project:$('#backupProject').value.trim(),since:$('#backupSince').value,baseline:mode==='markdown'?'':$('#backupBaseline').value.trim()})});
     const result=await watchBackupJob(job);
     showBackupReport(()=>{
       const status=result.canceled?tr('msg.backup_canceled'):result.ok?tr('msg.backup_complete'):tr('msg.backup_partial');
       return [status,tr('msg.backup_exported',{n:result.processed||0}),
         result.unchanged?tr('ui.backup_unchanged',{count:result.unchanged}):'',
+        result.secrets?.total?tr('ui.backup_secrets_warning',result.secrets):'',
         result.path||'',...backupErrors(result.errors)].filter(Boolean).join('\n');
     });
     if(result.download){
@@ -98,6 +100,7 @@ function renderBackupMapping(summary){
     return [tr('msg.backup_loaded',{n:summary.count}),
       health?tr('ui.backup_health_summary',health):'',
       health?.incremental?tr('ui.backup_delta_restore'):'',
+      health?.secrets?.total?tr('ui.backup_secrets_warning',health.secrets):'',
       ...backupErrors(summary.errors)].filter(Boolean).join('\n');
   });
 }
@@ -150,11 +153,23 @@ async function importBackup(){
   }catch(e){showBackupReport(()=>e.error_message?ts(e.error_message):e.message);toast(e.message,true);}
   finally{backupState.job=null;backupBusy(false);}
 }
+async function refreshBackupList(){
+  try{
+    const r=await api('/api/backup-list');
+    const list=$('#backupBaselineList');list.innerHTML='';
+    for(const row of (r.backups||[]).filter(b=>b.kind==='agentrelay-backup')){
+      const opt=document.createElement('option');opt.value=row.path;
+      opt.textContent=[row.created_at,row.mode,row.count].filter(Boolean).join(' · ');
+      list.appendChild(opt);
+    }
+  }catch(e){}
+}
 function bindBackup(){
   $('#backupAll').onclick=()=>exportBackup('all');$('#backupSessions').onclick=()=>exportBackup('sessions');
   $('#backupMarkdown').onclick=()=>exportBackup('markdown');$('#backupFile').onchange=()=>inspectBackup(true);
   $('#inspectBackup').onclick=()=>inspectBackup();$('#previewBackup').onclick=previewBackup;$('#importBackup').onclick=importBackup;
   $('#backupPath').oninput=invalidateBackupPlan;$('#backupConflict').onchange=invalidateBackupPlan;
+  $('#backupBaseline').onfocus=refreshBackupList;
   $('#cancelBackup').onclick=async()=>{try{await api('/api/job-cancel',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:backupState.job})});$('#cancelBackup').disabled=true;}catch(e){toast(e.message,true);}};
   buildBackupAgents();
 }

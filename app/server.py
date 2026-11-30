@@ -178,6 +178,9 @@ class Handler(BaseHTTPRequestHandler):
                 root = (q.get("storage") or [None])[0]
                 return self._json({"ok":True, "root":str(storage_root(root)),
                                   "packages":list_packages(KIND, (q.get("agent") or [None])[0], root)})
+            if path == "/api/backup-list":
+                from relay import backup
+                return self._json({"ok": True, "backups": backup.list_backups()})
             if path == '/api/gemini-desktop':
                 from relay import gemini_desktop
                 return self._json(gemini_desktop.recent())
@@ -258,7 +261,7 @@ class Handler(BaseHTTPRequestHandler):
             for key in ("source", "id", "target", "cwd", "session_id", "title", "dsh_compression", "project_path", "storage", "package", "agent", "path", "skills_dir", "name", 'mode', 'preview_token', 'home', 'markdown', 'directory'):
                 if key in body and body[key] is not None and not isinstance(body[key], str):
                     return self._error(message_text('err.key_must_be_a_string', key=key))
-            for key in ("remap_tools", "include_thinking", "include_tools", 'packages', 'confirmed'):
+            for key in ("remap_tools", "include_thinking", "include_tools", 'packages', 'confirmed', 'redact_secrets'):
                 if key in body and type(body[key]) is not bool:
                     return self._error(message_text('err.key_must_be_true_or_false', key=key))
         except Exception as e:
@@ -274,7 +277,8 @@ class Handler(BaseHTTPRequestHandler):
                     return self._json(self.server.jobs.start('backup-export', lambda progress, cancel: backup.export(
                         body.get('mode', 'all'), body.get('agents'), body.get('include_thinking', True),
                         progress, cancel, normalize_lang(body.get('lang')), project=body.get('project', ''),
-                        since=body.get('since', ''), baseline=body.get('baseline', ''))))
+                        since=body.get('since', ''), baseline=body.get('baseline', ''),
+                        redact_secrets=bool(body.get('redact_secrets', False)))))
                 if not body.get('package'):
                     return self._error(message_text('msg.backup_invalid_package'))
                 if u.path == '/api/backup-inspect':
@@ -347,6 +351,12 @@ class Handler(BaseHTTPRequestHandler):
                 if not body.get("agent") or not body.get("path"):
                     return self._error(message_text('msg.missing_agent_skill_directory'))
                 return self._json(store_skill(body["agent"], body["path"], body.get("storage")))
+            if u.path == "/api/preview-skill":
+                from relay.skill_store import preview_restore
+                if not body.get("package"):
+                    return self._error(message_text('msg.missing_skill_package_path'))
+                return self._json(preview_restore(body["package"], body.get("agent") or None,
+                                                  body.get("skills_dir") or None, body.get("name") or None))
             if u.path == "/api/restore-skill":
                 from relay.skill_store import restore_skill
                 if not body.get("package"):

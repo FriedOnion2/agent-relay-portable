@@ -403,3 +403,20 @@ class BackupTests(unittest.TestCase):
         for options in ({'projects': []}, {'conflict': 'overwrite'}, {'unknown': True}):
             with self.assertRaises(ValueError):
                 backup.plan(package, options)
+
+    def test_backup_secret_scan_markdown_redaction_and_list_backups(self):
+        from relay import ir
+        secret = 'ghp_' + 'A1' * 18
+        conv = ir.Conversation(turns=[ir.Turn(ir.USER, [ir.Block.text_block('token=' + secret)])])
+        self.sources['workbuddy'].write(conv, cwd=str(self.project), session_id='secret-id')
+        native_result = backup.export('sessions', ['workbuddy'])
+        self.assertGreaterEqual(native_result['secrets']['total'], 1)
+        self.assertGreaterEqual(backup.inspect(native_result['path'])['health']['secrets']['total'], 1)
+        md_result = backup.export('markdown', ['workbuddy'], redact_secrets=True)
+        self.assertEqual(md_result['secrets']['total'], 0)
+        _, md_files = archive.read_package(md_result['path'], backup.READING_KIND)
+        self.assertTrue(any(b'[REDACTED:github-token]' in data for data, _ in md_files.values()))
+        self.assertFalse(any(secret.encode('utf-8') in data for data, _ in md_files.values()))
+        listed = backup.list_backups()
+        self.assertEqual(len(listed), 2)
+        self.assertEqual({row['mode'] for row in listed}, {'sessions', 'markdown'})

@@ -71,6 +71,26 @@ async function storeSelectedSkill(){
   finally{state.transferring=false;$('#storeSkill').disabled=false;updateActions();}
 }
 
+async function previewSelectedSkill(){
+  if(state.transferring) return;
+  const payload={package:$('#skillPackage').value.trim(),agent:$('#skillTargetAgent').value,
+    skills_dir:$('#targetSkillsDir').value.trim()||null,name:$('#skillName').value.trim()||null};
+  if(!payload.package) return toast(tr('ui.enter_the_skill_package_path'),true);
+  state.transferring=true;$('#previewSkill').disabled=true;updateActions();
+  try{
+    const r=await api('/api/preview-skill',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
+    const lines=[
+      r.exists?tr('ui.skill_exists_warning'):tr('ui.skill_ready_to_restore'),
+      r.destination,
+      tr('ui.skill_diff_summary',{added:r.added?.length||0,modified:r.modified?.length||0,unchanged:r.unchanged?.length||0,local_only:r.local_only?.length||0}),
+      ...tms(r,'notes'),
+      ...(r.diffs||[]).map(d=>'\n--- '+d.path+' ---\n'+d.diff)
+    ].filter(Boolean);
+    $('#skillDiffResult').textContent=lines.join('\n');
+  }catch(e){toast(tr('ui.failed_to_restore_the_skill_error',{error:e.message}),true);}
+  finally{state.transferring=false;$('#previewSkill').disabled=false;updateActions();}
+}
+
 async function restoreSelectedSkill(){
   if(state.transferring) return;
   const payload={package:$('#skillPackage').value.trim(),agent:$('#skillTargetAgent').value,

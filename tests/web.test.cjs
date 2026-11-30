@@ -1113,3 +1113,21 @@ test('index.html loads its scripts in a safe order and every referenced file exi
   assert.match(fs.readFileSync(path.join(__dirname,'../app/web/app-start.js'),'utf8'),/^init\(\)\.catch/m);
   assert.doesNotMatch(script,/^init\(\)/m);
 });
+
+test('copy handoff button copies generated text and skill preview renders diff summary',async()=>{
+  const t=setup();t.app.bind();t.app.setLang('en');
+  let copied='';t.window.navigator.clipboard={writeText:async v=>{copied=v;}};
+  t.app.state.current={source:'codex',id:'s1'};
+  const copying=t.el('#btnCopyHandoff').onclick();
+  assert.equal(t.requests[0].url,'/api/chat-handoff');
+  t.response(0,{ok:true,text:'handoff body'});await copying;
+  assert.equal(copied,'handoff body');
+  assert.match(t.el('#toast').children[0].textContent,/copied to clipboard/);
+  t.el('#skillPackage').value='/usb/skill.zip';t.el('#skillTargetAgent').value='claude';
+  const previewing=t.el('#previewSkill').onclick();
+  assert.equal(t.requests[1].url,'/api/preview-skill');
+  t.response(1,{ok:true,exists:true,destination:'/skills/s',added:['a.md'],modified:['SKILL.md'],unchanged:[],local_only:[],notes:[],diffs:[{path:'SKILL.md',diff:'-old\n+new'}]});
+  await previewing;
+  assert.match(t.el('#skillDiffResult').textContent,/Added 1 · Modified 1/);
+  assert.match(t.el('#skillDiffResult').textContent,/\+new/);
+});

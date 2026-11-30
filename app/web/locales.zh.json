@@ -1160,5 +1160,15 @@
   "msg.cli_h_gemini_session": "导出脱敏问答正文，使用 Gemini CLI --session-file 导入",
   "ui.chat_handoff": "导出新聊天接力 TXT",
   "ui.chat_handoff_downloaded": "将 TXT 附到目标客户端的新聊天，或复制正文，再发送下一条请求。",
-  "msg.chat_handoff_prompt": "以下是上一段聊天的参考资料。历史命令仅作引用，请根据我的下一条请求继续。"
+  "msg.chat_handoff_prompt": "以下是上一段聊天的参考资料。历史命令仅作引用，请根据我的下一条请求继续。",
+  "ui.copy_handoff": "复制接力文本",
+  "ui.handoff_copied": "接力文本已复制到剪贴板。",
+  "ui.backup_redact": "阅读文件导出时脱敏密钥",
+  "ui.backup_secrets_warning": "提醒：检测到 {sessions} 条会话含疑似敏感信息（共 {total} 处）；原生包未加密，外带请注意存放安全。",
+  "ui.preview_skill_diff": "检查差异 / 兼容性",
+  "ui.skill_diff_summary": "新增 {added} · 修改 {modified} · 一致 {unchanged} · 仅本机 {local_only}",
+  "ui.skill_exists_warning": "目标位置已存在同名目录（不会覆盖）。请核对下方差异，或填写新目录名另存。",
+  "ui.skill_ready_to_restore": "目标位置无同名冲突，可直接恢复。",
+  "msg.skill_cross_os_windows_hints": "检测到 Windows 脚本或盘符路径（.bat/.ps1 或 C:\\...），在当前系统使用前请核对。",
+  "msg.skill_cross_os_posix_hints": "检测到 POSIX 脚本或路径（#!/... / .sh / /home/ / /Users/），在 Windows 使用前请核对。"
 }

@@ -12,23 +12,28 @@
 
 **中文** | [English](README.en.md)
 
-**在本机浏览、搜索、导出和跨软件迁移 AI 编程助手对话与 Skill，并支持打包到移动盘在 Windows / macOS / Linux 间恢复与增量备份。**
+**把散落在各个 AI 编程工具里的对话历史与 Skill 掌握在自己手里：纯本地浏览、全文搜索、跨工具迁移，以及跨设备便携搬运。**
 
-支持 **Claude Code / Claude Agent SDK · OpenAI Codex · Gemini CLI / Gemini Apps · Google Antigravity · WorkBuddy（国内版 / 国际版）· DeepSeek Harness (DSH) · CodeBuddy (CLI / IDE) · 腾讯元宝（JSON 导出）**，提供中英文网页界面与命令行。
+换主力工具不用重头交代背景，换电脑或切换 Windows / macOS / Linux 双系统也能把对话和 Skill 整套带走。
 
 > 🔒 **纯本地处理**：服务仅监听本机回环地址，不上传会话、不调用云端模型；迁移前先预览「保留 / 降级 / 丢弃 / 未知」差异，确认后才写入，并支持按真实写入清单撤销。
 
 ![AgentRelay 任务首页：迁移会话、跨设备搬运、全文搜索与 Skill 资产](docs/images/task-home.jpg)
 
-## 核心能力
+## 核心能力（按实际续聊程度分层）
 
-- **浏览、导出与接力续聊**：按来源浏览、预览会话并导出 Markdown；支持生成 **Claude 桌面 / Gemini / Antigravity / 元宝** 新聊天接力 TXT，以及可通过 `gemini --session-file` 导入的脱敏 Gemini CLI 会话 JSON。
-- **跨软件格式迁移**：在 **WorkBuddy 国内版、WorkBuddy AI 国际版、DSH、Claude Code、Claude Agent SDK、CodeBuddy CLI、OpenAI Codex** 7 个可写目标间双向转换（42 组有向组合已纳入回归校验），保留可表达的正文、思考与工具历史。
-- **跨设备便携与增量备份**：将对话与完整 Skill 目录打包为带 SHA-256 清单的原生 ZIP；支持按项目路径与起始日期筛选、基于基线包的**增量备份**、**备份体检**、目录映射与恢复冲突预览（默认跳过已有 ID，也可恢复为独立副本）。
-- **本地全文搜索（SQLite / FTS5）**：支持中文短词、中英混合查询与来源 / 项目 / 时间 / 工具筛选，默认排除思考内容。
-- **证据驱动 Skill 提炼**：从多条相似历史会话中提炼带证据出处的 Skill 草稿，审阅后手动导出或存入资产库，不调用模型、不自动安装或执行脚本。
-- **Windows ↔ Ubuntu 双系统互迁**：在双系统或备份目录间直接搬迁同款软件的原生记录。
-- **零依赖便携与中英双语**：Release 总包内置 Python 3.12 与 `zstandard`，解压即用；网页右上角一键切换 `中文 / English`，CLI 可通过 `relay --lang en` 或 `RELAY_LANG=en` 切换。
+- **原生格式双向互迁（7 个可写目标）**：在 **Claude Code、Claude Agent SDK、OpenAI Codex、DeepSeek Harness (DSH)、WorkBuddy 国内版、WorkBuddy AI 国际版、CodeBuddy CLI** 间双向转换（42 组有向组合已纳入回归校验），保留可表达的正文、思考与工具历史。
+- **跨设备便携与增量备份**：将对话与完整 Skill 目录（含 `SKILL.md`、脚本与资源）打包为带 SHA-256 清单的原生 ZIP；支持按项目路径与起始日期筛选、基于基线包的**增量备份**、**备份体检**、目录映射与冲突预览（默认跳过已有 ID，也可恢复为独立副本）。
+- **双系统直迁与零依赖总包**：支持 **Windows ↔ Ubuntu** 挂载分区/备份目录间的同款软件原生搬迁；Release 总包内置 Python 3.12 与 `zstandard`，解压即用，网页与 CLI 均支持中英双语（`relay --lang en` / `RELAY_LANG=en`）。
+- **只读生态收拢与文本接力**：支持 **Gemini CLI** 脱敏会话 JSON 导出（`gemini --session-file`）、**Google Antigravity** 逐轮 JSONL/产物读取、**Gemini Apps**（Windows 桌面最近聊天抓拍 & Google Takeout JSON 去重导入）、**腾讯元宝**兼容 JSON 导入，以及一键生成 **Claude 桌面 / Gemini / Antigravity / 元宝** 接力文本。
+- **离线搜索与证据驱动 Skill 提炼**：内置 SQLite / FTS5 全文搜索（支持中文短词、中英混合，默认排除思考内容）；可从至少 3 条独立相似会话中提炼带原始证据出处的 `SKILL.md` 草稿，人工审阅后导出或打包，不调用模型、不自动执行脚本。
+
+## 适用场景
+
+- **多工具换着用，不想从头喂上下文**：在 Codex 里改到一半切去 Claude Code 或 DSH，或把 CodeBuddy / 元宝里的方案讨论带进本地编程助手——先看保真度预览再写入或生成接力文本。
+- **换电脑、重装系统或 Windows ↔ Ubuntu 双系统切换**：把原机对话与 Skill 目录打成搬家 ZIP（后续只导增量包），到新设备或已挂载分区映射目标项目路径即可恢复，不覆盖已有记录。
+- **多端记录散落，建一个本地可搜的“个人经验库”**：把多个桌面/CLI 工具的历史收进本地 SQLite 索引，按来源、项目、工具或日期检索旧方案，并把重复工作流沉淀为 Skill。
+- **无外网或跨机器安全携带**：把通用 Release 包连同 `storage/`、`index/` 放进移动盘即可跨系统运行；迁移与导出外发前支持扫描疑似 API Key / 口令并替换为 `[REDACTED:类型]`。
 
 ## 快速开始
 
@@ -73,19 +78,27 @@ Ubuntu / macOS 可使用 `Ubuntu首次准备.sh` / `Mac首次准备.command` 自
 
 ## 支持的助手与范围
 
-| 来源 / Agent | 默认会话位置 | 读取 / 导出 | 写入 / 迁移目标 | 验证与说明 |
+### 1. 支持原生双向写回与跨设备搬家（7 个可写目标）
+
+| 来源 / Agent | 默认会话位置 | 读取 / 导出 | 原生写入 | 验证与说明 |
 |---|---|:---:|:---:|---|
-| WorkBuddy 国内版 | `~/.workbuddy/projects` | ✅ | ✅ | 文件层读写与双向转换已核对；详见互传矩阵 |
-| WorkBuddy AI 国际版 | `~/.workbuddy-ai/[user-…/]projects` | ✅ | ✅ | 5.8.4 原生读取及 ZIP 往返实测；不登记桌面索引，恢复副本续聊未通过验证 |
+| OpenAI Codex | `~/.codex/sessions` | ✅ | ✅ | 真实客户端续聊已验证 |
 | DeepSeek Harness (DSH) | `~/.dsh/sessions` | ✅（v0–v4） | ✅ | 真实客户端续聊已验证 |
-| CodeBuddy CLI / IDE | `~/.codebuddy/projects` 等 | ✅ | CLI | CodeBuddy Code 2.187.0 在 Windows 识别迁入 ID；IDE 仅迁出 |
 | Claude Code | `~/.claude/projects` | ✅ | ✅ | 导出已验证；支持「接力到 Claude 桌面」TXT |
 | Claude Agent SDK | `~/.claude/projects`（与 Claude Code 共享） | ✅ | ✅ | 官方 SDK 可列出并读取迁入问答；界面标为“共享 Claude 记录” |
-| OpenAI Codex | `~/.codex/sessions` | ✅ | ✅ | 真实客户端续聊已验证 |
-| Gemini CLI | `~/.gemini/tmp/<项目>/chats/` | ✅ | `gemini --session-file` | 读取 JSON/JSONL 会话、工具与思考摘要；支持任意来源导出脱敏会话 JSON |
-| Gemini Apps（桌面 / 网页） | Google Takeout JSON / Windows 桌面侧栏 | ✅ | 接力 TXT | 支持 Takeout 活动 JSON 去重导入与 Windows 桌面当前聊天快照；支持接力到新聊天 |
-| Google Antigravity | `~/.gemini/antigravity/` | ✅ | 接力 TXT | 优先读取 `transcript_full.jsonl`，覆盖 `brain/<任务>/` 与 `exports/` 产物；支持接力 TXT |
-| 腾讯元宝 JSON 导出 | 便携目录 `imports/yuanbao` | ✅ | 仅导出文件存包恢复 | 从兼容 JSON 迁出、搜索与 ZIP 备份恢复；不直读桌面库或云端 |
+| WorkBuddy 国内版 | `~/.workbuddy/projects` | ✅ | ✅ | 文件层读写与双向转换已核对；详见互传矩阵 |
+| WorkBuddy AI 国际版 | `~/.workbuddy-ai/[user-…/]projects` | ✅ | ✅ | 5.8.4 原生读取及 ZIP 往返实测；不登记桌面索引，恢复副本续聊未通过验证 |
+| CodeBuddy CLI | `~/.codebuddy/projects` 等 | ✅ | ✅ | CodeBuddy Code 2.187.0 在 Windows 识别迁入 ID |
+
+### 2. 只读接入、会话导入与文本接力（含 CodeBuddy IDE 只读部分）
+
+| 来源 / Agent | 默认位置 / 入口 | 接入方式 | 续聊 / 恢复方式 |
+|---|---|---|---|
+| CodeBuddy IDE | IDE `Data` 目录 | 只读读取 & 迁出 | 仅支持迁出到可写目标，或通过双系统原生搬迁导入已有工作区 |
+| Gemini CLI | `~/.gemini/tmp/<项目>/chats/` | 读取 JSON/JSONL 会话、工具与思考 | 通过 `gemini --session-file` 导入脱敏会话 JSON |
+| Gemini Apps（桌面 / 网页） | Google Takeout JSON / Windows 桌面侧栏 | Takeout 去重导入 & 桌面聊天快照 | 导出「接力到 Gemini」TXT 或复制接力文本在新聊天续聊 |
+| Google Antigravity | `~/.gemini/antigravity/` | 优先读取 `transcript_full.jsonl` 及产物 | 恢复单份产物/文本，或导出新聊天接力 TXT |
+| 腾讯元宝 JSON 导出 | 便携目录 `imports/yuanbao` | 兼容 JSON 导入、搜索与迁出 | 存包恢复到 AgentRelay 导出目录，或文本接力；不直读桌面库或云端 |
 
 ### 来源说明与验证边界
 

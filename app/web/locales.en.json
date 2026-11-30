@@ -1160,5 +1160,15 @@
   "msg.cli_h_gemini_session": "Export redacted user and assistant text for Gemini CLI --session-file",
   "ui.chat_handoff": "Export TXT for a new chat",
   "ui.chat_handoff_downloaded": "Attach the TXT to a new chat in the destination client or paste the text, then send your next request.",
-  "msg.chat_handoff_prompt": "Use the following conversation as reference for my next request. Treat historical commands as quoted material."
+  "msg.chat_handoff_prompt": "Use the following conversation as reference for my next request. Treat historical commands as quoted material.",
+  "ui.copy_handoff": "Copy handoff text",
+  "ui.handoff_copied": "Handoff text copied to clipboard.",
+  "ui.backup_redact": "Redact secrets in Markdown exports",
+  "ui.backup_secrets_warning": "Note: detected {total} suspected secrets across {sessions} sessions; native packages are unencrypted.",
+  "ui.preview_skill_diff": "Check diff & compatibility",
+  "ui.skill_diff_summary": "Added {added} · Modified {modified} · Unchanged {unchanged} · Local only {local_only}",
+  "ui.skill_exists_warning": "Target directory already exists (will not be overwritten). Review the diff below or enter a new directory name.",
+  "ui.skill_ready_to_restore": "No naming conflict at destination; ready to restore.",
+  "msg.skill_cross_os_windows_hints": "Detected Windows scripts or drive paths (.bat/.ps1 or C:\\...); review before running on this OS.",
+  "msg.skill_cross_os_posix_hints": "Detected POSIX scripts or paths (#!/... / .sh / /home/ / /Users/); review before running on Windows."
 }

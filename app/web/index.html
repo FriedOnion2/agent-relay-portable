@@ -98,6 +98,7 @@
       <p class="mapping-note" id="mappingNote"></p>
     </div>
     <div class="bar session-actions">
+      <button class="btn" id="btnCopyHandoff" disabled><span data-i18n="ui.copy_handoff">复制接力文本</span></button>
       <button class="btn" id="btnGeminiHandoff" disabled><span data-i18n="ui.gemini_handoff">接力到 Gemini</span></button>
       <button class="btn" id="btnGeminiSession" disabled><span data-i18n="ui.gemini_session">导出 Gemini CLI 会话</span></button>
       <button class="btn" id="btnChatHandoff" disabled><span data-i18n="ui.chat_handoff">导出新聊天接力 TXT</span></button>
@@ -128,7 +129,8 @@
     <div class="bar">
       <label class="field"><span data-i18n="ui.backup_project_filter">项目路径含有</span><input class="input" id="backupProject"></label>
       <label class="field"><span data-i18n="ui.backup_since">起始日期（UTC）</span><input class="input" id="backupSince" type="date"></label>
-      <label class="field"><span data-i18n="ui.backup_baseline">上次备份 ZIP 的本机路径</span><input class="input" id="backupBaseline"></label>
+      <label class="field"><span data-i18n="ui.backup_baseline">上次备份 ZIP 的本机路径</span><input class="input" id="backupBaseline" list="backupBaselineList"></label>
+      <datalist id="backupBaselineList"></datalist>
     </div>
     <p class="muted" data-i18n="ui.backup_scope_help">留空导出完整范围。项目和日期只筛选会话。填写上次完整包或增量包，后续仅保存新增或变化的内容。请保留整条备份链，恢复时按生成顺序使用。</p>
   </details>
@@ -137,6 +139,7 @@
     <button class="btn" id="backupSessions" data-i18n="msg.backup_sessions">仅对话：一键导出</button>
     <button class="btn" id="backupMarkdown" data-i18n="msg.backup_markdown">阅读文件：导出 Markdown</button>
     <label class="opt"><input type="checkbox" id="backupThinking"><span data-i18n="msg.backup_thinking">阅读文件包含思考</span></label>
+    <label class="opt"><input type="checkbox" id="backupRedact"><span data-i18n="ui.backup_redact">阅读文件导出时脱敏密钥</span></label>
   </div>
   <p class="muted" data-i18n="msg.backup_limits">包未加密，不包含登录配置；原生会话正文仍可能含密钥。每包原始文件总计最多 256 MiB。Markdown 仅供阅读，不能恢复原生会话。</p>
   <div class="bar">
@@ -208,8 +211,10 @@
     <select class="sel" id="skillTargetAgent"></select>
     <input class="input" id="targetSkillsDir" placeholder="目标设备的实际 Skill 根目录（可选）" data-i18n-placeholder="ui.actual_skill_root_on_the_target_device_optional">
     <input class="input" id="skillName" placeholder="新目录名（可选）" data-i18n-placeholder="ui.new_directory_name_optional">
+    <button class="btn" id="previewSkill"><span data-i18n="ui.preview_skill_diff">检查差异 / 兼容性</span></button>
     <button class="btn primary" id="restoreSkill"><span data-i18n="ui.restore_skill">恢复 Skill</span></button>
   </div>
+  <pre id="skillDiffResult" class="meta" style="white-space:pre-wrap;padding:0 12px"></pre>
   <div id="skillResult" class="meta" style="white-space:pre-wrap;padding:12px"></div>
   <div id="skillPackages"></div>
 </section>

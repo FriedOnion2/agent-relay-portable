@@ -12,23 +12,30 @@
 
 [中文](README.md) | **English**
 
-**Local-first portable Web & CLI tool to browse, search, export, migrate, and incrementally back up AI coding agent chats and Skills across Windows, macOS, and Linux.**
+**Keep your AI coding conversations and Skills under your own control: browse, search, convert across tools, and carry portable backups across devices — 100% locally.**
 
-Supports **Claude Code / Claude Agent SDK · OpenAI Codex · Gemini CLI / Gemini Apps · Google Antigravity · WorkBuddy (Domestic / International) · DeepSeek Harness (DSH) · CodeBuddy (CLI / IDE) · Tencent Yuanbao (JSON exports)** with a bilingual Chinese/English Web UI and CLI.
+Switch between coding assistants without re-explaining your whole project, or move your sessions and Skills across machines and Windows / macOS / Linux dual-boot setups.
 
 > 🔒 **Local-first by design:** listens only on localhost, never uploads conversations, and never calls external models. Every migration previews `preserved / degraded / dropped / unknown` differences before writing, and supports undo based on recorded file writes.
 
 ![AgentRelay task home: session migration, cross-device transfer, full-text search, and Skill assets](docs/images/task-home.jpg)
 
-## Key capabilities
+## Key capabilities (by real resume level)
 
-- **Browse, export, and handoff:** inspect conversations by source, export Markdown, generate **Claude Desktop / Gemini / Antigravity / Yuanbao** continuation TXT files, or export redacted Gemini CLI JSON for `gemini --session-file`.
-- **Cross-agent format conversion:** bidirectional conversion across **7 writable targets** — WorkBuddy (Domestic), WorkBuddy AI (International), DSH, Claude Code, Claude Agent SDK, CodeBuddy CLI, and OpenAI Codex (42 directed pairs covered by regression checks), preserving representable text, reasoning, and tool history.
-- **Portable archives & incremental backup:** bundle conversations and complete Skill directories into SHA-256 verified native ZIPs; filter by project path and start date, run **incremental backups** against a prior baseline, run **Check backup**, map target directories, and preview conflicts (skip existing IDs by default or restore as independent copies).
-- **Local full-text search (SQLite / FTS5):** fast offline search with Chinese short-term segmentation, mixed-language queries, and source / project / date / tool filters (reasoning excluded by default).
-- **Evidence-backed Skill drafting:** extract editable Skill drafts from similar completed sessions with cited evidence; review before explicit export or saving — no model calls, auto-install, or script execution.
-- **Windows ↔ Ubuntu dual-boot migration:** transfer native records for the same assistant between mounted Windows drives and Ubuntu backups.
-- **Zero-dependency portable bundle & bilingual UI:** the universal release bundles Python 3.12 and `zstandard`; switch `English / 中文` in the header or pass `relay --lang en` (`RELAY_LANG=en`) in the CLI.
+Different tools store transcripts differently. AgentRelay separates native session writes from read-only exports and handoff text instead of claiming lossless conversion everywhere:
+
+- **Bidirectional native conversion (7 writable targets):** convert across **Claude Code, Claude Agent SDK, OpenAI Codex, DeepSeek Harness (DSH), WorkBuddy (Domestic), WorkBuddy AI (International), and CodeBuddy CLI** (42 directed pairs covered by regression checks), preserving representable text, reasoning, and tool history.
+- **Portable archives & incremental backup:** bundle conversations and complete Skill directories (`SKILL.md`, scripts, and assets) into SHA-256 verified native ZIPs; filter by project path and start date, run **incremental backups** against a prior baseline, run **Check backup**, map target directories, and preview conflicts (skip existing IDs by default or restore as independent copies).
+- **Dual-boot transfer & zero-dependency bundle:** migrate native records directly between **Windows ↔ Ubuntu** partitions or backup directories; the universal release bundles Python 3.12 and `zstandard`, and both the Web UI and CLI support switching `English / 中文` (`relay --lang en` / `RELAY_LANG=en`).
+- **Read-only ingestion & chat handoff:** read **Gemini CLI** JSON/JSONL and export redacted JSON for `gemini --session-file`, read **Google Antigravity** `transcript_full.jsonl` and artifacts, capture **Gemini Apps** (Windows open-chat snapshots & deduplicated Google Takeout JSON), import **Tencent Yuanbao** JSON exports, and generate/copy continuation prompts for **Claude Desktop / Gemini / Antigravity / Yuanbao**.
+- **Offline full-text search & evidence-backed Skill drafting:** local SQLite / FTS5 search with Chinese short-term segmentation and mixed-language queries (reasoning excluded by default); extract editable `SKILL.md` drafts from 3+ similar independent sessions with cited evidence — no model calls, auto-install, or script execution.
+
+## Use cases
+
+- **Switching coding assistants mid-task without losing context:** take an ongoing Codex debugging session into Claude Code or DSH, or bring a CodeBuddy / Yuanbao design discussion into your local CLI agent after previewing what stays intact.
+- **Moving to a new machine or dual-booting Windows ↔ Ubuntu:** export conversations and Skill folders into a portable ZIP (and incremental deltas afterward), map project paths on the target machine, and restore without overwriting existing sessions.
+- **Building a searchable local knowledge base across tools:** index fragmented chats from multiple desktop/CLI clients into one local SQLite database, filter by source, project, tool, or date, and turn repeated workflows into reviewed Skills.
+- **Offline / air-gapped portability with secret checks:** keep the universal bundle plus `storage/` and `index/` on a removable drive, and scan or redact suspected API keys and passwords (`[REDACTED:kind]`) before migrating or exporting Markdown.
 
 ## Quick start
 
@@ -71,19 +78,27 @@ On Ubuntu / macOS, run `Ubuntu首次准备.sh` or `Mac首次准备.command` to c
 
 ## Supported agents & coverage
 
-| Source / Agent | Default session location | Read / Export | Write / Target | Verification & notes |
+### 1. Bidirectional native conversion & portable backup (7 writable targets)
+
+| Source / Agent | Default session location | Read / Export | Native Write | Verification & notes |
 |---|---|:---:|:---:|---|
-| WorkBuddy (Domestic) | `~/.workbuddy/projects` | ✅ | ✅ | File-level read/write & conversion checked |
-| WorkBuddy AI (International) | `~/.workbuddy-ai/[user-…/]projects` | ✅ | ✅ | 5.8.4 native read & ZIP roundtrip checked; desktop history index not registered, restored resume unverified |
+| OpenAI Codex | `~/.codex/sessions` | ✅ | ✅ | Verified in real Codex client |
 | DeepSeek Harness (DSH) | `~/.dsh/sessions` | ✅ (v0–v4) | ✅ | Verified in real DSH client |
-| CodeBuddy CLI / IDE | `~/.codebuddy/projects`, IDE `Data` | ✅ | CLI | CodeBuddy Code 2.187.0 on Windows recognizes imported IDs; IDE is export-only |
 | Claude Code | `~/.claude/projects` | ✅ | ✅ | Export verified; supports **Continue in Claude Desktop** TXT |
 | Claude Agent SDK | `~/.claude/projects` (shared with Claude Code) | ✅ | ✅ | Official SDK lists and reads migrated Q&A; labelled "Shared Claude records" |
-| OpenAI Codex | `~/.codex/sessions` | ✅ | ✅ | Verified in real Codex client |
-| Gemini CLI | `~/.gemini/tmp/<project>/chats/` | ✅ | `gemini --session-file` | Reads JSON/JSONL sessions, tool calls, and reasoning; exports redacted JSON from any source |
-| Gemini Apps (Desktop / Web) | Google Takeout JSON / Windows sidebar | ✅ | Handoff TXT | Deduplicated Takeout JSON import & Windows desktop open-chat snapshots; **Continue in Gemini** TXT |
-| Google Antigravity | `~/.gemini/antigravity/` | ✅ | Handoff TXT | Prefers `transcript_full.jsonl`, covers `brain/<task>/` & `exports/` artifacts; new-chat handoff TXT |
-| Tencent Yuanbao JSON | Portable root `imports/yuanbao` | ✅ | Archive restore only | Import compatible JSON, search, migrate out, and ZIP backup/restore; no desktop DB or cloud access |
+| WorkBuddy (Domestic) | `~/.workbuddy/projects` | ✅ | ✅ | File-level read/write & conversion checked |
+| WorkBuddy AI (International) | `~/.workbuddy-ai/[user-…/]projects` | ✅ | ✅ | 5.8.4 native read & ZIP roundtrip checked; desktop history index not registered, restored resume unverified |
+| CodeBuddy CLI | `~/.codebuddy/projects` | ✅ | ✅ | CodeBuddy Code 2.187.0 on Windows recognizes imported IDs |
+
+### 2. Read-only ingestion, export & chat handoff (including read-only CodeBuddy IDE)
+
+| Source / Agent | Default location / entry | Ingestion | Handoff / Restore |
+|---|---|---|---|
+| CodeBuddy IDE | IDE `Data` directory | Read-only browse & export | Migrate out to writable targets, or dual-boot restore into an existing workspace |
+| Gemini CLI | `~/.gemini/tmp/<project>/chats/` | Reads JSON/JSONL sessions, tool calls, and reasoning | Export redacted JSON for `gemini --session-file` |
+| Gemini Apps (Desktop / Web) | Google Takeout JSON / Windows sidebar | Deduplicated Takeout JSON & open-chat snapshots | Export or copy **Continue in Gemini** handoff text |
+| Google Antigravity | `~/.gemini/antigravity/` | Prefers `transcript_full.jsonl` & artifacts | Restore single artifacts/text or export new-chat handoff TXT |
+| Tencent Yuanbao JSON | Portable root `imports/yuanbao` | Import compatible JSON, search & migrate out | Restore into AgentRelay export folder or copy handoff text; no desktop DB or cloud access |
 
 ### Source notes & verification boundaries
 
