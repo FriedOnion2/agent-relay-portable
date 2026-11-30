@@ -258,7 +258,7 @@ function setup({automaticPreview=true,confirmed=true,randomUUID}={}){
   for(const [name,text] of scriptParts)vm.runInContext(text,context,{filename:name});
   vm.runInContext('globalThis.app={init,backupState,backupOptions,buildBackupAgents,exportBackup,inspectBackup,previewBackup,importBackup,importYuanbao,workflow,showPage,renderOperationResult,selectPackage,selections,selectAll,storeBatch,state,loadSessions,openSession,doTransfer,doImportWindows,updateActions,bind,buildTarget,buildTabs,loadSources,storeCurrent,refreshStorage,restoreStored,buildSkillAgents,loadSkills,refreshSkillPackages,storeSelectedSkill,restoreSelectedSkill,corpusState,searchCorpus,openCorpusDocument,renderDraftCandidates,exportDraft,updateDraftAction,startCorpusJob,pollCorpusJob,cancelCorpusJob,setLang,sep,tr,ts,applyStatic,renderChips,renderList,renderDetail,doBatch,openHistory,refreshHistory,renderHistory,undoOperation,getLang:()=>lang};',context);
   const response = (index,body,status=200)=>requests[index].resolve({ok:status<400,status,json:async()=>body});
-  return {app:context.app, elements, requests, previews, response, document, el:document.querySelector};
+  return {app:context.app, elements, requests, previews, response, document, navigator:context.navigator, el:document.querySelector};
 }
 
 test('home defers session listing until navigation and reuses the list on return', async()=>{
@@ -1116,7 +1116,7 @@ test('index.html loads its scripts in a safe order and every referenced file exi
 
 test('copy handoff button copies generated text and skill preview renders diff summary',async()=>{
   const t=setup();t.app.bind();t.app.setLang('en');
-  let copied='';t.window.navigator.clipboard={writeText:async v=>{copied=v;}};
+  let copied='';t.navigator.clipboard={writeText:async v=>{copied=v;}};
   t.app.state.current={source:'codex',id:'s1'};
   const copying=t.el('#btnCopyHandoff').onclick();
   assert.equal(t.requests[0].url,'/api/chat-handoff');
