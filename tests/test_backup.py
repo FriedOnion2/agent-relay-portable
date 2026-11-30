@@ -429,3 +429,33 @@ class BackupTests(unittest.TestCase):
         listed = backup.list_backups()
         self.assertEqual(len(listed), 3)
         self.assertEqual({row['mode'] for row in listed}, {'sessions', 'markdown'})
+
+    def test_backup_zstd_secret_scan_covers_multiframe_truncated_and_oversized_limits(self):
+        try:
+            import zstandard as zstd
+        except ImportError:
+            self.skipTest('zstandard not installed')
+        secret = 'ghp_' + 'B2' * 18
+        cctx = zstd.ZstdCompressor()
+        multi = cctx.compress(b'line 1\n') + cctx.compress(('token=' + secret + '\n').encode('utf-8'))
+        with patch.object(session_store, 'collect_session', return_value=(
+            None, {'kind': session_store.KIND, 'agent': 'workbuddy', 'session': {'id': 'z1', 'cwd': str(self.project)}},
+            {'session.jsonl.zstd': (multi, False)}
+        )):
+            res = backup.export('sessions', ['workbuddy'])
+        self.assertGreaterEqual(res['findings']['total'], 1)
+        self.assertEqual(res['findings']['unscanned'], 0)
+        truncated = multi[:-5]
+        with patch.object(session_store, 'collect_session', return_value=(
+            None, {'kind': session_store.KIND, 'agent': 'workbuddy', 'session': {'id': 'z2', 'cwd': str(self.project)}},
+            {'session.jsonl.zstd': (truncated, False)}
+        )):
+            trunc_res = backup.export('sessions', ['workbuddy'])
+        self.assertEqual(trunc_res['findings']['unscanned'], 1)
+        bomb = cctx.compress(b'A' * 4096)
+        with patch.object(archive, 'MAX_FILE', 1024), patch.object(session_store, 'collect_session', return_value=(
+            None, {'kind': session_store.KIND, 'agent': 'workbuddy', 'session': {'id': 'z3', 'cwd': str(self.project)}},
+            {'session.jsonl.zstd': (bomb, False)}
+        )):
+            bomb_res = backup.export('sessions', ['workbuddy'])
+        self.assertEqual(bomb_res['findings']['unscanned'], 1)
