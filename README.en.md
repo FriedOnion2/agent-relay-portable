@@ -1,35 +1,32 @@
 # AgentRelay Portable
 
 [![Tests](https://github.com/FriedOnion2/agent-relay-portable/actions/workflows/tests.yml/badge.svg)](https://github.com/FriedOnion2/agent-relay-portable/actions/workflows/tests.yml)
+[![Lint](https://github.com/FriedOnion2/agent-relay-portable/actions/workflows/lint.yml/badge.svg)](https://github.com/FriedOnion2/agent-relay-portable/actions/workflows/lint.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Release](https://img.shields.io/github/v/release/FriedOnion2/agent-relay-portable?include_prereleases)](https://github.com/FriedOnion2/agent-relay-portable/releases)
+![Platforms](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey)
 
 [中文](README.md) | **English**
 
-Browse, export, and migrate AI coding assistant conversations locally, or carry conversation and Skill archives on a portable drive and restore them on another device. AgentRelay provides a **Chinese/English web interface and a command-line interface** for Windows, macOS, and Ubuntu / Linux.
+**AI coding assistant chats and Skills are scattered across incompatible local directories, making them hard to search, carry to another machine, or move between tools.** AgentRelay Portable is a local-first Web and CLI tool that lets you browse, search, export, and migrate conversations across assistants, or archive them on a portable drive for Windows, macOS, and Ubuntu / Linux.
 
-**Domestic and international WorkBuddy are identified separately:** `workbuddy` / `~/.workbuddy` and `workbuddy_ai` / `~/.workbuddy-ai` have separate sources, targets, directory settings, and native archive identities. Sessions are never merged automatically; DSH and CodeBuddy remain separate too. Regression tests cover bidirectional file conversion between the two editions and between each edition and DSH, Claude Code, and Codex. CodeBuddy CLI and Claude Agent SDK support bidirectional file conversion. Yuanbao exports can be migrated into either edition. File conversion does not establish client resume compatibility; see the [transfer matrix](docs/en/compatibility.md#workbuddy-edition-transfer-matrix).
+- **Cross-assistant migration**: Browse, export to Markdown, and convert conversations across Claude Code, Claude Agent SDK, OpenAI Codex, WorkBuddy (Domestic & International), DeepSeek Harness (DSH), CodeBuddy, Gemini CLI / Apps, Google Antigravity, and Yuanbao JSON exports—with a dry-run preview before writing.
+- **Portable & incremental backup**: Archive native conversations and complete Skill directories (`SKILL.md`, scripts, resources) as ZIPs with checksum verification and incremental deltas, then restore across devices or Windows / Ubuntu dual-boot setups.
+- **Local full-text search**: Portable SQLite/FTS5 index supporting Chinese short terms, mixed-language queries, and filters by source, project, date, and tool.
+- **Evidence-based Skill drafts**: Extract editable Skill drafts from recurring conversations for manual review before export—no model calls, auto-installation, or script execution.
+- **Zero-setup & privacy-first**: The universal release bundles Python 3.12 and `zstandard` with a bilingual (EN/ZH) web UI and CLI; runs strictly on `127.0.0.1` with no cloud uploads.
 
-**Interface language:** the web interface is fully available in English and Chinese. It follows the browser language on first load; use the language button at the top right to switch (the choice is remembered), or open `/?lang=en` once. Markdown exports and Skill drafts generated from the page use the language you are viewing. The command line prints Chinese by default; add `--lang en` before the subcommand (for example `python app/cli.py --lang en sources`) or set `RELAY_LANG=en` to get English output, `--help` text and error messages. The default is not taken from your system locale, so existing scripts keep their output.
+![AgentRelay Task Home: migrate sessions, move between devices, full-text search, and Skill assets](docs/images/task-home-en.jpg)
 
-**The universal release bundles Python 3.12 and `zstandard`. Extract the complete archive and launch it: no Python or Node.js installation and no dependency downloads on first launch.** One archive contains Windows, macOS, and Linux runtimes for switching devices.
-
-The service listens only on the local machine. It does not upload conversations or call models. Python installation instructions below apply only to running the source code.
-
-The task home links to migration, moving between devices, full-text search, and Skill assets. Restore archives with an explicit local project mapping and keep the original ID or create a separate copy; completed migration results remain available when switching pages. Reviewed draft exports can be handed to Skill storage, which requires a separate explicit save. See the [web workflow guide](docs/guide/web-workflow.md) (Chinese).
-
-![Task home](docs/images/task-home.jpg)
+> 🔒 **Local-only processing.** The service listens only on the local machine. It does not upload conversations or call models.
 
 ## Features and supported sources
 
-- Browse, search, preview, and export conversations to Markdown.
-- Convert conversations to WorkBuddy, WorkBuddy AI, DSH, Claude Code, or Codex, preserving representable text, reasoning, and tool history.
-- Save individual or selected conversations as native ZIP archives for another device.
-- Archive complete Skill directories, including `SKILL.md`, scripts, and resources; select multiple items or the entire current list.
-- Transfer native records between the same assistant on Windows and Ubuntu using mounted or backed-up user directories.
-- Retry available ports automatically and stop the server from the web interface after active requests finish.
-- Portable SQLite/FTS5 full-text search: Chinese short terms, mixed-language queries, source/project/date/tool filters and offline cached conversations. Reasoning is excluded by default.
-- Extract editable Skill drafts from at least three independent complete conversations. Review evidence and outcomes before explicitly exporting; no model calls, installation or script execution. See [search and draft guide](docs/guide/search-and-skills.md) (Chinese).
+**Interface language:** the web interface is fully available in English and Chinese. It follows the browser language on first load; use the language button at the top right to switch (the choice is remembered), or open `/?lang=en` once. Markdown exports and Skill drafts generated from the page use the language you are viewing. The command line prints Chinese by default; add `--lang en` before the subcommand (for example `python app/cli.py --lang en sources`) or set `RELAY_LANG=en` to get English output, `--help` text and error messages. The default is not taken from your system locale, so existing scripts keep their output.
+
+**Domestic and international WorkBuddy are identified separately:** `workbuddy` / `~/.workbuddy` and `workbuddy_ai` / `~/.workbuddy-ai` have separate sources, targets, directory settings, and native archive identities. Sessions are never merged automatically; DSH and CodeBuddy remain separate too. Regression tests cover bidirectional file conversion between the two editions and between each edition and DSH, Claude Code, and Codex. CodeBuddy CLI and Claude Agent SDK support bidirectional file conversion. Yuanbao exports can be migrated into either edition. File conversion does not establish client resume compatibility; see the [transfer matrix](docs/en/compatibility.md#workbuddy-edition-transfer-matrix).
+
+The task home links to migration, moving between devices, full-text search, and Skill assets. Restore archives with an explicit local project mapping and keep the original ID or create a separate copy; completed migration results remain available when switching pages. Reviewed draft exports can be handed to Skill storage, which requires a separate explicit save. See the [web workflow guide](docs/guide/web-workflow.md) (Chinese) and [search and draft guide](docs/guide/search-and-skills.md) (Chinese).
 
 | Source | Default conversation location | Support |
 |---|---|---|

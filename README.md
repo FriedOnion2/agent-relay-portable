@@ -8,28 +8,24 @@
 
 **中文** | [English](README.en.md)
 
-**在本机浏览、导出和迁移 AI 编程助手的对话与 Skill，并可打包到移动盘，在另一台设备恢复。**
+**AI 编程助手的对话记录和 Skill 散落在各自本地目录里，换电脑、切双系统或换工具时很难带走。** AgentRelay Portable 是一个完全本地运行的便携式 Web / CLI 工具，帮你统一搜索、导出、跨工具迁移会话，并打包到移动盘在另一台设备恢复。
 
-支持 **WorkBuddy、WorkBuddy AI 国际版、DeepSeek Harness（DSH）、CodeBuddy、Claude Code、Claude Agent SDK、OpenAI Codex、腾讯元宝 JSON 导出、Gemini CLI、Gemini Apps 与 Google Antigravity**，提供中英文网页和命令行，适用于 Windows、macOS、Ubuntu / Linux。
-
-**WorkBuddy 国内版与国际版已分开识别**：国内版使用 `workbuddy` / `~/.workbuddy`，国际版使用 `workbuddy_ai` / `~/.workbuddy-ai`。两版拥有独立的来源、目标、目录配置和原生包标识，不自动混合会话；DSH、CodeBuddy 也保持独立。两版之间及各自与 DSH、Claude Code、Codex 的双向文件转换已加入回归验证；CodeBuddy CLI、Claude Agent SDK 也支持双向文件转换，元宝支持从兼容 JSON 迁出。文件转换通过不代表客户端续聊通过，详见[互传验证矩阵](docs/reference/compatibility.md#workbuddy-国内版与国际版互传)。
+- **跨工具迁移**：在 Claude Code、Claude Agent SDK、OpenAI Codex、WorkBuddy（国内 / 国际版）、DeepSeek Harness（DSH）、CodeBuddy、Gemini CLI / Apps、Google Antigravity 与元宝导出之间浏览、导出 Markdown 或转换格式，写入前先预览差异。
+- **跨设备与双系统搬运**：将对话和 Skill 目录打包为原生 ZIP（支持增量备份与备份体检），复制到 U 盘即可在 Windows、macOS、Ubuntu / Linux 间恢复。
+- **本地全文搜索**：内置 SQLite/FTS5 索引，支持中文短词、中英混合与来源 / 项目 / 时间 / 工具筛选。
+- **提炼 Skill 草稿**：从多条相似的历史会话提炼带证据的 Skill 草稿，由你审核后导出，不自动安装或执行。
+- **开箱即用、纯本地运行**：总包内置 Python 与依赖，提供中英文网页和命令行；服务仅监听本机，不上传会话、不调用模型。
 
 ![AgentRelay 任务首页：迁移会话、跨设备搬运、全文搜索与 Skill 资产](docs/images/task-home.jpg)
 
 > 🔒 **数据只在本机处理。** 服务只监听本机地址，不上传会话，不调用模型；迁移前先预览“保留 / 降级 / 丢弃 / 未知”，确认后才写入。
 
-## 能做什么
-
-- **查看与导出**：按来源浏览、搜索、预览会话，导出为 Markdown。
-- **跨软件迁移**：把会话转换到 WorkBuddy、WorkBuddy AI 国际版、DSH、Claude Code、Codex，保留可表达的正文、思考和工具历史。
-- **跨设备存储**：把对话、Skill 保存为原生 ZIP 包，复制到另一台设备后恢复到对应软件。
-- **全文搜索**：本地 SQLite/FTS5 索引，支持中文短词、中英混合与来源 / 项目 / 时间 / 工具筛选。
-- **提炼 Skill 草稿**：从多条相似的历史会话提炼带证据的 Skill 草稿，由你审核后导出，不自动安装或执行。
-- **Windows ↔ Ubuntu**：双系统间搬迁同款软件的原生记录。
+## 核心能力与细节
 
 - **增量备份**：在「跨设备搬运」选择任意内置 Agent，可按项目路径和起始日期筛选会话。用上一次完整包或增量包作为基线，仅备份新增或变化的内容。保留完整包和各次增量，按顺序恢复。已有 ID 默认跳过；如需保留变化版本，请选择恢复为副本。DSH 子会话的父记录需已存在或在当前包中。
 - **备份体检**：选择 ZIP 或填写路径，点击「备份体检」查看文件校验、会话／Skill 数量和原始导出错误。映射目录后再预览恢复冲突。
-- **Claude 桌面接力**：在会话详情点「接力到 Claude 桌面」，检查下载的 TXT，并将其附到 Claude 桌面的新聊天中发送下一条请求。该流程会新建聊天。 [Claude 的文件上传说明](https://support.claude.com/en/articles/8241126-upload-files-to-claude)
+- **Claude 桌面接力**：在会话详情点「接力到 Claude 桌面」，检查下载的 TXT，并将其附到 Claude 桌面的新聊天中发送下一条请求。该流程会新建聊天。[Claude 的文件上传说明](https://support.claude.com/en/articles/8241126-upload-files-to-claude)
+- **Windows ↔ Ubuntu 双系统迁移**：在双系统间搬迁同款软件的原生记录。
 - **中英切换**：用页面右上角的 `English`／`中文` 切换。CLI 可用 `relay --lang en` 或 `RELAY_LANG=en`。
 
 ## 快速开始
@@ -72,6 +68,8 @@ relay list codex
 Ubuntu / macOS 可用 `Ubuntu首次准备.sh` / `Mac首次准备.command` 自动建立隔离环境。完整步骤见 [安装与启动](docs/guide/install.md)。
 
 ## 支持的来源
+
+**WorkBuddy 国内版与国际版已分开识别**：国内版使用 `workbuddy` / `~/.workbuddy`，国际版使用 `workbuddy_ai` / `~/.workbuddy-ai`。两版拥有独立的来源、目标、目录配置和原生包标识，不自动混合会话；DSH、CodeBuddy 也保持独立。两版之间及各自与 DSH、Claude Code、Codex 的双向文件转换已加入回归验证；CodeBuddy CLI、Claude Agent SDK 也支持双向文件转换，元宝支持从兼容 JSON 迁出。文件转换通过不代表客户端续聊通过，详见[互传验证矩阵](docs/reference/compatibility.md#workbuddy-国内版与国际版互传)。
 
 | 来源 | 默认会话位置 | 读取 / 导出 | 作为迁移目标 | 实机验证 |
 |---|---|:-:|:-:|---|
