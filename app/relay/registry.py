@@ -94,6 +94,8 @@ def sources_info() -> List[Dict[str, Any]]:
                 s = list(a.discover())
                 info["session_count"] = len(s)
                 info["unreadable_count"] = sum(not row.readable for row in s)
+                if k == 'codex':
+                    info['compressed_count'] = sum(row.path.endswith('.jsonl.zst') for row in s)
                 errors = list(dict.fromkeys(row.error for row in s if row.error))
                 if errors:
                     info["error"] = join_text(errors[:3], "; ")
@@ -107,7 +109,7 @@ def sources_info() -> List[Dict[str, Any]]:
     return out
 
 
-def list_sessions(source: str, keyword: str = "", limit: int = 500) -> List[Dict[str, Any]]:
+def list_sessions(source: str, keyword: str = "", limit: int = 500, offset: int = 0) -> List[Dict[str, Any]]:
     a = get(source)
     rows = []
     for s in a.discover():
@@ -115,9 +117,9 @@ def list_sessions(source: str, keyword: str = "", limit: int = 500) -> List[Dict
             hay = f"{s.title} {s.cwd} {s.id}".lower()
             if keyword.lower() not in hay:
                 continue
-        rows.append(s.to_dict())
-    rows.sort(key=lambda r: r["updated_ms"] or 0, reverse=True)
-    return rows[:limit]
+        rows.append(s)
+    rows.sort(key=lambda r: (r.updated_ms or 0, r.id), reverse=True)
+    return [row.to_dict() for row in rows[offset:offset + limit]]
 
 
 def read_conversation(source: str, sid: str) -> ir.Conversation:

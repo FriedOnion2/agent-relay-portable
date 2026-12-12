@@ -24,7 +24,8 @@ from ..clean import strip_scaffolding, looks_like_system_prompt
 from ..paths import ensure_directory, iso, read_jsonl, safe_ms, atomic_write, uuid7, now_ms, validate_session_id
 from .base import BaseAdapter, SessionInfo, ToolNameMap
 
-MAX_SCAN_BYTES = 32 * 1024 * 1024
+MAX_INDEX_BYTES = 32 * 1024 * 1024
+MAX_SCAN_BYTES = 128 * 1024 * 1024
 # Codex 只认识配置里存在的 provider；写入未知值会让 thread/resume 直接报错。
 DEFAULT_MODEL_PROVIDER = "openai"
 
@@ -101,10 +102,8 @@ class CodexAdapter(BaseAdapter):
                 continue
             try:
                 info = self._cached_summary(path, lambda path=path: self._peek(path))
-            except ValueError as exc:
-                if not path.endswith(".jsonl.zst"):
-                    raise
-                stem = os.path.basename(path).removesuffix(".jsonl.zst")
+            except (ValueError, AttributeError, TypeError) as exc:
+                stem = os.path.basename(path).rsplit(".jsonl", 1)[0]
                 sid = stem[-36:] if len(stem) >= 36 else stem
                 stat = self._stat(path)
                 info = SessionInfo(self.name, sid, stem, "", "", None, stat["updated_ms"],
@@ -116,7 +115,8 @@ class CodexAdapter(BaseAdapter):
 
     def _selector(self, row: SessionInfo) -> str:
         # Root-relative identity survives a mounted home or a moved native ZIP.
-        relative = os.path.relpath(row.path.removesuffix(".zst"), self.root).replace("\\", "/")
+        plain = row.path[:-4] if row.path.endswith(".zst") else row.path
+        relative = os.path.relpath(plain, self.root).replace("\\", "/")
         suffix = hashlib.sha256(relative.encode("utf-8")).hexdigest()[:16]
         return (row.native_id or row.id) + "@" + suffix
 
@@ -163,7 +163,9 @@ class CodexAdapter(BaseAdapter):
                 created_ms = ts if created_ms is None else min(created_ms, ts)
                 updated_ms = ts if updated_ms is None else max(updated_ms, ts)
 
-        if not sid and path.endswith('.zst'):
+        if st['size'] > MAX_SCAN_BYTES:
+            raise ValueError(message_text('err.codex_too_large'))
+        if path.endswith('.zst') and not sid:
             raise ValueError(message_text('err.invalid_codex_session_metadata'))
         if not sid:
             sid = os.path.splitext(os.path.basename(path))[0]
@@ -495,8 +497,8 @@ class CodexAdapter(BaseAdapter):
             original = b""
             if os.path.exists(self.index_path):
                 with open(self.index_path, "rb") as handle:
-                    original = handle.read(MAX_SCAN_BYTES + 1)
-                if len(original) > MAX_SCAN_BYTES:
+                    original = handle.read(MAX_INDEX_BYTES + 1)
+                if len(original) > MAX_INDEX_BYTES:
                     raise ValueError(message_text('err.target_codex_title_index_is_too_large_migration_stopped'))
             entry = json.dumps({"id": sid, "thread_name": title, "updated_at": iso(timestamp)},
                                ensure_ascii=False).encode("utf-8") + b"\n"
@@ -507,7 +509,7 @@ class CodexAdapter(BaseAdapter):
                 current = b""
                 if os.path.exists(self.index_path):
                     with open(self.index_path, "rb") as handle:
-                        current = handle.read(MAX_SCAN_BYTES + 1)
+                        current = handle.read(MAX_INDEX_BYTES + 1)
                 if current != original:
                     raise ValueError(message_text('err.codex_title_index_is_changing_close_the_app_and_retry'))
                 atomic_write(self.index_path, [original, separator, entry], encoding=None, append_to=original)

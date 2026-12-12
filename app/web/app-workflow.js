@@ -57,6 +57,14 @@ function renderHome(){
       status.className='status';status.textContent=tr('ui.gemini_desktop_stored',{count:source.session_count||0});
       button.textContent=tr('ui.browse_sessions');
     }
+    if(source.available && (source.unreadable_count || source.compressed_count)){
+      const summary = document.createElement('p');
+      const unavailable = source.unreadable_count || 0;
+      summary.className = unavailable ? 'missing' : 'muted';
+      summary.textContent = tr('ui.discovery_counts', {readable: source.session_count - unavailable, unavailable});
+      if(source.compressed_count) summary.textContent += tr('ui.compressed_count', {count: source.compressed_count});
+      card.appendChild(summary);
+    }
     button.onclick=async()=>{
       if(source.available||desktop){workflow.carrying=false;state.source=source.name;buildTabs();showPage('sessions');await loadSessions();}
       else{await $('#btnEnvironment').onclick();if([...$('#deviceAgent').options].some(option=>option.value===source.name))$('#deviceAgent').value=source.name;$('#deviceHome').focus?.();}
@@ -88,6 +96,15 @@ function bindWorkflow(){
   $('#homeMove').onclick=()=>$('#btnStorage').onclick();
   $('#homeSearch').onclick=()=>openCorpus();
   $('#homeSkills').onclick=()=>$('#btnSkillStorage').onclick();
+  $('#homeRescan').onclick = async function(){
+    this.disabled = true;
+    try {
+      await loadSources();
+      buildTabs();
+      buildTarget();
+    } catch(error){ toast(error.message, true); }
+    finally { this.disabled = false; }
+  };
   $('#homeConfigure').onclick=()=>$('#btnEnvironment').onclick();
   $('#chooseToStore').onclick=()=>{workflow.carrying=true;return showSessionsPage();};
   $('#backToStorage').onclick=()=>$('#btnStorage').onclick();

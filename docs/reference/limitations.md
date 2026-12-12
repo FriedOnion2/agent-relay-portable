@@ -4,7 +4,8 @@
 
 ## 当前限制
 
-- WorkBuddy / Claude / SDK / Codex / CodeBuddy CLI 最多读取 32 MiB，超出时可导出带标记的部分内容，迁移会停止；DSH 普通/解压数据与 CodeBuddy IDE 总读取量超过限制会拒绝读取。
+- Codex 普通和 Zstandard 压缩记录支持读取至 128 MiB。超过 32 MiB 的普通记录会在备份时压缩，压缩后的单文件仍须在 32 MiB 内。
+- WorkBuddy / Claude / SDK / CodeBuddy CLI 最多读取 32 MiB，超出时可导出带标记的部分内容，迁移会停止；DSH 普通/解压数据与 CodeBuddy IDE 总读取量超过限制会拒绝读取。
 - Claude / SDK 默认读取当前 parentUuid 主链，不合并旧分支与子代理；压缩前的旧原文仍在原文件中，但不作为当前上下文重复迁移。
 - DSH 导出保留事件历史，不重放 surface replacement、compaction、seed 或 native resume 状态。
 - 开发版文件转换支持 WorkBuddy 两版、DSH、Claude Code、Claude Agent SDK、Codex 和 CodeBuddy CLI。Gemini CLI 使用会话文件导入。反重力、Gemini Apps 与元宝支持文本接力。

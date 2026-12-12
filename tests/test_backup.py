@@ -176,6 +176,30 @@ class BackupTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             backup.inspect(reading)
 
+    def test_codex_streamed_backup_restores_once_and_retains_last_message(self):
+        from relay.adapters.codex import CodexAdapter
+        import importlib.util
+        if not importlib.util.find_spec('zstandard'):
+            self.skipTest('requires zstandard')
+        source = CodexAdapter(home=str(self.root / 'source-codex'))
+        registry._CACHE['codex'] = source
+        path = Path(source.write(sample(), cwd=str(self.project)))
+        original = path.read_bytes()
+        path.write_bytes(b'{"type":"event_msg","payload":{}}\n' * 5000 + original)
+        sid = next(source.discover()).id
+        with patch.object(archive, 'MAX_FILE', 16384):
+            package = backup.export('sessions', ['codex'])
+            self.assertTrue(package['ok'], package)
+            self.assertEqual(backup.export('sessions', ['codex'], baseline=package['path'])['unchanged'], 1)
+            target = CodexAdapter(home=str(self.root / 'target-codex'))
+            registry._CACHE['codex'] = target
+            options = {'projects': {source.read(sid).cwd: str(self.local)}}
+            report = backup.plan(package['path'], options)
+            self.assertEqual(report['ready'], 1, report)
+            self.assertTrue(backup.restore(package['path'], options, report['token'])['ok'])
+            self.assertEqual(target.read(sid).first_user_text(), source.read(sid).first_user_text())
+            self.assertEqual(backup.plan(package['path'], options)['skip'], 1)
+
     def test_conflicts_skip_and_copy_are_repeatable_without_overwrite(self):
         package = self.export()
         # Existing source records and Skill are protected, even on the same device.

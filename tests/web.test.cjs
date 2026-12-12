@@ -285,6 +285,20 @@ test('home defers session listing until navigation and reuses the list on return
   assert.equal(t.app.workflow.page,'sessions');
 });
 
+test('loading another page keeps selections and discards overlapping sessions', async()=>{
+  const t=setup();
+  const loading=t.app.loadSessions();
+  t.response(0,{ok:true,sessions:[{id:'a'}],has_more:true});
+  await loading;
+  t.app.selectAll('sessions',true);
+  const more=t.el('#list').children[1].onclick();
+  assert.match(t.requests[1].url,/offset=1$/);
+  t.response(1,{ok:true,sessions:[{id:'a'},{id:'b'}],has_more:false});
+  await more;
+  assert.deepEqual([...t.app.state.sessions].map(row=>row.id),['a','b']);
+  assert.deepEqual([...t.app.selections.sessions.selected],['a']);
+});
+
 test('a late session-list response cannot replace the newly selected source',async()=>{
   const t=setup();
   const old=t.app.loadSessions();

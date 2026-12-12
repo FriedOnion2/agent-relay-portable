@@ -1,4 +1,9 @@
 {
+  "err.codex_too_large": "Codex 会话超过 128 MiB 读取上限",
+  "ui.rescan_sources": "重新扫描",
+  "ui.load_more_sessions": "加载更多会话",
+  "ui.discovery_counts": "可读 {readable} 条，受限 {unavailable} 条",
+  "ui.compressed_count": " · 压缩记录 {count} 条",
   "ui.gemini_desktop_stored": "已保存至 AgentRelay 的记录有 {count} 条",
   "err.gemini_desktop_read": "读取 Gemini 窗口失败或超时。请打开 Gemini，展开侧栏后刷新。",
   "err.gemini_desktop_changed": "当前打开的聊天已改变。请刷新最近聊天后重新选择。",

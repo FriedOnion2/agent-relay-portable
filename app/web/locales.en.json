@@ -1,4 +1,9 @@
 {
+  "err.codex_too_large": "Codex session exceeds the 128 MiB read limit",
+  "ui.rescan_sources": "Rescan",
+  "ui.load_more_sessions": "Load more sessions",
+  "ui.discovery_counts": "{readable} readable, {unavailable} restricted",
+  "ui.compressed_count": " · {count} compressed",
   "ui.gemini_desktop_stored": "{count} records saved to AgentRelay",
   "err.gemini_desktop_read": "Could not read the Gemini window in time. Open Gemini, expand its sidebar and refresh.",
   "err.gemini_desktop_changed": "The open conversation changed. Refresh recent chats and select again.",
