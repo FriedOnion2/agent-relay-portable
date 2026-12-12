@@ -27,7 +27,7 @@ from types import SimpleNamespace
 from .adapters.base import _norm_cwd
 from .adapters.workbuddy import WorkBuddyAdapter
 from .adapters.dsh import read_records
-from .paths import atomic_write, ensure_directory, validate_session_id
+from .paths import open_jsonl, atomic_write, ensure_directory, validate_session_id
 from . import oplog
 from .windows import WindowsSource
 
@@ -35,7 +35,7 @@ MAX_BYTES = 32 * 1024 * 1024
 
 
 def _jsonl(path):
-    with Path(path).open("rb") as stream:
+    with open_jsonl(path, MAX_BYTES) as stream:
         raw = stream.read(MAX_BYTES + 1)
     if not raw or len(raw) > MAX_BYTES:
         raise ValueError(message_text('err.native_session_is_empty_or_exceeds_32_mib_complete_migration_is_not_possible'))

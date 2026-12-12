@@ -45,6 +45,8 @@
   "err.community_plugin_response_exceeds_32_mib": "Community plugin response exceeds 32 MiB",
   "err.community_plugins_do_not_support_writes_yet_select_a_writable_built_in_target": "Community plugins do not support writes yet; select a writable built-in target",
   "err.community_plugins_only_support_reading_and_conversion_native_session_packaging_is_not_avai": "Community plugins only support reading and conversion; native session packaging is not available yet",
+  "err.codex_zstd_missing": "Compressed Codex sessions require zstandard from requirements-optional.txt",
+  "err.codex_zstd_invalid": "Compressed Codex session is damaged, oversized or unsupported",
   "err.compressed_dsh_session_detected_install_zstandard_from_requirements_optional_txt": "Compressed DSH session detected; install zstandard from requirements-optional.txt",
   "err.config_json_is_not_a_json_object_fix_the_configuration_first": "config.json is not a JSON object; fix the configuration first",
   "err.configuration_must_be_a_json_object": "Configuration must be a JSON object",

@@ -1,4 +1,5 @@
 """A native thread ID can have several independently selectable rollouts."""
+import importlib.util
 import json
 import io
 import sys
@@ -135,10 +136,50 @@ class CodexVariantsTests(unittest.TestCase):
             plans = [preview.conversion('codex', row.id, 'claude') for row in rows]
             self.assertNotEqual(plans[0]['token'], plans[1]['token'])
             selected = Path(rows[1].path)
-            original = selected.read_text(encoding='utf-8')
-            changed = original.replace('variant', 'changed')
+            original = selected.read_bytes()
+            if selected.suffix == '.zst':
+                import zstandard
+                original = zstandard.ZstdDecompressor().decompress(original)
+            changed = original.replace(b'variant', b'changed')
             self.assertNotEqual(original, changed)
-            selected.write_text(changed, encoding='utf-8')
+            if selected.suffix == '.zst':
+                changed = zstandard.ZstdCompressor().compress(changed)
+            selected.write_bytes(changed)
             with self.assertRaisesRegex(ValueError, '变化|改变'):
                 registry.transfer('codex', rows[1].id, 'claude', preview_token=plans[1]['token'])
             self.assertFalse(Path(target.home).exists())
+
+
+@unittest.skipUnless(importlib.util.find_spec('zstandard'), 'requires zstandard')
+class CompressedCodexVariantsTests(CodexVariantsTests):
+    def setUp(self):
+        super().setUp()
+        import zstandard
+        self.plain = self.paths[1]
+        self.paths[1] = self.plain.with_suffix('.jsonl.zst')
+        self.paths[1].write_bytes(zstandard.ZstdCompressor().compress(self.plain.read_bytes()))
+        self.plain.unlink()
+
+    def test_plain_sibling_wins_and_selector_survives_compression(self):
+        selected = next(row for row in self.source.discover() if row.path.endswith('.zst'))
+        self.plain.write_bytes(self.paths[0].read_bytes())
+        self.assertEqual(len(list(self.source.discover())), 2)
+        self.assertEqual(self.source.read(selected.id).first_user_text(), 'variant 1')
+        self.plain.unlink()
+        self.assertEqual(self.source.read(selected.id).first_user_text(), 'variant 2')
+
+    def test_invalid_partial_and_oversize_frames_are_isolated(self):
+        import zstandard
+        frame = self.paths[1].read_bytes()
+        for data in (b'bad', frame[:-1], frame + frame, zstandard.ZstdCompressor().compress(b'a' * 1024)):
+            with self.subTest(size=len(data)), patch('relay.adapters.codex.MAX_SCAN_BYTES', 512):
+                self.paths[1].write_bytes(data)
+                rows = list(self.source.discover())
+                self.assertEqual(sum(row.readable for row in rows), 1)
+                self.assertTrue(next(row.error for row in rows if not row.readable))
+
+    def test_title_index_refresh_does_not_reparse_rollouts(self):
+        list(self.source.discover())
+        Path(self.source.index_path).write_text(json.dumps({'id': SID, 'thread_name': 'new title'}), encoding='utf8')
+        with patch.object(self.source, '_peek', side_effect=AssertionError):
+            self.assertEqual({row.title for row in self.source.discover()}, {'new title'})

@@ -45,6 +45,8 @@
   "err.community_plugin_response_exceeds_32_mib": "社区插件返回内容超过 32 MiB",
   "err.community_plugins_do_not_support_writes_yet_select_a_writable_built_in_target": "社区插件尚未开放写入；请选择内置可写目标",
   "err.community_plugins_only_support_reading_and_conversion_native_session_packaging_is_not_avai": "社区插件仅支持读取与转换；尚不支持原生会话打包",
+  "err.codex_zstd_missing": "读取 Codex 压缩会话需要 zstandard，请安装 requirements-optional.txt",
+  "err.codex_zstd_invalid": "Codex 压缩会话损坏、超限或格式不受支持",
   "err.compressed_dsh_session_detected_install_zstandard_from_requirements_optional_txt": "已识别 DSH 压缩会话；请安装 requirements-optional.txt 的 zstandard",
   "err.config_json_is_not_a_json_object_fix_the_configuration_first": "config.json 不是 JSON 对象，请先修复配置",
   "err.configuration_must_be_a_json_object": "配置必须是 JSON 对象",

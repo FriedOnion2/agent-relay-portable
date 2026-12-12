@@ -222,13 +222,40 @@ def validate_session_id(sid: str) -> str:
     return sid
 
 
+def open_jsonl(path, max_bytes):
+    """Open plain JSONL or a bounded, complete Codex Zstandard frame."""
+    if not os.fspath(path).endswith('.jsonl.zst'):
+        return open(path, 'rb')
+    from io import BytesIO
+    try:
+        import zstandard as zstd
+    except ImportError:
+        raise ValueError(message_text('err.codex_zstd_missing')) from None
+
+    limit = max_bytes or 32 * 1024 * 1024
+    with open(path, 'rb') as source:
+        frame = source.read(limit + 1)
+    try:
+        # A declared frame size overrides max_output_size in python-zstandard.
+        if len(frame) > limit or zstd.frame_content_size(frame) > limit:
+            raise ValueError(message_text('err.native_session_is_empty_or_exceeds_32_mib_complete_migration_is_not_possible'))
+        data = zstd.ZstdDecompressor().decompress(frame, max_output_size=limit, allow_extra_data=False)
+    except zstd.ZstdError as exc:
+        raise ValueError(message_text('err.codex_zstd_invalid')) from exc
+    if not data or not data.endswith(b'\n'):
+        raise ValueError(message_text('err.native_session_last_line_is_incomplete_close_the_source_app_and_retry'))
+    return BytesIO(data)
+
+
 def read_jsonl(path: str, max_bytes: int | None = None, strict: bool = False):
     """Read bounded objects; strict native readers reject corrupt/incomplete rows."""
     import json
 
     read = 0
-    with open(path, "rb") as f:
-        truncated = bool(max_bytes and os.fstat(f.fileno()).st_size > max_bytes)
+    with open_jsonl(path, max_bytes) as f:
+        # Compressed inputs above the limit have already been rejected.
+        truncated = bool(max_bytes and not os.fspath(path).endswith('.jsonl.zst')
+                         and os.fstat(f.fileno()).st_size > max_bytes)
         while True:
             line = f.readline(max_bytes - read + 1) if max_bytes else f.readline()
             if not line:
