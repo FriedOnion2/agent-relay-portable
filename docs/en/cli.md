@@ -27,7 +27,7 @@ RELAY_LANG=en python3 app/cli.py doctor
 ```bash
 python3 app/cli.py backup --mode all --agents workbuddy workbuddy_ai codex
 python3 app/cli.py backup --mode sessions --agents claude codex
-python3 app/cli.py backup --mode markdown --agents claude --no-thinking
+python3 app/cli.py backup --mode markdown --agents claude --no-thinking --redact-secrets
 python3 app/cli.py import-backup <backup.zip> --mapping mapping.json --dry-run
 python3 app/cli.py import-backup <backup.zip> --mapping mapping.json --preview-token <token>
 ```
