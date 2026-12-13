@@ -12,7 +12,9 @@
 
 **中文** | [English](README.en.md)
 
-**AI 编程助手的对话记录与 Skill 散落在各自本地目录里，换电脑、切双系统或换工具时很难带走。** AgentRelay Portable 让你在本机浏览、搜索、导出和跨软件迁移对话与 Skill，并支持打包到移动盘在 Windows / macOS / Linux 间恢复与增量备份。
+**你的 AI 工作记录随身库。换电脑、换模型、换客户端，随时继续之前的工作。**
+
+AgentRelay Portable 在本机集中管理散落在不同 AI 编程助手里的对话与 Skill。你可以全文搜索、导出记录、跨客户端迁移会话，也可以在 Windows、macOS 和 Linux 之间进行完整备份、增量备份和恢复。
 
 支持 **Claude Code / Claude Agent SDK · OpenAI Codex · Gemini CLI / Gemini Apps · Google Antigravity · WorkBuddy（国内版 / 国际版）· DeepSeek Harness (DSH) · CodeBuddy (CLI / IDE) · 腾讯元宝（JSON 导出）**，提供中英文网页界面与命令行。
 

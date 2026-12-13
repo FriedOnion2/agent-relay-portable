@@ -12,7 +12,9 @@
 
 [中文](README.md) | **English**
 
-**AI coding assistant chats and Skills are scattered across incompatible local directories, making them hard to search, carry to another machine, or move between tools.** AgentRelay Portable is a local-first Web & CLI tool to browse, search, export, migrate, and incrementally back up chats and Skills across Windows, macOS, and Linux.
+**Your portable AI work history. Pick up where you left off, even when you switch computers, models, or apps.**
+
+AgentRelay Portable brings conversations and Skills from different AI coding assistants together on your device. Search and export your history, move sessions between clients, or create and restore full and incremental backups across Windows, macOS, and Linux.
 
 Supports **Claude Code / Claude Agent SDK · OpenAI Codex · Gemini CLI / Gemini Apps · Google Antigravity · WorkBuddy (Domestic / International) · DeepSeek Harness (DSH) · CodeBuddy (CLI / IDE) · Tencent Yuanbao (JSON exports)** with a bilingual Chinese/English Web UI and CLI.
 
