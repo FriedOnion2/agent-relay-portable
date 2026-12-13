@@ -37,7 +37,7 @@ AgentRelay Portable 在本机集中管理散落在不同 AI 编程助手里的�
 
 ## 快速开始
 
-**最新正式版：[v1.6.0](https://github.com/FriedOnion2/agent-relay-portable/releases/tag/v1.6.0)**（各客户端实测与文件层边界见 [兼容状态](docs/reference/compatibility.md)）。
+**最新正式版：[v1.6.1](https://github.com/FriedOnion2/agent-relay-portable/releases/tag/v1.6.1)**（各客户端实测与文件层边界见 [兼容状态](docs/reference/compatibility.md)）。
 
 ### 1. 开箱即用（推荐）
 
