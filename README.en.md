@@ -39,7 +39,7 @@ Different tools store transcripts differently. AgentRelay separates native sessi
 
 ## Quick start
 
-**Latest stable release: [v1.6.0](https://github.com/FriedOnion2/agent-relay-portable/releases/tag/v1.6.0)** (see [compatibility summary](docs/en/compatibility.md) for client-resume vs. file-level test coverage).
+**Latest stable release: [v1.6.1](https://github.com/FriedOnion2/agent-relay-portable/releases/tag/v1.6.1)** (see [compatibility summary](docs/en/compatibility.md) for client-resume vs. file-level test coverage).
 
 ### 1. Portable release (recommended)
 
