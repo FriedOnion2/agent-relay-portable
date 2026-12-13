@@ -176,6 +176,56 @@ class BackupTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             backup.inspect(reading)
 
+    def test_codex_compressed_scan_and_reading_package_metadata_redaction(self):
+        from relay.adapters.codex import CodexAdapter
+        try:
+            import zstandard
+        except ImportError:
+            self.skipTest('requires zstandard')
+        source = CodexAdapter(home=str(self.root / 'source-codex'))
+        registry._CACHE['codex'] = source
+        path = Path(source.home) / 'rollout-sample.jsonl.zst'
+        path.parent.mkdir(parents=True, exist_ok=True)
+        secret = 'ghp_' + 'A1' * 18
+        records = [
+            {'type': 'session_meta', 'payload': {'id': 'sample', 'cwd': str(self.project)}},
+            {'type': 'response_item', 'payload': {'type': 'message', 'role': 'user',
+             'content': [{'type': 'input_text', 'text': 'token=' + secret}]}}
+        ]
+        raw = b''.join(json.dumps(row).encode() + b'\n' for row in records)
+        path.write_bytes(zstandard.ZstdCompressor().compress(raw))
+        result = backup.export('sessions', ['codex'])
+        self.assertEqual(result['findings'], {'sessions': 1, 'total': 1, 'unscanned': 0})
+        reading = backup.export('markdown', ['codex'], redact_secrets=True)
+        manifest, files = archive.read_package(reading['path'], backup.READING_KIND)
+        self.assertNotIn(secret, json.dumps(manifest))
+        self.assertFalse(any(secret.encode() in data for data, _ in files.values()))
+        self.assertTrue(any(b'[REDACTED:github-token]' in data for data, _ in files.values()))
+
+    def test_codex_streamed_backup_restores_once_and_retains_last_message(self):
+        from relay.adapters.codex import CodexAdapter
+        import importlib.util
+        if not importlib.util.find_spec('zstandard'):
+            self.skipTest('requires zstandard')
+        source = CodexAdapter(home=str(self.root / 'source-codex'))
+        registry._CACHE['codex'] = source
+        path = Path(source.write(sample(), cwd=str(self.project)))
+        original = path.read_bytes()
+        path.write_bytes(b'{"type":"event_msg","payload":{}}\n' * 5000 + original)
+        sid = next(source.discover()).id
+        with patch.object(archive, 'MAX_FILE', 16384):
+            package = backup.export('sessions', ['codex'])
+            self.assertTrue(package['ok'], package)
+            self.assertEqual(backup.export('sessions', ['codex'], baseline=package['path'])['unchanged'], 1)
+            target = CodexAdapter(home=str(self.root / 'target-codex'))
+            registry._CACHE['codex'] = target
+            options = {'projects': {source.read(sid).cwd: str(self.local)}}
+            report = backup.plan(package['path'], options)
+            self.assertEqual(report['ready'], 1, report)
+            self.assertTrue(backup.restore(package['path'], options, report['token'])['ok'])
+            self.assertEqual(target.read(sid).first_user_text(), source.read(sid).first_user_text())
+            self.assertEqual(backup.plan(package['path'], options)['skip'], 1)
+
     def test_conflicts_skip_and_copy_are_repeatable_without_overwrite(self):
         package = self.export()
         # Existing source records and Skill are protected, even on the same device.
@@ -403,3 +453,59 @@ class BackupTests(unittest.TestCase):
         for options in ({'projects': []}, {'conflict': 'overwrite'}, {'unknown': True}):
             with self.assertRaises(ValueError):
                 backup.plan(package, options)
+
+    def test_backup_secret_scan_markdown_redaction_and_list_backups(self):
+        from relay import ir
+        secret = 'ghp_' + 'A1' * 18
+        conv = ir.Conversation(turns=[ir.Turn(ir.USER, [ir.Block.text_block('token=' + secret)])])
+        self.sources['workbuddy'].write(conv, cwd=str(self.project), session_id='secret-id')
+        native_result = backup.export('sessions', ['workbuddy'], redact_secrets=True)
+        self.assertGreaterEqual(native_result['findings']['total'], 1)
+        self.assertEqual(native_result['findings']['unscanned'], 0)
+        _, native_files = archive.read_package(native_result['path'], backup.KIND)
+        self.assertTrue(any(secret.encode('utf-8') in data for data, _ in native_files.values()))
+        self.assertGreaterEqual(backup.inspect(native_result['path'])['health']['findings']['total'], 1)
+        md_result = backup.export('markdown', ['workbuddy'], redact_secrets=True)
+        self.assertEqual(md_result['findings']['total'], 0)
+        _, md_files = archive.read_package(md_result['path'], backup.READING_KIND)
+        self.assertTrue(any(b'[REDACTED:github-token]' in data for data, _ in md_files.values()))
+        self.assertFalse(any(secret.encode('utf-8') in data for data, _ in md_files.values()))
+        with patch.object(session_store, 'collect_session', return_value=(
+            None, {'kind': session_store.KIND, 'agent': 'workbuddy', 'session': {'id': 'z', 'cwd': str(self.project)}},
+            {'session.jsonl.zstd': (b'not-zstd', False)}
+        )):
+            unscanned_res = backup.export('sessions', ['workbuddy'])
+        self.assertGreaterEqual(unscanned_res['findings']['unscanned'], 1)
+        listed = backup.list_backups()
+        self.assertEqual(len(listed), 3)
+        self.assertEqual({row['mode'] for row in listed}, {'sessions', 'markdown'})
+
+    def test_backup_zstd_secret_scan_covers_multiframe_truncated_and_oversized_limits(self):
+        try:
+            import zstandard as zstd
+        except ImportError:
+            self.skipTest('zstandard not installed')
+        secret = 'ghp_' + 'B2' * 18
+        cctx = zstd.ZstdCompressor()
+        multi = cctx.compress(b'line 1\n') + cctx.compress(('token=' + secret + '\n').encode('utf-8'))
+        with patch.object(session_store, 'collect_session', return_value=(
+            None, {'kind': session_store.KIND, 'agent': 'workbuddy', 'session': {'id': 'z1', 'cwd': str(self.project)}},
+            {'session.jsonl.zstd': (multi, False)}
+        )):
+            res = backup.export('sessions', ['workbuddy'])
+        self.assertGreaterEqual(res['findings']['total'], 1)
+        self.assertEqual(res['findings']['unscanned'], 0)
+        truncated = multi[:-5]
+        with patch.object(session_store, 'collect_session', return_value=(
+            None, {'kind': session_store.KIND, 'agent': 'workbuddy', 'session': {'id': 'z2', 'cwd': str(self.project)}},
+            {'session.jsonl.zstd': (truncated, False)}
+        )):
+            trunc_res = backup.export('sessions', ['workbuddy'])
+        self.assertEqual(trunc_res['findings']['unscanned'], 1)
+        bomb = cctx.compress(b'A' * 4096)
+        with patch.object(archive, 'MAX_FILE', 1024), patch.object(session_store, 'collect_session', return_value=(
+            None, {'kind': session_store.KIND, 'agent': 'workbuddy', 'session': {'id': 'z3', 'cwd': str(self.project)}},
+            {'session.jsonl.zstd': (bomb, False)}
+        )):
+            bomb_res = backup.export('sessions', ['workbuddy'])
+        self.assertEqual(bomb_res['findings']['unscanned'], 1)

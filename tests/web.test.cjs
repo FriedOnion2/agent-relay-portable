@@ -258,7 +258,7 @@ function setup({automaticPreview=true,confirmed=true,randomUUID}={}){
   for(const [name,text] of scriptParts)vm.runInContext(text,context,{filename:name});
   vm.runInContext('globalThis.app={init,backupState,backupOptions,buildBackupAgents,exportBackup,inspectBackup,previewBackup,importBackup,importYuanbao,workflow,showPage,renderOperationResult,selectPackage,selections,selectAll,storeBatch,state,loadSessions,openSession,doTransfer,doImportWindows,updateActions,bind,buildTarget,buildTabs,loadSources,storeCurrent,refreshStorage,restoreStored,buildSkillAgents,loadSkills,refreshSkillPackages,storeSelectedSkill,restoreSelectedSkill,corpusState,searchCorpus,openCorpusDocument,renderDraftCandidates,exportDraft,updateDraftAction,startCorpusJob,pollCorpusJob,cancelCorpusJob,setLang,sep,tr,ts,applyStatic,renderChips,renderList,renderDetail,doBatch,openHistory,refreshHistory,renderHistory,undoOperation,getLang:()=>lang};',context);
   const response = (index,body,status=200)=>requests[index].resolve({ok:status<400,status,json:async()=>body});
-  return {app:context.app, elements, requests, previews, response, document, el:document.querySelector};
+  return {app:context.app, elements, requests, previews, response, document, navigator:context.navigator, el:document.querySelector};
 }
 
 test('home defers session listing until navigation and reuses the list on return', async()=>{
@@ -283,6 +283,20 @@ test('home defers session listing until navigation and reuses the list on return
   t.el('#chooseToStore').onclick();
   assert.equal(t.requests.length,4);
   assert.equal(t.app.workflow.page,'sessions');
+});
+
+test('loading another page keeps selections and discards overlapping sessions', async()=>{
+  const t=setup();
+  const loading=t.app.loadSessions();
+  t.response(0,{ok:true,sessions:[{id:'a'}],has_more:true});
+  await loading;
+  t.app.selectAll('sessions',true);
+  const more=t.el('#list').children[1].onclick();
+  assert.match(t.requests[1].url,/offset=1$/);
+  t.response(1,{ok:true,sessions:[{id:'a'},{id:'b'}],has_more:false});
+  await more;
+  assert.deepEqual([...t.app.state.sessions].map(row=>row.id),['a','b']);
+  assert.deepEqual([...t.app.selections.sessions.selected],['a']);
 });
 
 test('a late session-list response cannot replace the newly selected source',async()=>{
@@ -1112,4 +1126,39 @@ test('index.html loads its scripts in a safe order and every referenced file exi
   // 只有 app-start.js 在加载时就会调用 init()；其余文件加载时不应执行业务流程。
   assert.match(fs.readFileSync(path.join(__dirname,'../app/web/app-start.js'),'utf8'),/^init\(\)\.catch/m);
   assert.doesNotMatch(script,/^init\(\)/m);
+});
+
+test('copy handoff button copies generated text and skill preview renders diff summary',async()=>{
+  const t=setup();t.app.bind();t.app.setLang('en');
+  let copied='';t.navigator.clipboard={writeText:async v=>{copied=v;}};
+  t.app.state.current={source:'codex',id:'s1'};
+  const copying=t.el('#btnCopyHandoff').onclick();
+  assert.equal(t.requests[0].url,'/api/chat-handoff');
+  t.response(0,{ok:true,text:'handoff body'});await copying;
+  assert.equal(copied,'handoff body');
+  assert.match(t.el('#toast').children[0].textContent,/copied to clipboard/);
+  t.el('#skillPackage').value='/usb/skill.zip';t.el('#skillTargetAgent').value='claude';
+  const previewing=t.el('#previewSkill').onclick();
+  assert.equal(t.requests[1].url,'/api/preview-skill');
+  t.response(1,{ok:true,exists:true,destination:'/skills/s',added:['a.md'],modified:['SKILL.md'],unchanged:[],local_only:[],notes:[],diffs:[{path:'SKILL.md',diff:'-old\n+new'}]});
+  await previewing;
+  assert.match(t.el('#skillDiffResult').textContent,/Added 1 · Modified 1/);
+  assert.match(t.el('#skillDiffResult').textContent,/\+new/);
+  t.el('#skillName').value='new-name';
+  t.el('#skillName').oninput();
+  assert.equal(t.el('#skillDiffResult').textContent,'');
+  const stale=t.el('#previewSkill').onclick();
+  t.el('#skillTargetAgent').value='codex';
+  t.el('#skillTargetAgent').oninput();
+  t.response(2,{ok:true,destination:'/old-target'});
+  await stale;
+  assert.equal(t.el('#skillDiffResult').textContent,'');
+  t.navigator.clipboard=undefined;
+  const copyFail=t.el('#btnCopyHandoff').onclick();
+  t.response(3,{ok:true,text:'handoff'});await copyFail;
+  assert.match(t.el('#toast').children[0].textContent,/Copy failed/);
+  const previewErr=t.el('#previewSkill').onclick();
+  t.response(4,{ok:false,error:'bad skill zip'},400);await previewErr;
+  assert.equal(t.el('#previewSkill').disabled,false);
+  assert.match(t.el('#toast').children[0].textContent,/bad skill zip/);
 });

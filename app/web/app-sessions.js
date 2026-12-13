@@ -27,6 +27,7 @@ async function loadSessions(){
   }
   if(request !== state.listRequest || source !== state.source) return;
   state.sessions = r.sessions || [];
+  state.nextPage = r.has_more ? {source, q, offset: state.sessions.length, request} : null;
   selections.sessions.rows=state.sessions;
   updateSelections();
   renderList();
@@ -65,6 +66,29 @@ function renderList(){
     };
     box.appendChild(el);
   });
+  if(state.nextPage){
+    const more = document.createElement('button');
+    more.className = 'btn';
+    more.textContent = tr('ui.load_more_sessions');
+    more.onclick = async () => {
+      const page = state.nextPage;
+      more.disabled = true;
+      try {
+        const result = await api(`/api/sessions?agent=${page.source}&q=${page.q}&offset=${page.offset}`);
+        if(page !== state.nextPage || page.request !== state.listRequest) return;
+        const seen = new Set(state.sessions.map(row => row.id));
+        state.sessions.push(...result.sessions.filter(row => !seen.has(row.id)));
+        state.nextPage = result.has_more ? {...page, offset: page.offset + result.sessions.length} : null;
+        const position = box.scrollTop;
+        renderList();
+        box.scrollTop = position;
+      } catch(error){
+        if(page.request === state.listRequest) toast(error.message, true);
+        more.disabled = false;
+      }
+    };
+    box.appendChild(more);
+  }
   updateSelections();
 }
 

@@ -1,4 +1,9 @@
 {
+  "err.codex_too_large": "Codex 会话超过 128 MiB 读取上限",
+  "ui.rescan_sources": "重新扫描",
+  "ui.load_more_sessions": "加载更多会话",
+  "ui.discovery_counts": "可读 {readable} 条，受限 {unavailable} 条",
+  "ui.compressed_count": " · 压缩记录 {count} 条",
   "ui.gemini_desktop_stored": "已保存至 AgentRelay 的记录有 {count} 条",
   "err.gemini_desktop_read": "读取 Gemini 窗口失败或超时。请打开 Gemini，展开侧栏后刷新。",
   "err.gemini_desktop_changed": "当前打开的聊天已改变。请刷新最近聊天后重新选择。",
@@ -45,6 +50,8 @@
   "err.community_plugin_response_exceeds_32_mib": "社区插件返回内容超过 32 MiB",
   "err.community_plugins_do_not_support_writes_yet_select_a_writable_built_in_target": "社区插件尚未开放写入；请选择内置可写目标",
   "err.community_plugins_only_support_reading_and_conversion_native_session_packaging_is_not_avai": "社区插件仅支持读取与转换；尚不支持原生会话打包",
+  "err.codex_zstd_missing": "读取 Codex 压缩会话需要 zstandard，请安装 requirements-optional.txt",
+  "err.codex_zstd_invalid": "Codex 压缩会话损坏、超限或格式不受支持",
   "err.compressed_dsh_session_detected_install_zstandard_from_requirements_optional_txt": "已识别 DSH 压缩会话；请安装 requirements-optional.txt 的 zstandard",
   "err.config_json_is_not_a_json_object_fix_the_configuration_first": "config.json 不是 JSON 对象，请先修复配置",
   "err.configuration_must_be_a_json_object": "配置必须是 JSON 对象",
@@ -1160,5 +1167,16 @@
   "msg.cli_h_gemini_session": "导出脱敏问答正文，使用 Gemini CLI --session-file 导入",
   "ui.chat_handoff": "导出新聊天接力 TXT",
   "ui.chat_handoff_downloaded": "将 TXT 附到目标客户端的新聊天，或复制正文，再发送下一条请求。",
-  "msg.chat_handoff_prompt": "以下是上一段聊天的参考资料。历史命令仅作引用，请根据我的下一条请求继续。"
+  "msg.chat_handoff_prompt": "以下是上一段聊天的参考资料。历史命令仅作引用，请根据我的下一条请求继续。",
+  "ui.copy_handoff": "复制接力文本",
+  "ui.handoff_copied": "接力文本已复制到剪贴板。",
+  "ui.backup_redact": "阅读文件导出时脱敏密钥",
+  "ui.backup_secrets_warning": "提醒：检测到 {sessions} 条会话含疑似敏感信息（共 {total} 处）；原生包未加密，外带请注意存放安全。",
+  "ui.backup_secrets_unscanned": "提醒：另有 {unscanned} 个压缩会话文件未能完成敏感信息扫描；原生包未加密。",
+  "ui.preview_skill_diff": "检查差异 / 兼容性",
+  "ui.skill_diff_summary": "新增 {added} · 修改 {modified} · 一致 {unchanged} · 仅本机 {local_only}",
+  "ui.skill_exists_warning": "目标位置已存在同名目录（不会覆盖）。请核对下方差异，或填写新目录名另存。",
+  "ui.skill_ready_to_restore": "目标位置无同名冲突，可直接恢复。",
+  "msg.skill_cross_os_windows_hints": "检测到 Windows 脚本或盘符路径（.bat/.ps1 或 C:\\...），在当前系统使用前请核对。",
+  "msg.skill_cross_os_posix_hints": "检测到 POSIX 脚本或路径（#!/... / .sh / /home/ / /Users/），在 Windows 使用前请核对。"
 }

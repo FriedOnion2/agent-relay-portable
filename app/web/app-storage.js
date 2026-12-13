@@ -50,7 +50,7 @@ async function refreshSkillPackages(){
       const label=document.createElement('div');label.textContent=row.error ? row.path+'\n'+tm(row,'error') :
         (AGENTS[row.agent]||row.agent)+' · '+(row.skill?.name||tr('ui.skill'))+'\n'+row.path;item.appendChild(label);
       if(!row.error){const button=document.createElement('button');button.className='btn';button.textContent=tr('ui.choose_to_restore');
-        button.onclick=()=>{$('#skillPackage').value=row.path;$('#skillTargetAgent').value=row.agent;};item.appendChild(button);}
+        button.onclick=()=>{clearSkillPreview();$('#skillPackage').value=row.path;$('#skillTargetAgent').value=row.agent;};item.appendChild(button);}
       box.appendChild(item);
     }
     if(!(r.packages||[]).length) box.textContent=tr('ui.no_skill_packages_yet_default_directory_root',{root:r.root});
@@ -71,6 +71,35 @@ async function storeSelectedSkill(){
   finally{state.transferring=false;$('#storeSkill').disabled=false;updateActions();}
 }
 
+let skillPreviewRevision=0;
+function clearSkillPreview(){
+  skillPreviewRevision++;
+  $('#skillDiffResult').textContent='';
+}
+
+async function previewSelectedSkill(){
+  if(state.transferring) return;
+  clearSkillPreview();
+  const revision=skillPreviewRevision;
+  const payload={package:$('#skillPackage').value.trim(),agent:$('#skillTargetAgent').value,
+    skills_dir:$('#targetSkillsDir').value.trim()||null,name:$('#skillName').value.trim()||null};
+  if(!payload.package) return toast(tr('ui.enter_the_skill_package_path'),true);
+  state.transferring=true;$('#previewSkill').disabled=true;updateActions();
+  try{
+    const r=await api('/api/preview-skill',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
+    if(revision!==skillPreviewRevision) return;
+    const lines=[
+      r.exists?tr('ui.skill_exists_warning'):tr('ui.skill_ready_to_restore'),
+      r.destination,
+      tr('ui.skill_diff_summary',{added:r.added?.length||0,modified:r.modified?.length||0,unchanged:r.unchanged?.length||0,local_only:r.local_only?.length||0}),
+      ...tms(r,'notes'),
+      ...(r.diffs||[]).map(d=>'\n--- '+d.path+' ---\n'+d.diff)
+    ].filter(Boolean);
+    $('#skillDiffResult').textContent=lines.join('\n');
+  }catch(e){if(revision===skillPreviewRevision) toast(tr('ui.failed_to_restore_the_skill_error',{error:e.message}),true);}
+  finally{state.transferring=false;$('#previewSkill').disabled=false;updateActions();}
+}
+
 async function restoreSelectedSkill(){
   if(state.transferring) return;
   const payload={package:$('#skillPackage').value.trim(),agent:$('#skillTargetAgent').value,
@@ -79,6 +108,7 @@ async function restoreSelectedSkill(){
   state.transferring=true;$('#restoreSkill').disabled=true;updateActions();
   try{
     const r=await api('/api/restore-skill',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
+    clearSkillPreview();
     $('#skillResult').textContent=tr('ui.restored_name_directory_path',{name:r.name,path:r.path})+tms(r,'notes').join('\n');
   }catch(e){toast(tr('ui.failed_to_restore_the_skill_error',{error:e.message}),true);}
   finally{state.transferring=false;$('#restoreSkill').disabled=false;updateActions();}

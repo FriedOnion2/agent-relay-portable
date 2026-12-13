@@ -45,6 +45,18 @@ def source_files(conv):
     result = {}
     total = 0
     for item in files:
+        if conv.source == 'codex' and item.stat().st_size > archive.MAX_FILE:
+            from .adapters.codex import MAX_SCAN_BYTES
+            if archive.is_link(item):
+                raise ValueError(message_text('err.only_regular_files_can_be_packaged_symbolic_links_are_excluded'))
+            digest = hashlib.sha256()
+            with item.open('rb') as stream:
+                while chunk := stream.read(1024 * 1024):
+                    if stream.tell() > MAX_SCAN_BYTES:
+                        raise ValueError(message_text('err.codex_too_large'))
+                    digest.update(chunk)
+            result[str(item)] = digest.hexdigest()
+            continue
         raw = archive.read_file(item)
         total += len(raw)
         if total > archive.MAX_TOTAL or len(result) >= archive.MAX_FILES:

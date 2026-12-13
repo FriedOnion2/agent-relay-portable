@@ -27,7 +27,7 @@ from types import SimpleNamespace
 from .adapters.base import _norm_cwd
 from .adapters.workbuddy import WorkBuddyAdapter
 from .adapters.dsh import read_records
-from .paths import atomic_write, ensure_directory, validate_session_id
+from .paths import read_jsonl, atomic_write, ensure_directory, validate_session_id
 from . import oplog
 from .windows import WindowsSource
 
@@ -35,7 +35,22 @@ MAX_BYTES = 32 * 1024 * 1024
 
 
 def _jsonl(path):
-    with Path(path).open("rb") as stream:
+    if str(path).endswith('.jsonl.zst') or (Path(path).name.startswith('rollout-') and Path(path).stat().st_size > MAX_BYTES):
+        from .adapters.codex import MAX_SCAN_BYTES
+        if not str(path).endswith('.zst'):
+            with Path(path).open('rb') as source:
+                source.seek(-1, 2)
+                if source.read(1) != b'\n':
+                    raise ValueError(message_text('err.native_session_last_line_is_incomplete_close_the_source_app_and_retry'))
+        records = []
+        for row, truncated in read_jsonl(str(path), MAX_SCAN_BYTES, strict=True):
+            if truncated:
+                raise ValueError(message_text('err.codex_too_large'))
+            records.append(row)
+        if not records:
+            raise ValueError(message_text('err.invalid_codex_session_metadata'))
+        return records
+    with Path(path).open('rb') as stream:
         raw = stream.read(MAX_BYTES + 1)
     if not raw or len(raw) > MAX_BYTES:
         raise ValueError(message_text('err.native_session_is_empty_or_exceeds_32_mib_complete_migration_is_not_possible'))

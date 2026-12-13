@@ -222,20 +222,65 @@ def validate_session_id(sid: str) -> str:
     return sid
 
 
+def _zstd_lines(stream, limit):
+    """Yield complete lines from one frame and reject trailing or missing bytes."""
+    try:
+        import zstandard as zstd
+    except ImportError:
+        raise ValueError(message_text('err.codex_zstd_missing')) from None
+
+    pending = bytearray()
+    total = 0
+    try:
+        # Bound the decoder window separately from the total expanded bytes.
+        decoder = zstd.ZstdDecompressor(max_window_size=128 * 1024 * 1024).decompressobj()
+        while chunk := stream.read(1024):
+            if decoder.eof:
+                raise ValueError(message_text('err.codex_zstd_invalid'))
+            data = decoder.decompress(chunk)
+            total += len(data)
+            if total > limit:
+                raise ValueError(message_text('err.codex_too_large'))
+            if decoder.unused_data:
+                raise ValueError(message_text('err.codex_zstd_invalid'))
+            start = 0
+            while (end := data.find(b'\n', start)) >= 0:
+                pending.extend(data[start:end + 1])
+                yield bytes(pending)
+                pending.clear()
+                start = end + 1
+            pending.extend(data[start:])
+        if not decoder.eof or not total or pending:
+            raise ValueError(message_text('err.codex_zstd_invalid'))
+    except zstd.ZstdError as exc:
+        raise ValueError(message_text('err.codex_zstd_invalid')) from exc
+
+
+def _plain_lines(stream, limit):
+    remaining = limit
+    while line := stream.readline(remaining + 1 if remaining else -1):
+        if remaining is not None:
+            remaining -= len(line)
+            if remaining < 0:
+                break
+        yield line
+        if remaining == 0:
+            break
+
+
 def read_jsonl(path: str, max_bytes: int | None = None, strict: bool = False):
     """Read bounded objects; strict native readers reject corrupt/incomplete rows."""
     import json
 
     read = 0
-    with open(path, "rb") as f:
+    with open(path, 'rb') as f:
+        compressed = os.fspath(path).endswith('.jsonl.zst')
         truncated = bool(max_bytes and os.fstat(f.fileno()).st_size > max_bytes)
-        while True:
-            line = f.readline(max_bytes - read + 1) if max_bytes else f.readline()
-            if not line:
-                break
+        if compressed and truncated:
+            raise ValueError(message_text('err.codex_zstd_invalid'))
+        lines = _zstd_lines(f, max_bytes or 32 * 1024 * 1024) if compressed else _plain_lines(f, max_bytes)
+        for line in lines:
             read += len(line)
-            if max_bytes and read > max_bytes:
-                break
             try:
                 line = line.decode("utf-8-sig" if read == len(line) else "utf-8", "strict" if strict else "replace").strip()
             except UnicodeError as exc:

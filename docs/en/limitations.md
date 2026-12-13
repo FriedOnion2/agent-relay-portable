@@ -2,7 +2,8 @@
 
 Known limits and unverified items. Chinese original: [reference/limitations.md](../reference/limitations.md), which wins if the two differ.
 
-- WorkBuddy / Claude / SDK / Codex / CodeBuddy CLI read at most 32 MiB. Beyond that, marked partial content can be exported but migration stops. DSH data (plain or decompressed) and total CodeBuddy IDE reads over the limit are refused.
+- Codex supports plain and Zstandard rollouts up to 128 MiB expanded. Backups compress plain rollouts above 32 MiB and require each stored member to fit within 32 MiB.
+- WorkBuddy / Claude / SDK / CodeBuddy CLI read at most 32 MiB. Beyond that, marked partial content can be exported but migration stops. DSH data (plain or decompressed) and total CodeBuddy IDE reads over the limit are refused.
 - Claude / SDK read the current `parentUuid` main chain by default and do not merge old branches or sub-agents. Original text from before a compaction stays in the source file but is not migrated again as current context.
 - DSH export keeps the event history. It does not replay surface replacement, compaction, seed or native resume state.
 - Development file conversion supports both WorkBuddy editions, DSH, Claude Code, Claude Agent SDK, CodeBuddy CLI and Codex. Gemini CLI accepts a session file. Antigravity, Gemini Apps and Yuanbao support text handoff.

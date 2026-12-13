@@ -1,0 +1,31 @@
+name: Retry unallocated macOS checks
+on:
+  workflow_run:
+    workflows: ['Real client compatibility', 'Format health (synthetic fixtures)']
+    types: [completed]
+    branches: [main]
+permissions:
+  actions: write
+  checks: read
+jobs:
+  retry:
+    if: >-
+      github.event.workflow_run.event == 'schedule' &&
+      github.event.workflow_run.run_attempt == 1 &&
+      github.event.workflow_run.conclusion == 'failure'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Retry only a macOS job that never obtained a hosted runner
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+        run: |
+          jobs=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/jobs" --jq '
+            .jobs[] | select(.name == "smoke (macOS)" or .name == "health (macos-latest)")
+            | select(.conclusion == "cancelled" and (.steps | length) == 0 and (.runner_name | length) == 0) | .id')
+          for job in $jobs; do
+            reason=$(gh api "repos/$GITHUB_REPOSITORY/check-runs/$job/annotations" --jq '.[].message')
+            if [[ "$reason" == *"not acquired by Runner"* ]]; then
+              gh api --method POST "repos/$GITHUB_REPOSITORY/actions/jobs/$job/rerun"
+            fi
+          done

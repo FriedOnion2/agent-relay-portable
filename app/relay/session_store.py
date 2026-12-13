@@ -50,6 +50,26 @@ def collect_session(agent, sid, root=None):
         name = "root%d/" % root_index + relative
         if name not in files and len(files) >= archive.MAX_FILES:
             raise ValueError(message_text('err.too_many_files_in_the_session_package'))
+        if native == 'codex' and data is None and name.endswith('.jsonl') and path.stat().st_size > archive.MAX_FILE:
+            # Keep the original JSONL bytes losslessly inside the existing ZIP member limit.
+            from .adapters.codex import MAX_SCAN_BYTES
+            from io import BytesIO
+            try:
+                import zstandard
+            except ImportError:
+                raise ValueError(message_text('err.codex_zstd_missing')) from None
+            if archive.is_link(path) or not path.is_file():
+                raise ValueError(message_text('err.only_regular_files_can_be_packaged_symbolic_links_are_excluded'))
+            buffer = BytesIO()
+            with path.open('rb') as stream, zstandard.ZstdCompressor().stream_writer(buffer, closefd=False) as writer:
+                while chunk := stream.read(1024 * 1024):
+                    if stream.tell() > MAX_SCAN_BYTES:
+                        raise ValueError(message_text('err.codex_too_large'))
+                    writer.write(chunk)
+                    if buffer.tell() > archive.MAX_FILE:
+                        raise ValueError(message_text('err.a_file_exceeds_32_mib'))
+            data = buffer.getvalue()
+            name += '.zst'
         data = archive.read_file(path) if data is None else data
         total += len(data) - (len(files[name][0]) if name in files else 0)
         if total > archive.MAX_TOTAL:

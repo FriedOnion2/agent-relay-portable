@@ -1,7 +1,7 @@
 """OpenAI Codex (CLI / Desktop) 会话适配器。
 
 存储结构：
-    ~/.codex/sessions/YYYY/MM/DD/rollout-<ts>-<uuid>.jsonl
+    ~/.codex/sessions/YYYY/MM/DD/rollout-<ts>-<uuid>.jsonl[.zst]
     ~/.codex/session_index.jsonl          （thread_name 索引）
 
 每条记录是统一的信封：
@@ -24,7 +24,8 @@ from ..clean import strip_scaffolding, looks_like_system_prompt
 from ..paths import ensure_directory, iso, read_jsonl, safe_ms, atomic_write, uuid7, now_ms, validate_session_id
 from .base import BaseAdapter, SessionInfo, ToolNameMap
 
-MAX_SCAN_BYTES = 32 * 1024 * 1024
+MAX_INDEX_BYTES = 32 * 1024 * 1024
+MAX_SCAN_BYTES = 128 * 1024 * 1024
 # Codex 只认识配置里存在的 provider；写入未知值会让 thread/resume 直接报错。
 DEFAULT_MODEL_PROVIDER = "openai"
 
@@ -92,14 +93,30 @@ class CodexAdapter(BaseAdapter):
 
     def _rollouts(self) -> Iterable[SessionInfo]:
         names = self._name_index()
-        for path in self._iter_files(self.home, "rollout-*.jsonl"):
-            info = self._peek(path, names)
+        for path in self._iter_files(self.home, "rollout-*.jsonl*"):
+            if path.endswith(".jsonl.zst"):
+                # Codex prefers the plain sibling while materializing a rollout.
+                if os.path.isfile(path[:-4]):
+                    continue
+            elif not path.endswith(".jsonl"):
+                continue
+            try:
+                info = self._cached_summary(path, lambda path=path: self._peek(path))
+            except (ValueError, AttributeError, TypeError) as exc:
+                stem = os.path.basename(path).rsplit(".jsonl", 1)[0]
+                sid = stem[-36:] if len(stem) >= 36 else stem
+                stat = self._stat(path)
+                info = SessionInfo(self.name, sid, stem, "", "", None, stat["updated_ms"],
+                                   stat["size"], 0, path, readable=False, error=str(exc))
             if info:
+                # The title index can change independently of the rollout.
+                info.title = names.get(info.id, {}).get("name") or info.title
                 yield info
 
     def _selector(self, row: SessionInfo) -> str:
         # Root-relative identity survives a mounted home or a moved native ZIP.
-        relative = os.path.relpath(row.path, self.root).replace("\\", "/")
+        plain = row.path[:-4] if row.path.endswith(".zst") else row.path
+        relative = os.path.relpath(plain, self.root).replace("\\", "/")
         suffix = hashlib.sha256(relative.encode("utf-8")).hexdigest()[:16]
         return (row.native_id or row.id) + "@" + suffix
 
@@ -114,10 +131,9 @@ class CodexAdapter(BaseAdapter):
             return matches[0] if matches else None
         return super().find_path(sid)
 
-    def _peek(self, path: str, names: Dict[str, Dict[str, str]]) -> Optional[SessionInfo]:
+    def _peek(self, path: str) -> Optional[SessionInfo]:
         st = self._stat(path)
         sid = None
-        title = ""
         cwd = ""
         model = ""
         created_ms = None
@@ -125,7 +141,7 @@ class CodexAdapter(BaseAdapter):
         turns = 0
         last_role = None
         first_user = ""
-        for rec, _trunc in read_jsonl(path, MAX_SCAN_BYTES):
+        for rec, _trunc in read_jsonl(path, MAX_SCAN_BYTES, strict=path.endswith(".zst")):
             rt = rec.get("type")
             pl = rec.get("payload") or {}
             ts = safe_ms(rec.get("timestamp"))
@@ -133,7 +149,6 @@ class CodexAdapter(BaseAdapter):
                 sid = pl.get("id") or pl.get("session_id")
                 cwd = pl.get("cwd") or ""
                 model = pl.get("model") or pl.get("model_provider") or ""
-                title = names.get(str(sid), {}).get("name", "")
             elif rt == "turn_context":
                 cwd = cwd or pl.get("cwd") or ""
             elif rt == "response_item":
@@ -148,10 +163,14 @@ class CodexAdapter(BaseAdapter):
                 created_ms = ts if created_ms is None else min(created_ms, ts)
                 updated_ms = ts if updated_ms is None else max(updated_ms, ts)
 
+        if st['size'] > MAX_SCAN_BYTES:
+            raise ValueError(message_text('err.codex_too_large'))
+        if path.endswith('.zst') and not sid:
+            raise ValueError(message_text('err.invalid_codex_session_metadata'))
         if not sid:
             sid = os.path.splitext(os.path.basename(path))[0]
         return SessionInfo(
-            source=self.name, id=str(sid), title=title or first_user or message_text('ui.untitled_session'),
+            source=self.name, id=str(sid), title=first_user or message_text('ui.untitled_session'),
             cwd=cwd.replace("\\", "/"), model=model,
             created_ms=created_ms, updated_ms=updated_ms or st["updated_ms"],
             size=st["size"], turns=turns, path=path,
@@ -221,7 +240,7 @@ class CodexAdapter(BaseAdapter):
             if pending_assistant is None:
                 pending_assistant = ir.Turn(role=ir.ASSISTANT, ts=iso(ts_ms), source_type="codex-turn")
 
-        for rec, truncated in read_jsonl(path, MAX_SCAN_BYTES):
+        for rec, truncated in read_jsonl(path, MAX_SCAN_BYTES, strict=path.endswith(".zst")):
             conv.truncated = conv.truncated or truncated
             rt = rec.get("type")
             pl = rec.get("payload") or {}
@@ -478,8 +497,8 @@ class CodexAdapter(BaseAdapter):
             original = b""
             if os.path.exists(self.index_path):
                 with open(self.index_path, "rb") as handle:
-                    original = handle.read(MAX_SCAN_BYTES + 1)
-                if len(original) > MAX_SCAN_BYTES:
+                    original = handle.read(MAX_INDEX_BYTES + 1)
+                if len(original) > MAX_INDEX_BYTES:
                     raise ValueError(message_text('err.target_codex_title_index_is_too_large_migration_stopped'))
             entry = json.dumps({"id": sid, "thread_name": title, "updated_at": iso(timestamp)},
                                ensure_ascii=False).encode("utf-8") + b"\n"
@@ -490,7 +509,7 @@ class CodexAdapter(BaseAdapter):
                 current = b""
                 if os.path.exists(self.index_path):
                     with open(self.index_path, "rb") as handle:
-                        current = handle.read(MAX_SCAN_BYTES + 1)
+                        current = handle.read(MAX_INDEX_BYTES + 1)
                 if current != original:
                     raise ValueError(message_text('err.codex_title_index_is_changing_close_the_app_and_retry'))
                 atomic_write(self.index_path, [original, separator, entry], encoding=None, append_to=original)

@@ -108,7 +108,7 @@ def redact_conversation(conv: ir.Conversation) -> ir.Conversation:
             changes = {name: redact_text(getattr(block, name)) for name in _FIELDS.get(block.kind, ())}
             blocks.append(replace(block, **changes) if changes else block)
         turns.append(replace(turn, blocks=blocks))
-    return replace(conv, turns=turns)
+    return replace(conv, turns=turns, title=redact_text(conv.title))
 
 
 def summary_line(result: Dict[str, Any]) -> str:
