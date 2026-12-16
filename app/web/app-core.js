@@ -43,7 +43,7 @@ function applyLang(){
   renderList();
   renderDetail();
   updateActions();
-  renderHome();renderWorkflow();renderOperationResult();renderClientImportResults();renderSelectedPackage();
+  renderHome();renderSourceStartup();renderWorkflow();renderOperationResult();renderClientImportResults();renderSelectedPackage();
   renderBackupReport();
   if(corpusState.indexStatus)renderIndexSummary(corpusState.indexStatus);
   if(corpusState.resultCount!=null)renderSearchSummary(corpusState.resultCount);
@@ -145,7 +145,7 @@ function nativeMode(source=state.source){
 
 function updateActions(){
   updateSelections();
-  $('#btnExit').disabled = state.transferring;
+  $('#btnExit').disabled = state.transferring || state.sourceStartup==='loading';
   for(const id of ['#importYuanbao','#importGeminiApps']) $(id).disabled = state.transferring;
   $('#btnGo').disabled = !state.current || state.current.truncated || !state.target || state.transferring;
   const mode = nativeMode();

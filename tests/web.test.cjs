@@ -225,7 +225,7 @@ test('progress uses Chinese counts and reviewed evidence links follow the actual
   assert.equal(t.el('#confirmDraft').checked,false);
 });
 
-function setup({automaticPreview=true,confirmed=true,randomUUID}={}){
+function setup({automaticPreview=true,confirmed=true,randomUUID,search=''}={}){
   class Element {
     constructor(tag=''){ this.tagName=tag.toUpperCase();this.children=[]; this.value=''; this.checked=true; this.disabled=false;
       this.style={}; this.dataset={}; this.classList={add(){}, remove(){}}; this._html=''; }
@@ -256,7 +256,7 @@ function setup({automaticPreview=true,confirmed=true,randomUUID}={}){
     createElement(tag){return new Element(tag);},
     createTextNode(text){return {textContent:text};},
   };
-  const context = vm.createContext({document, encodeURIComponent, Blob, URL, URLSearchParams, navigator:{}, crypto:randomUUID?{randomUUID}:undefined, location:{origin:'http://127.0.0.1:18945'}, confirm(){return confirmed;},
+  const context = vm.createContext({document, encodeURIComponent, Blob, URL, URLSearchParams, navigator:{}, crypto:randomUUID?{randomUUID}:undefined, location:{origin:'http://127.0.0.1:18945',search}, confirm(){return confirmed;},
     setTimeout(){return 1;}, clearTimeout(){},
     fetch(url,options){
       if(url==='/api/preview' && automaticPreview){previews.push({url,options});return Promise.resolve({ok:true,status:200,json:async()=>({ok:true,token:'verified-fixture',target:'claude',blockers:[],warnings:[]})});}
@@ -278,6 +278,9 @@ test('home defers session listing until navigation and reuses the list on return
   t.response(1,catalogs.en);
   await new Promise(resolve=>setImmediate(resolve));
   assert.equal(t.requests[2].url,'/api/sources');
+  assert.equal(t.el('#homePanel').style.display,'');
+  assert.match(t.el('#sourceStartupStatus').textContent,/正在扫描/);
+  assert.equal(t.el('#homeMigrate').disabled,true);
   t.response(2,{ok:true,sources:[{name:'codex',available:true}]});
   await new Promise(resolve=>setImmediate(resolve));
   assert.equal(t.requests.length,3);
@@ -293,6 +296,47 @@ test('home defers session listing until navigation and reuses the list on return
   t.el('#chooseToStore').onclick();
   assert.equal(t.requests.length,4);
   assert.equal(t.app.workflow.page,'sessions');
+});
+
+test('startup leaves history usable and a failed first scan can be retried',async()=>{
+  const t=setup({search:'?document=startup-evidence'});
+  const starting=t.app.init();
+  t.response(0,catalogs.zh);t.response(1,catalogs.en);
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(t.el('#sourceCards').children.length,0);
+  const history=t.el('#btnHistory').onclick();
+  assert.match(t.requests[3].url,/api\/operations/);
+  t.response(3,{ok:true,operations:[]});await history;
+  t.response(2,{ok:false,error:'temporary fixture'},503);await starting;
+  assert.equal(t.app.workflow.page,'history');
+  t.el('#closeHistory').onclick();
+  assert.equal(t.app.workflow.page,'home');
+  assert.match(t.el('#sourceStartupStatus').textContent,/重试/);
+  assert.equal(t.el('#homeMigrate').disabled,true);
+  const retry=t.el('#homeRescan').onclick();
+  t.response(4,{ok:true,sources:[{name:'codex',available:true,session_count:2}]});
+  await retry;
+  assert.equal(t.el('#sourceStartupStatus').textContent,'');
+  assert.equal(t.el('#homeMigrate').disabled,false);
+  assert.equal(t.el('#sourceCards').children.length,1);
+  assert.equal(t.requests.length,5); // Opening History canceled the deep link even after returning Home.
+});
+
+test('startup still opens an evidence deep link when navigation was not changed',async()=>{
+  const t=setup({search:'?document=startup-evidence'});
+  const starting=t.app.init();
+  t.response(0,catalogs.zh);t.response(1,catalogs.en);
+  const tick=()=>new Promise(resolve=>setImmediate(resolve));
+  await tick();
+  t.response(2,{ok:true,sources:[]});await tick();
+  assert.equal(t.requests[3].url,'/api/corpus');
+  t.response(3,{ok:true});await tick();
+  assert.equal(t.requests[4].url,'/api/job');
+  t.response(4,{ok:true});await tick();
+  assert.match(t.requests[5].url,/^\/api\/document\?key=startup-evidence/);
+  t.response(5,{ok:true,conversation:{turns:[]}});
+  await starting;
+  assert.equal(t.app.workflow.page,'corpus');
 });
 
 test('loading another page keeps selections and discards overlapping sessions', async()=>{

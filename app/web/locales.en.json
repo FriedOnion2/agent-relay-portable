@@ -1,6 +1,8 @@
 {
   "err.codex_too_large": "Codex session exceeds the 128 MiB read limit",
   "ui.rescan_sources": "Rescan",
+  "ui.scanning_sources": "Scanning local sources…",
+  "ui.source_scan_retry": "Sources could not be loaded. Select Rescan to retry.",
   "ui.load_more_sessions": "Load more sessions",
   "ui.sessions_changed_restart": "The session list changed. Reloading from the first page.",
   "ui.discovery_counts": "{readable} readable, {unavailable} restricted",

@@ -35,13 +35,15 @@ function renderHistory(rows){
     item.appendChild(details);
     if(row.undoable){
       const button=document.createElement('button');button.className='btn';button.textContent=tr('ui.undo_this_migration');
+      button.dataset.historyUndo = '';
+      button.disabled = state.sourceStartup==='loading'||state.sourceStartup==='failed';
       button.onclick=()=>undoOperation(row);item.appendChild(button);
     }
     box.appendChild(item);
   }
 }
 async function undoOperation(row){
-  if(state.transferring) return;
+  if(state.transferring||state.sourceStartup==='loading'||state.sourceStartup==='failed') return;
   const sections=[{meta:tr('ui.undo_deletes_the_files_this_migration_created_and_truncates_the_indexes_it_appen')}];
   if((row.created||[]).length) sections.push({group:'dropped',label:tr('ui.files_to_delete'),rows:row.created});
   if((row.appended||[]).length) sections.push({group:'degraded',label:tr('ui.indexes_to_truncate'),rows:row.appended});

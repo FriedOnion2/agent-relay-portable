@@ -1,6 +1,8 @@
 {
   "err.codex_too_large": "Codex 会话超过 128 MiB 读取上限",
   "ui.rescan_sources": "重新扫描",
+  "ui.scanning_sources": "正在扫描本机来源…",
+  "ui.source_scan_retry": "无法加载来源。请选择「重新扫描」重试。",
   "ui.load_more_sessions": "加载更多会话",
   "ui.sessions_changed_restart": "会话列表已变化，正在从第一页重新加载。",
   "ui.discovery_counts": "可读 {readable} 条，受限 {unavailable} 条",

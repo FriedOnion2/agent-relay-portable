@@ -5,13 +5,49 @@ async function init(){
   await RelayI18n.load();
   if(lang !== 'zh') applyLang();
   $('#btnLang').textContent = lang === 'en' ? '中文' : 'English';
-  await loadSources();
-  buildTabs();
-  buildTarget();
+  state.sourceStartup = 'loading';
   bind();
   showPage('home',false);
-  const evidence=new URLSearchParams(globalThis.location?.search||'').get('document');
-  if(evidence){await openCorpus();await openCorpusDocument(evidence);}
+  await refreshHomeSources();
+}
+
+function renderSourceStartup(){
+  const pending = state.sourceStartup === 'loading';
+  const failed = state.sourceStartup === 'failed';
+  $('#sourceStartupStatus').textContent = pending ? tr('ui.scanning_sources') : failed ? tr('ui.source_scan_retry') : '';
+  $('#btnExit').disabled = state.transferring || pending;
+  for(const id of ['btnSessions','btnStorage','btnCorpus','btnSkillStorage','btnEnvironment',
+                   'homeMigrate','homeMove','homeSearch','homeSkills','homeConfigure']){
+    $('#'+id).disabled = pending || failed;
+  }
+  document.querySelectorAll('[data-history-undo]').forEach(button=>{button.disabled = pending || failed;});
+}
+
+async function refreshHomeSources(){
+  const rescan = $('#homeRescan');
+  if(rescan.disabled) return;
+  const initial = state.sourceStartup === 'loading' || state.sourceStartup === 'failed';
+  if(initial) state.sourceStartup = 'loading';
+  rescan.disabled = true;
+  renderSourceStartup();
+  try{
+    await loadSources();
+    buildTabs();
+    buildTarget();
+    if(initial) state.sourceStartup = 'ready';
+  }catch(error){
+    if(initial) state.sourceStartup = 'failed';
+    toast(error.message, true);
+    return;
+  }finally{
+    rescan.disabled = false;
+    renderSourceStartup();
+  }
+  const evidence = initial && !state.cancelStartupEvidence && new URLSearchParams(globalThis.location?.search||'').get('document');
+  if(evidence && workflow.page==='home'){
+    await openCorpus();
+    if(workflow.page==='corpus') await openCorpusDocument(evidence);
+  }
 }
 
 async function loadSources(){

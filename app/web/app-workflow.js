@@ -15,12 +15,14 @@ const taskDescriptions={home:'ui.choose_a_task_local_records_and_portable_packag
   environment:'ui.configure_this_device_s_directories_and_review_the_limits_of_format_checks',history:'ui.review_write_operations_content_changed_by_subsequent_sessions_is_kept_by_defaul'};
 function showPage(page,focus=true){
   if(!taskPages[page])return;
+  if(page!=='home' && (state.sourceStartup==='loading'||state.sourceStartup==='failed')) state.cancelStartupEvidence=true;
   workflow.page=page;
   for(const [key,selector] of Object.entries(taskPages))$(selector).style.display=key===page?'':'none';
   renderWorkflow();
   if(focus)$('#pageTitle').focus?.();
 }
 function showSessionsPage(){
+  if(state.sourceStartup==='loading'||state.sourceStartup==='failed') return showPage('home');
   showPage('sessions');
   updateActions();
   if(!state.listRequest && !state.current) return loadSessions();
@@ -112,15 +114,7 @@ function bindWorkflow(){
   $('#homeMove').onclick=()=>$('#btnStorage').onclick();
   $('#homeSearch').onclick=()=>openCorpus();
   $('#homeSkills').onclick=()=>$('#btnSkillStorage').onclick();
-  $('#homeRescan').onclick = async function(){
-    this.disabled = true;
-    try {
-      await loadSources();
-      buildTabs();
-      buildTarget();
-    } catch(error){ toast(error.message, true); }
-    finally { this.disabled = false; }
-  };
+  $('#homeRescan').onclick = refreshHomeSources;
   $('#homeConfigure').onclick=()=>$('#btnEnvironment').onclick();
   $('#chooseToStore').onclick=()=>{workflow.carrying=true;return showSessionsPage();};
   $('#backToStorage').onclick=()=>$('#btnStorage').onclick();
