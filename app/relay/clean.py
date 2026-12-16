@@ -87,6 +87,9 @@ def strip_scaffolding(text: str) -> str:
     """
     if not text:
         return ""
+    # Every tag pattern requires "<"; plain text only needs outer trimming.
+    if type(text) is str and "<" not in text:
+        return text.strip()
     cur = _UNWRAP_RE.sub("", text)
     prev = None
     # 多轮剥离，处理嵌套
