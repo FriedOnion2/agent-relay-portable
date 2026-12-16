@@ -24,6 +24,32 @@ def conversation():
 
 
 class CodexHistoryTests(unittest.TestCase):
+    def test_warm_discovery_reuses_summaries_across_multiple_pages(self):
+        with tempfile.TemporaryDirectory() as root:
+            adapter = CodexAdapter(home=root)
+            day = Path(adapter.home)
+            day.mkdir()
+            for i in range(520):
+                (day / f'rollout-{i}.jsonl').write_text(json.dumps({
+                    'type': 'session_meta', 'payload': {'id': str(i), 'cwd': '/fixture'},
+                }) + '\n', encoding='utf-8')
+            cold = {row.id: row.to_dict() for row in adapter.discover()}
+            self.assertEqual(len(cold), 520)
+            with patch.object(adapter, '_peek', wraps=adapter._peek) as peek:
+                warm = {row.id: row.to_dict() for row in adapter.discover()}
+                self.assertEqual(warm, cold)
+                self.assertEqual(peek.call_count, 0)
+
+                (day / 'rollout-0.jsonl').write_text(json.dumps({
+                    'type': 'session_meta', 'payload': {'id': '0', 'cwd': '/updated-fixture'},
+                }) + '\n', encoding='utf-8')
+                (day / 'rollout-1.jsonl').unlink()
+                current = {row.id: row for row in adapter.discover()}
+                self.assertEqual(len(current), 519)
+                self.assertNotIn('1', current)
+                self.assertEqual(current['0'].cwd, '/updated-fixture')
+                peek.assert_called_once_with(str(day / 'rollout-0.jsonl'))
+
     def test_completed_history_includes_reasoning_arguments_results_and_order(self):
         with tempfile.TemporaryDirectory() as root:
             output = CodexAdapter(home=root).write(conversation(), session_id='history', remap_tools=False)

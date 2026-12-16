@@ -54,6 +54,9 @@ def _content_to_text(items: Any) -> str:
 class CodexAdapter(BaseAdapter):
     name = "codex"
     label = "OpenAI Codex"
+    # Discovery scans every rollout for each page. The default 512-row cap
+    # causes a sequential rescan just over that size to evict every warm row.
+    _summary_cache_limit = 4096
 
     def __init__(self, home: str | None = None, clean: bool = True):
         root = (home

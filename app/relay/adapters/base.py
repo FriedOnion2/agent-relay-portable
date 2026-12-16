@@ -106,6 +106,7 @@ class ToolNameMap:
 
 class BaseAdapter:
     api_version: int = 1
+    _summary_cache_limit = 512
     name: str = ""
     label: str = ""
     home: Optional[str] = None          # 会话根目录
@@ -132,7 +133,7 @@ class BaseAdapter:
         cache.pop(path, None)
         if row is not None and row.readable:
             cache[path] = (stamp, replace(row))
-            while len(cache) > 512:
+            while len(cache) > self._summary_cache_limit:
                 cache.popitem(last=False)
         return row
 
