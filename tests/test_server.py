@@ -11,6 +11,8 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "app"))
 import server
+from relay.adapters.claude import ClaudeAdapter
+from relay.adapters.claude_sdk import ClaudeSdkAdapter
 
 
 class HttpTests(unittest.TestCase):
@@ -43,6 +45,51 @@ class HttpTests(unittest.TestCase):
         ]
         adapter.return_value.discover.side_effect = lambda: tuple(rows)
         return rows
+
+    def test_source_counts_reuse_unchanged_claude_rows_and_recheck_warnings(self):
+        with tempfile.TemporaryDirectory() as root:
+            adapters = {a.name: a for a in (ClaudeAdapter(home=root), ClaudeSdkAdapter(home=root))}
+            project = Path(adapters["claude"].home) / "fixture"
+            project.mkdir(parents=True)
+
+            def write_session(i):
+                path = project / f"{i}.jsonl"
+                path.write_text(json.dumps({
+                    "type": "user", "sessionId": str(i), "cwd": "/fixture",
+                    "message": {"content": "synthetic question"},
+                }) + "\n", encoding="utf-8")
+
+            for i in range(520):
+                write_session(i)
+            (project / "bad.jsonl").write_text("{broken\n", encoding="utf-8")
+
+            def sources():
+                status, body = self.request("GET", "/api/sources")
+                self.assertEqual(status, 200, body)
+                return json.loads(body)["sources"]
+
+            with patch.object(server.registry, "all_keys", return_value=list(adapters)), \
+                    patch.object(server.registry, "get", side_effect=adapters.__getitem__), \
+                    patch.object(server.registry, "selected_profile", return_value=None), \
+                    patch.object(adapters["claude"], "_peek", wraps=adapters["claude"]._peek) as cli, \
+                    patch.object(adapters["claude_sdk"], "_peek", wraps=adapters["claude_sdk"]._peek) as sdk:
+                cold = sources()
+                for row in cold:
+                    self.assertEqual(row["session_count"], 521)
+                    self.assertEqual(row["unreadable_count"], 1)
+                    self.assertTrue(row["error"])
+
+                cli.reset_mock()
+                sdk.reset_mock()
+                self.assertEqual(sources(), cold)
+                self.assertEqual((cli.call_count, sdk.call_count), (1, 1))
+
+                write_session("bad")
+                (project / "0.jsonl").unlink()
+                for row in sources():
+                    self.assertEqual(row["session_count"], 520)
+                    self.assertEqual(row["unreadable_count"], 0)
+                    self.assertNotIn("error", row)
 
     def session_page(self, **params):
         query = urlencode(dict(agent="codex", q="match", **params))

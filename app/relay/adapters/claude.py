@@ -103,6 +103,9 @@ def _stringify_tool_result(x: Any) -> str:
 class ClaudeAdapter(BaseAdapter):
     name = "claude"
     label = "Claude Code"
+    # Full source counts scan every transcript; keep common multi-page stores
+    # warm without sharing cached rows between the CLI and SDK source views.
+    _summary_cache_limit = 4096
 
     def __init__(self, home: str | None = None, clean: bool = True):
         root = (home
