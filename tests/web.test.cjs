@@ -299,6 +299,43 @@ test('loading another page keeps selections and discards overlapping sessions', 
   assert.deepEqual([...t.app.selections.sessions.selected],['a']);
 });
 
+test('a changed pagination snapshot reloads rather than appending a shifted page',async()=>{
+  const t=setup();t.app.state.source='codex';t.el('#q').value='same filter';
+  const first=t.app.loadSessions();
+  t.response(0,{ok:true,sessions:[{id:'a'},{id:'b'}],has_more:true,page_token:'original'});
+  await first;
+  const more=t.el('#list').children.at(-1).onclick();
+  assert.match(t.requests[1].url,/q=same%20filter&offset=2&page_token=original$/);
+  t.response(1,{ok:true,sessions:[],has_more:false,restart_required:true});
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(t.requests[2].url,'/api/sessions?agent=codex&q=same%20filter');
+  t.response(2,{ok:true,sessions:[{id:'b'},{id:'c'}],has_more:false});
+  await more;
+  assert.deepEqual([...t.app.state.sessions].map(row=>row.id),['b','c']);
+  assert.equal(t.app.state.nextPage,null);
+});
+
+test('an old load-more response never appends or restarts after switching filters',async()=>{
+  for(const restart_required of [false,true]){
+    for(const oldFirst of [false,true]){
+      const t=setup();t.app.state.source='codex';t.el('#q').value='old';
+      const first=t.app.loadSessions();
+      t.response(0,{ok:true,sessions:[{id:'a'}],has_more:true,page_token:'old'});
+      await first;
+      const more=t.el('#list').children.at(-1).onclick();
+      t.el('#q').value='new';
+      const latest=t.app.loadSessions();
+      const completeOld=async()=>{t.response(1,{ok:true,sessions:[{id:'stale'}],restart_required});await more;};
+      const completeNew=async()=>{t.response(2,{ok:true,sessions:[{id:'current'}],has_more:true,page_token:'new'});await latest;};
+      if(oldFirst){await completeOld();await completeNew();}
+      else {await completeNew();await completeOld();}
+      assert.deepEqual([...t.app.state.sessions].map(row=>row.id),['current']);
+      assert.equal(t.app.state.nextPage.token,'new');
+      assert.equal(t.requests.length,3);
+    }
+  }
+});
+
 test('a late session-list response cannot replace the newly selected source',async()=>{
   const t=setup();
   const old=t.app.loadSessions();

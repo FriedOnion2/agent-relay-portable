@@ -2,6 +2,7 @@
   "err.codex_too_large": "Codex 会话超过 128 MiB 读取上限",
   "ui.rescan_sources": "重新扫描",
   "ui.load_more_sessions": "加载更多会话",
+  "ui.sessions_changed_restart": "会话列表已变化，正在从第一页重新加载。",
   "ui.discovery_counts": "可读 {readable} 条，受限 {unavailable} 条",
   "ui.compressed_count": " · 压缩记录 {count} 条",
   "ui.gemini_desktop_stored": "已保存至 AgentRelay 的记录有 {count} 条",

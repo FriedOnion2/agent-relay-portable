@@ -27,7 +27,7 @@ async function loadSessions(){
   }
   if(request !== state.listRequest || source !== state.source) return;
   state.sessions = r.sessions || [];
-  state.nextPage = r.has_more ? {source, q, offset: state.sessions.length, request} : null;
+  state.nextPage = r.has_more ? {source, q, offset: state.sessions.length, request, token: r.page_token} : null;
   selections.sessions.rows=state.sessions;
   updateSelections();
   renderList();
@@ -74,11 +74,17 @@ function renderList(){
       const page = state.nextPage;
       more.disabled = true;
       try {
-        const result = await api(`/api/sessions?agent=${page.source}&q=${page.q}&offset=${page.offset}`);
+        const token = page.token ? `&page_token=${encodeURIComponent(page.token)}` : '';
+        const result = await api(`/api/sessions?agent=${page.source}&q=${page.q}&offset=${page.offset}${token}`);
         if(page !== state.nextPage || page.request !== state.listRequest) return;
+        if(result.restart_required){
+          toast(tr('ui.sessions_changed_restart'));
+          await loadSessions();
+          return;
+        }
         const seen = new Set(state.sessions.map(row => row.id));
         state.sessions.push(...result.sessions.filter(row => !seen.has(row.id)));
-        state.nextPage = result.has_more ? {...page, offset: page.offset + result.sessions.length} : null;
+        state.nextPage = result.has_more ? {...page, offset: page.offset + result.sessions.length, token: result.page_token} : null;
         const position = box.scrollTop;
         renderList();
         box.scrollTop = position;

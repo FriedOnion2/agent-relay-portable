@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from .messages import text as message_text, join_text, error_text
 
+import hashlib
+import json
 import os
 from typing import Any, Dict, List
 
@@ -109,7 +111,7 @@ def sources_info() -> List[Dict[str, Any]]:
     return out
 
 
-def list_sessions(source: str, keyword: str = "", limit: int = 500, offset: int = 0) -> List[Dict[str, Any]]:
+def _matching_sessions(source: str, keyword: str):
     a = get(source)
     rows = []
     for s in a.discover():
@@ -119,7 +121,28 @@ def list_sessions(source: str, keyword: str = "", limit: int = 500, offset: int 
                 continue
         rows.append(s)
     rows.sort(key=lambda r: (r.updated_ms or 0, r.id), reverse=True)
+    return rows
+
+
+def list_sessions(source: str, keyword: str = "", limit: int = 500, offset: int = 0) -> List[Dict[str, Any]]:
+    rows = _matching_sessions(source, keyword)
     return [row.to_dict() for row in rows[offset:offset + limit]]
+
+
+def session_page(source: str, keyword: str, offset: int, page_token: str = "") -> Dict[str, Any]:
+    rows = _matching_sessions(source, keyword)
+    has_more = len(rows) > offset + 500
+    token = ""
+    if page_token or has_more:
+        # Offset is safe only against the same ordered IDs; metadata-only edits need not restart.
+        ordered_keys = json.dumps([source, keyword, [row.id for row in rows]], separators=(",", ":"))
+        token = hashlib.sha256(ordered_keys.encode("ascii")).hexdigest()
+        if page_token and token != page_token:
+            return {"sessions": [], "has_more": False, "restart_required": True}
+    page = {"sessions": [row.to_dict() for row in rows[offset:offset + 500]], "has_more": has_more}
+    if has_more:
+        page["page_token"] = token
+    return page
 
 
 def read_conversation(source: str, sid: str) -> ir.Conversation:

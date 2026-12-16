@@ -5,6 +5,8 @@ import tempfile
 import threading
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from urllib.parse import urlencode
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "app"))
@@ -32,6 +34,54 @@ class HttpTests(unittest.TestCase):
             return response.status, response.read()
         finally:
             connection.close()
+
+    def pagination_fixture(self, adapter):
+        rows = [
+            SimpleNamespace(id=str(i), title="match", cwd="", updated_ms=i,
+                            to_dict=lambda i=i: {"id": str(i)})
+            for i in range(501)
+        ]
+        adapter.return_value.discover.side_effect = lambda: tuple(rows)
+        return rows
+
+    def session_page(self, **params):
+        query = urlencode(dict(agent="codex", q="match", **params))
+        status, body = self.request("GET", "/api/sessions?" + query)
+        self.assertEqual(status, 200, body)
+        return json.loads(body)
+
+    @patch('server.registry.get')
+    def test_500_and_501_session_boundary(self, adapter):
+        rows = self.pagination_fixture(adapter)
+        first = self.session_page()
+        self.assertEqual([row["id"] for row in first["sessions"]], [str(i) for i in range(500, 0, -1)])
+        self.assertTrue(first["has_more"])
+        second = self.session_page(offset=500, page_token=first["page_token"])
+        self.assertEqual(second["sessions"], [{"id": "0"}])
+        self.assertFalse(second["has_more"])
+        rows.pop()
+        only = self.session_page()
+        self.assertEqual(len(only["sessions"]), 500)
+        self.assertFalse(only["has_more"])
+
+    @patch('server.registry.get')
+    def test_deletion_ahead_of_offset_does_not_silently_skip_last_session(self, adapter):
+        rows = self.pagination_fixture(adapter)
+        first = self.session_page()
+        rows.pop()
+        shifted = self.session_page(offset=500, page_token=first.get("page_token", ""))
+        self.assertTrue(shifted.get("restart_required"), shifted)
+        self.assertEqual(shifted["sessions"], [])
+        refreshed = self.session_page()
+        self.assertEqual(refreshed["sessions"][-1], {"id": "0"})
+
+    @patch('server.registry.get')
+    def test_same_count_reorder_invalidates_page(self, adapter):
+        rows = self.pagination_fixture(adapter)
+        first = self.session_page()
+        rows[0].updated_ms = 1000
+        shifted = self.session_page(offset=500, page_token=first.get("page_token", ""))
+        self.assertTrue(shifted.get("restart_required"), shifted)
 
     def test_gemini_sidebar_refresh_only_lists_metadata(self):
         chat = {'key': 'u/0/app/example', 'title': 'Example', 'active': True}
