@@ -32,6 +32,30 @@ async function loadSessions(){
   updateSelections();
   renderList();
 }
+function createSessionRow(s){
+  const el = document.createElement('div');
+  el.className = 'item';
+  el.dataset.id = s.id;
+  el.innerHTML = `
+    <h4><button class="session-title" type="button">${esc(tm(s,'title') || tr('ui.untitled_session'))}</button></h4>
+    <div class="meta">
+      <span title="${esc(tr('ui.updated'))}">${esc(s.updated)}</span>
+      <span>${esc(s.readable===false?tr('ui.restricted'):s.turns===1?tr('ui.step_1_turn'):tr('ui.n_turns',{n:s.turns}))}</span>
+      ${s.shared_store?'<span>'+esc(tr('ui.shared_claude_records'))+'</span>':''}
+      ${s.variant_count>1?'<span>'+esc(tr('ui.n_records_with_the_same_native_id',{n:s.variant_count}))+'</span>':''}
+      <span>${esc(s.size_str)}</span>
+    </div>
+    ${s.variant_count>1?'<div class="meta">'+esc(tr('ui.native_id_id',{id:s.native_id}))+'</div><div class="meta">'+esc(tr('ui.file_path',{path:s.path}))+'</div>':''}`;
+  el.appendChild(selectionCheckbox('sessions',s));
+  el.title = `${s.id}\n${s.cwd||''}\n${s.path}\n${tm(s,'error')||''}`;
+  if(state.current && state.current.id === s.id) el.classList.add('on');
+  el.onclick = ()=>{
+    document.querySelectorAll('.item.on').forEach(x=>x.classList.remove('on'));
+    el.classList.add('on');
+    openSession(s);
+  };
+  return el;
+}
 function renderList(){
   const box = $('#list');
   if(state.listRequest === 0) return;
@@ -42,36 +66,14 @@ function renderList(){
     const configure=document.createElement('button');configure.className='btn';configure.textContent=tr('ui.configure_directories');configure.onclick=()=>$('#btnEnvironment').onclick();box.appendChild(configure);
     return;
   }
-  state.sessions.forEach(s=>{
-    const el = document.createElement('div');
-    el.className = 'item';
-    el.dataset.id = s.id;
-    el.innerHTML = `
-      <h4><button class="session-title" type="button">${esc(tm(s,'title') || tr('ui.untitled_session'))}</button></h4>
-      <div class="meta">
-        <span title="${esc(tr('ui.updated'))}">${esc(s.updated)}</span>
-        <span>${esc(s.readable===false?tr('ui.restricted'):s.turns===1?tr('ui.step_1_turn'):tr('ui.n_turns',{n:s.turns}))}</span>
-        ${s.shared_store?'<span>'+esc(tr('ui.shared_claude_records'))+'</span>':''}
-        ${s.variant_count>1?'<span>'+esc(tr('ui.n_records_with_the_same_native_id',{n:s.variant_count}))+'</span>':''}
-        <span>${esc(s.size_str)}</span>
-      </div>
-      ${s.variant_count>1?'<div class="meta">'+esc(tr('ui.native_id_id',{id:s.native_id}))+'</div><div class="meta">'+esc(tr('ui.file_path',{path:s.path}))+'</div>':''}`;
-    el.appendChild(selectionCheckbox('sessions',s));
-    el.title = `${s.id}\n${s.cwd||''}\n${s.path}\n${tm(s,'error')||''}`;
-    if(state.current && state.current.id === s.id) el.classList.add('on');
-    el.onclick = ()=>{
-      document.querySelectorAll('.item.on').forEach(x=>x.classList.remove('on'));
-      el.classList.add('on');
-      openSession(s);
-    };
-    box.appendChild(el);
-  });
+  state.sessions.forEach(s=>box.appendChild(createSessionRow(s)));
   if(state.nextPage){
     const more = document.createElement('button');
     more.className = 'btn';
     more.textContent = tr('ui.load_more_sessions');
     more.onclick = async () => {
       const page = state.nextPage;
+      if(!page || more.disabled) return;
       more.disabled = true;
       try {
         const token = page.token ? `&page_token=${encodeURIComponent(page.token)}` : '';
@@ -82,11 +84,25 @@ function renderList(){
           await loadSessions();
           return;
         }
+        const appended = [];
         const seen = new Set(state.sessions.map(row => row.id));
-        state.sessions.push(...result.sessions.filter(row => !seen.has(row.id)));
+        for(const row of result.sessions){
+          if(seen.has(row.id)) continue;
+          seen.add(row.id);
+          appended.push(row);
+        }
+        state.sessions.push(...appended);
         state.nextPage = result.has_more ? {...page, offset: page.offset + result.sessions.length, token: result.page_token} : null;
+        // A language change can replace the button while this request is in flight.
         const position = box.scrollTop;
-        renderList();
+        if(more.parentNode !== box){
+          renderList();
+        }else{
+          appended.forEach(row=>box.insertBefore(createSessionRow(row),more));
+          if(state.nextPage) more.disabled = false;
+          else box.removeChild(more);
+          updateSelections();
+        }
         box.scrollTop = position;
       } catch(error){
         if(page.request === state.listRequest) toast(error.message, true);

@@ -230,9 +230,19 @@ function setup({automaticPreview=true,confirmed=true,randomUUID}={}){
     constructor(tag=''){ this.tagName=tag.toUpperCase();this.children=[]; this.value=''; this.checked=true; this.disabled=false;
       this.style={}; this.dataset={}; this.classList={add(){}, remove(){}}; this._html=''; }
     setAttribute(name,value){this[name]=value;}
-    set innerHTML(value){this._html=value; this.children=[];}
+    set innerHTML(value){this._html=value; for(const child of this.children) child.parentNode=null; this.children=[];}
     get innerHTML(){return this._html;}
-    appendChild(child){this.children.push(child); return child;}
+    appendChild(child){child.parentNode=this; this.children.push(child); return child;}
+    insertBefore(child,ref){
+      const index=this.children.indexOf(ref);
+      assert.notEqual(index,-1);
+      child.parentNode=this; this.children.splice(index,0,child); return child;
+    }
+    removeChild(child){
+      const index=this.children.indexOf(child);
+      assert.notEqual(index,-1);
+      this.children.splice(index,1); child.parentNode=null; return child;
+    }
     querySelectorAll(tag){return this.children.flatMap(child=>[...(child.tagName===tag.toUpperCase()?[child]:[]),...(child.querySelectorAll?.(tag)||[])]);}
     click(){this.clicked=true;}
   }
@@ -299,6 +309,46 @@ test('loading another page keeps selections and discards overlapping sessions', 
   assert.deepEqual([...t.app.selections.sessions.selected],['a']);
 });
 
+test('loading more preserves existing rows and appends only new IDs', async()=>{
+  const t=setup();
+  const first=t.app.loadSessions();
+  t.response(0,{ok:true,sessions:[{id:'a'},{id:'b'}],has_more:true});
+  await first;
+  const box=t.el('#list');
+  const [a,b,button]=box.children;
+  t.app.selectAll('sessions',true);
+  box.scrollTop=42;
+  const more=button.onclick();
+  t.response(1,{ok:true,sessions:[{id:'b'},{id:'c'},{id:'c'}],has_more:true});
+  await more;
+  assert.equal(box.children[0],a);
+  assert.equal(box.children[1],b);
+  assert.equal(box.children[3],button);
+  assert.deepEqual([...t.app.state.sessions].map(row=>row.id),['a','b','c']);
+  assert.deepEqual([...t.app.selections.sessions.selected],['a','b']);
+  assert.equal(box.scrollTop,42);
+  const last=button.onclick();
+  assert.match(t.requests[2].url,/offset=5$/);
+  t.response(2,{ok:true,sessions:[{id:'c'},{id:'d'}],has_more:false});
+  await last;
+  assert.deepEqual(box.children.map(row=>row.dataset.id),['a','b','c','d']);
+  assert.equal(box.children[0],a);
+});
+
+test('a pending load-more completes after a language redraw replaces its button',async()=>{
+  const t=setup();
+  const first=t.app.loadSessions();
+  t.response(0,{ok:true,sessions:[{id:'a'}],has_more:true});
+  await first;
+  const box=t.el('#list');
+  const oldButton=box.children.at(-1);
+  const pending=oldButton.onclick();
+  t.app.setLang('en');
+  assert.notEqual(box.children.at(-1),oldButton);
+  t.response(1,{ok:true,sessions:[{id:'b'}],has_more:false});
+  await pending;
+  assert.deepEqual(box.children.map(row=>row.dataset.id),['a','b']);
+});
 test('a changed pagination snapshot reloads rather than appending a shifted page',async()=>{
   const t=setup();t.app.state.source='codex';t.el('#q').value='same filter';
   const first=t.app.loadSessions();
