@@ -137,8 +137,9 @@ function bind(){
   $('#updateCorpus').onclick=()=>startCorpusJob('index');
   $('#extractDrafts').onclick=()=>startCorpusJob('extract');
   $('#cancelCorpus').onclick=cancelCorpusJob;
-  $('#searchCorpus').onclick=()=>searchCorpus(0);
-  $('#moreCorpus').onclick=()=>searchCorpus(corpusState.offset+50);
+  $('#searchCorpus').onclick=()=>searchCorpus();
+  $('#prevCorpus').onclick=()=>searchCorpus(-1);
+  $('#moreCorpus').onclick=()=>searchCorpus(1);
   $('#confirmDraft').onchange=updateDraftAction;
   $('#draftMarkdown').oninput=()=>{$('#confirmDraft').checked=false;updateDraftAction();};
   $('#draftDirectory').oninput=updateDraftAction;

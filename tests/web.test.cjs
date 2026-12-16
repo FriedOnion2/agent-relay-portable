@@ -169,6 +169,48 @@ test('late corpus search and document responses cannot replace current results',
   assert.equal(t.el('#corpusDocument').children.length,2);
 });
 
+test('full-text paging supports back and uses page one after any filter changes',async()=>{
+  const t=setup();t.app.bind();t.el('#corpusQuery').value='原始';
+  const reply=(i,more=true)=>t.response(i,{ok:true,more,indexed:true,results:[]});
+  const params=i=>new URL(t.requests[i].url,'http://fixture').searchParams;
+  let pending=t.el('#searchCorpus').onclick();reply(0);await pending;
+  assert.equal(t.el('#prevCorpus').disabled,true);
+  pending=t.el('#moreCorpus').onclick();assert.equal(params(1).get('offset'),'50');reply(1,false);await pending;
+  assert.equal(t.el('#moreCorpus').disabled,true);
+  assert.equal(t.el('#prevCorpus').disabled,false);
+  pending=t.el('#prevCorpus').onclick();assert.equal(params(2).get('offset'),'0');reply(2);await pending;
+  t.el('#corpusProject').value='/different project';
+  pending=t.el('#moreCorpus').onclick();
+  assert.equal(params(3).get('offset'),'0');assert.equal(params(3).get('project'),'/different project');
+  reply(3);await pending;
+});
+
+test('failed full-text page keeps results and lets the user retry the same page',async()=>{
+  const t=setup();t.app.bind();
+  let pending=t.el('#searchCorpus').onclick();
+  t.response(0,{ok:true,more:true,indexed:true,results:[{key:'first',title:'First',source:'codex'}]});await pending;
+  const prior=t.el('#corpusResults').children[0];
+  pending=t.el('#moreCorpus').onclick();
+  t.response(1,{ok:false,error:'test error'});await pending;
+  assert.equal(t.el('#corpusResults').children[0],prior);
+  assert.equal(t.el('#moreCorpus').disabled,false);
+  pending=t.el('#moreCorpus').onclick();
+  assert.equal(t.requests[2].url,t.requests[1].url);
+  t.response(2,{ok:true,more:false,indexed:true,results:[]});await pending;
+  assert.equal(t.el('#prevCorpus').disabled,false);
+});
+
+test('new full-text results retire pending previews from the previous page',async()=>{
+  const t=setup();t.app.bind();
+  const first=t.el('#searchCorpus').onclick();
+  t.response(0,{ok:true,more:true,indexed:true,results:[{key:'first',title:'First',source:'codex'}]});await first;
+  const opening=t.app.openCorpusDocument('first');
+  const paging=t.el('#moreCorpus').onclick();
+  t.response(2,{ok:true,more:false,indexed:true,results:[]});await paging;
+  t.response(1,{ok:true,title:'Old preview',conversation:{turns:[]}});await opening;
+  assert.equal(t.el('#corpusDocument').children.length,0);
+});
+
 test('Skill candidates are unselected and export requires editing review, captures text and prevents duplicate writes',async()=>{
   const t=setup();t.app.bind();
   t.app.renderDraftCandidates([{id:'draft',name:'workflow',markdown:'draft text',evidence_count:3,score:6,evidence:[]}]);

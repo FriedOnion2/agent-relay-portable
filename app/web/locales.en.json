@@ -874,6 +874,7 @@
   "ui.new_session_id_optional": "New session ID (optional)",
   "ui.new_uuid_optional_avoids_an_id_clash": "New UUID (optional, avoids an ID clash)",
   "ui.next_page": "Next page",
+  "ui.previous_page": "Previous page",
   "ui.no": "no",
   "ui.no_index_yet": "No index yet.",
   "ui.no_index_yet_click_update_index": "No index yet; click “Update index”.",

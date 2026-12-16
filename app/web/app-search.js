@@ -1,6 +1,6 @@
 // 全文搜索、索引任务与 Skill 草稿
 // 经典脚本，由 index.html 按顺序加载并共享全局作用域。
-const corpusState={request:0,documentRequest:0,offset:0,job:null,busy:false,timer:null,rendered:null,selected:null,exporting:false,indexStatus:null,resultCount:null};
+const corpusState={request:0,documentRequest:0,page:null,searching:false,job:null,busy:false,timer:null,rendered:null,selected:null,exporting:false,indexStatus:null,resultCount:null};
 async function openCorpus(){
   showPage('corpus');
   for(const id of ['#indexSource','#corpusSource']){
@@ -82,17 +82,32 @@ async function cancelCorpusJob(){
     $('#cancelCorpus').disabled=true;$('#corpusStatus').textContent+=tr('ui.canceling_completed_index_transactions_are_kept');
   }catch(e){toast(e.message,true);}
 }
-async function searchCorpus(offset=0){
-  const request=++corpusState.request;
+// Match the explicit limit in the request; the server's more flag is authoritative.
+const CORPUS_PAGE_SIZE=50;
+function updateCorpusPager(){
+  const {searching,page}=corpusState;
+  $('#prevCorpus').disabled=searching||!page||page.offset===0;
+  $('#moreCorpus').disabled=searching||!page?.more;
+}
+async function searchCorpus(direction=0){
+  if(direction && (corpusState.searching||!corpusState.page))return;
   const filters={q:$('#corpusQuery').value,source:$('#corpusSource').value,project:$('#corpusProject').value,
     tool:$('#corpusTool').value,after:$('#corpusAfter').value,before:$('#corpusBefore').value,
-    include_thinking:$('#searchThinking').checked,offset};
-  $('#moreCorpus').disabled=true;
+    include_thinking:$('#searchThinking').checked};
+  const scope=Object.entries(filters).map(([k,v])=>k+'='+encodeURIComponent(v)).join('&');
+  const page=corpusState.page;
+  // An edited filter starts a fresh result set, never in the middle of one.
+  const offset=direction && page.scope===scope ? Math.max(0,page.offset+direction*CORPUS_PAGE_SIZE) : 0;
+  const request=++corpusState.request;
+  corpusState.searching=true;
+  updateCorpusPager();
   try{
-    const url='/api/search?'+Object.entries(filters).map(([k,v])=>k+'='+encodeURIComponent(v)).join('&');
-    const r=await api(url);
+    const r=await api('/api/search?'+scope+'&limit='+CORPUS_PAGE_SIZE+'&offset='+offset);
     if(request!==corpusState.request)return;
-    corpusState.offset=offset;$('#corpusResults').innerHTML='';$('#moreCorpus').disabled=!r.more;
+    corpusState.page={scope,offset,more:r.more};
+    ++corpusState.documentRequest;
+    $('#corpusDocument').innerHTML='';
+    $('#corpusResults').innerHTML='';
     renderSearchSummary(r.results.length);
     if(!r.results.length)$('#corpusResults').textContent=r.indexed?tr('ui.no_matching_sessions'):tr('ui.no_index_yet');
     for(const row of r.results){
@@ -103,7 +118,12 @@ async function searchCorpus(offset=0){
       const button=document.createElement('button');button.className='btn';button.textContent=tr('ui.view_session');button.onclick=()=>openCorpusDocument(row.key);box.appendChild(button);
       $('#corpusResults').appendChild(box);
     }
-  }catch(e){if(request===corpusState.request)toast(e.message,true);}
+  }catch(e){if(request===corpusState.request)toast(e.message,true);}finally{
+    if(request===corpusState.request){
+      corpusState.searching=false;
+      updateCorpusPager();
+    }
+  }
 }
 async function openCorpusDocument(key){
   const request=++corpusState.documentRequest;

@@ -874,6 +874,7 @@
   "ui.new_session_id_optional": "新会话 ID（可选）",
   "ui.new_uuid_optional_avoids_an_id_clash": "新 UUID（可选，避免同 ID 冲突）",
   "ui.next_page": "下一页",
+  "ui.previous_page": "上一页",
   "ui.no": "否",
   "ui.no_index_yet": "尚未建立索引。",
   "ui.no_index_yet_click_update_index": "尚未建立索引，请点击更新索引。",
