@@ -78,8 +78,10 @@ function updateSelections(){
     $(button).disabled = !group.selected.size || state.transferring;
     if(kind==='sessions') $('#batchMigrate').disabled = !group.selected.size || state.transferring || !state.target || !!community;
     for(const [key,input] of group.inputs){
-      input.checked = group.selected.has(key);
-      input.disabled = state.transferring || !eligibleKeys.has(key);
+      const checked = group.selected.has(key);
+      const disabled = state.transferring || !eligibleKeys.has(key);
+      if(input.checked !== checked) input.checked = checked;
+      if(input.disabled !== disabled) input.disabled = disabled;
     }
   }
 }

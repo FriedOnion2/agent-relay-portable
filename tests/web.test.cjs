@@ -335,6 +335,28 @@ test('loading more preserves existing rows and appends only new IDs', async()=>{
   assert.equal(box.children[0],a);
 });
 
+test('selection refresh avoids unchanged row writes but updates transfer state',async()=>{
+  const t=setup();
+  const initial=t.app.loadSessions();
+  t.response(0,{ok:true,sessions:[{id:'a'},{id:'b'}]});
+  await initial;
+  const row=t.app.selections.sessions.inputs.get('a');
+  const writes=[];
+  for (const name of ['checked','disabled']){
+    let value=row[name];
+    Object.defineProperty(row,name,{get:()=>value,set(next){writes.push([name,next]);value=next;}});
+  }
+  t.app.updateActions();
+  assert.deepEqual(writes,[]);
+  t.app.selectAll('sessions',true);
+  assert.deepEqual(writes.splice(0),[['checked',true]]);
+  t.app.state.transferring=true;
+  t.app.updateActions();
+  t.app.state.transferring=false;
+  t.app.updateActions();
+  assert.deepEqual(writes,[['disabled',true],['disabled',false]]);
+});
+
 test('a pending load-more completes after a language redraw replaces its button',async()=>{
   const t=setup();
   const first=t.app.loadSessions();

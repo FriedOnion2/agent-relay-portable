@@ -114,10 +114,11 @@ def sources_info() -> List[Dict[str, Any]]:
 def _matching_sessions(source: str, keyword: str):
     a = get(source)
     rows = []
+    needle = keyword.lower()
     for s in a.discover():
-        if keyword:
+        if needle:
             hay = f"{s.title} {s.cwd} {s.id}".lower()
-            if keyword.lower() not in hay:
+            if needle not in hay:
                 continue
         rows.append(s)
     rows.sort(key=lambda r: (r.updated_ms or 0, r.id), reverse=True)
