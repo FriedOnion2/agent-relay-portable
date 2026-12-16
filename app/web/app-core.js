@@ -2,7 +2,7 @@
 // 经典脚本，由 index.html 按顺序加载并共享全局作用域。
 const AGENTS = {workbuddy:'WorkBuddy', workbuddy_ai:'WorkBuddy AI (International)', dsh:'DeepSeek Harness', codebuddy:'CodeBuddy', claude:'Claude Code', claude_sdk:'Claude Agent SDK', codex:'OpenAI Codex', yuanbao:'Tencent Yuanbao', gemini:'Gemini CLI', antigravity:'Google Antigravity', gemini_apps:'Gemini Apps'};
 const state = {source:'workbuddy', target:'claude', sources:[], sessions:[], current:null, turnLimit:40,
-  listRequest:0, sessionRequest:0, transferring:false, detail:null, clientImportResults:{}};
+  listRequest:0, sessionRequest:0, unreadableOnly:false, transferring:false, detail:null, clientImportResults:{}};
 
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));

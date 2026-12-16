@@ -161,6 +161,12 @@ function bind(){
   $('#projectPath').oninput = updateActions;
   let timer;
   $('#q').oninput = e => { clearTimeout(timer); timer = setTimeout(loadSessions, 260); };
+  $('#unreadableOnly').onchange = e => {
+    clearTimeout(timer);
+    setUnreadableSessionsOnly(e.target.checked);
+    return loadSessions();
+  };
+  $('#refreshUnreadable').onclick = () => { clearTimeout(timer); return loadSessions(); };
   $('#btnGo').onclick = doTransfer;
   $('#btnImport').onclick = doImportWindows;
   $('#btnNewId').onclick = ()=>{

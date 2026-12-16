@@ -102,6 +102,7 @@ Ubuntu / macOS 可使用 `Ubuntu首次准备.sh` / `Mac首次准备.command` 自
 
 ### 来源说明与验证边界
 
+- **迁移前排查受限会话**：来源卡片出现读取受限计数时，点「查看读取受限的会话」直达筛选列表。点开任一条可查看原因，不会修改原文件。
 - **WorkBuddy 双版本独立识别**：国内版（`workbuddy` / `~/.workbuddy`）与国际版（`workbuddy_ai` / `~/.workbuddy-ai`）拥有独立的来源、目标、目录配置与原生包标识，不自动混合；DSH、CodeBuddy 亦保持独立。详见 [互传验证矩阵](docs/reference/compatibility.md#workbuddy-国内版与国际版互传)。
 - **Gemini CLI / Apps 与 Antigravity**：
   - **Gemini CLI**：在会话详情点「导出 Gemini CLI 会话」或运行 `relay gemini-session <来源> <ID> -o session-agentrelay.json`，在目标项目执行 `gemini --session-file session-agentrelay.json` 即可在项目列表加载（含脱敏问答正文，不含工具/附件/思考）。

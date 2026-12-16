@@ -74,6 +74,8 @@
     <div class="side-tools">
       <input class="input" id="q" placeholder="搜索标题 / 目录 / id…" autocomplete="off" data-i18n-placeholder="ui.search_title_directory_id">
       <div style="display:flex;gap:8px;align-items:center;margin-top:8px;flex-wrap:wrap">
+        <label class="opt"><input type="checkbox" id="unreadableOnly"><span data-i18n="ui.unreadable_sessions_only">只看读取受限的会话</span></label>
+        <button type="button" id="refreshUnreadable" class="btn" hidden><span data-i18n="ui.refresh">刷新</span></button>
         <label class="opt"><input type="checkbox" id="selectAllSessions"><span data-i18n="ui.select_all_in_list">全选当前列表</span></label>
         <span id="sessionSelectionCount" class="meta"><span data-i18n="ui.step_0_selected">已选 0 项</span></span>
         <button class="btn" id="storeSessions" disabled><span data-i18n="ui.store_selected_conversations">存储所选对话</span></button>

@@ -52,6 +52,15 @@ function renderHome(){
     const note=document.createElement('p');note.textContent=tm(source,'error')||tm(source,'read_note')||
       (source.available?tr('ui.choose_a_session_from_this_source_and_preview_before_migrating'):tr('ui.ignore_this_if_the_client_is_not_installed_configure_its_directory_if_you_have_r'));card.appendChild(note);
     const button=document.createElement('button');button.className='btn';button.textContent=source.available?tr('ui.browse_sessions'):tr('ui.configure_directories');
+    const browse=(unreadableOnly)=>{
+      workflow.carrying=false;
+      state.source=source.name;
+      setUnreadableSessionsOnly(unreadableOnly);
+      if(unreadableOnly)$('#q').value='';
+      buildTabs();
+      showPage('sessions');
+      return loadSessions();
+    };
     const desktop=source.name==='gemini_apps';
     if(desktop){
       status.className='status';status.textContent=tr('ui.gemini_desktop_stored',{count:source.session_count||0});
@@ -66,9 +75,16 @@ function renderHome(){
       card.appendChild(summary);
     }
     button.onclick=async()=>{
-      if(source.available||desktop){workflow.carrying=false;state.source=source.name;buildTabs();showPage('sessions');await loadSessions();}
+      if(source.available||desktop){await browse(false);}
       else{await $('#btnEnvironment').onclick();if([...$('#deviceAgent').options].some(option=>option.value===source.name))$('#deviceAgent').value=source.name;$('#deviceHome').focus?.();}
-    };card.appendChild(button);box.appendChild(card);
+    };card.appendChild(button);
+    if(source.available && source.unreadable_count){
+      const restricted=document.createElement('button');restricted.className='btn';
+      restricted.textContent=tr('ui.browse_unreadable_sessions');
+      restricted.onclick=()=>browse(true);
+      card.appendChild(restricted);
+    }
+    box.appendChild(card);
   }
 }
 function generateId(selector){

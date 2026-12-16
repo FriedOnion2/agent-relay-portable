@@ -39,7 +39,7 @@ class HttpTests(unittest.TestCase):
 
     def pagination_fixture(self, adapter):
         rows = [
-            SimpleNamespace(id=str(i), title="match", cwd="", updated_ms=i,
+            SimpleNamespace(id=str(i), title="match", cwd="", updated_ms=i, readable=True,
                             to_dict=lambda i=i: {"id": str(i)})
             for i in range(501)
         ]
@@ -132,6 +132,25 @@ class HttpTests(unittest.TestCase):
         only = self.session_page()
         self.assertEqual(len(only["sessions"]), 500)
         self.assertFalse(only["has_more"])
+
+    @patch('server.registry.get')
+    def test_unreadable_filter_composes_with_search_and_restarts_after_repair(self, adapter):
+        rows = self.pagination_fixture(adapter)
+        for row in rows:
+            row.readable = False
+        rows.extend([
+            SimpleNamespace(id="healthy", title="match", cwd="", updated_ms=999, readable=True),
+            SimpleNamespace(id="other", title="excluded", cwd="", updated_ms=998, readable=False),
+        ])
+        first = self.session_page(unreadable=1)
+        self.assertEqual(len(first["sessions"]), 500)
+        self.assertEqual(first["sessions"][0], {"id": "500"})
+        token = first["page_token"]
+        stable = self.session_page(unreadable=1, offset=500, page_token=token)
+        self.assertEqual(stable["sessions"], [{"id": "0"}])
+        self.assertTrue(self.session_page(offset=500, page_token=token)["restart_required"])
+        rows[500].readable = True
+        self.assertTrue(self.session_page(unreadable=1, offset=500, page_token=token)["restart_required"])
 
     @patch('server.registry.get')
     def test_deletion_ahead_of_offset_does_not_silently_skip_last_session(self, adapter):

@@ -1,10 +1,18 @@
 // 会话列表与详情
 // 经典脚本，由 index.html 按顺序加载并共享全局作用域。
 /* ================= 列表 ================= */
+function setUnreadableSessionsOnly(enabled){
+  state.unreadableOnly = $('#unreadableOnly').checked = enabled;
+  $('#refreshUnreadable').hidden = !enabled;
+}
 async function loadSessions(){
   selections.sessions=newSelection();
   const request = ++state.listRequest;
   const source = state.source;
+  const filter = state.unreadableOnly ? '&unreadable=1' : '';
+  state.sessions = [];
+  state.nextPage = null;
+  state.listLoading = true;
   ++state.sessionRequest;
   state.current = null;
   state.detail = null;
@@ -20,14 +28,18 @@ async function loadSessions(){
   const q = encodeURIComponent($('#q').value.trim());
   let r;
   try{
-    r = await api(`/api/sessions?agent=${source}&q=${q}`);
+    r = await api(`/api/sessions?agent=${source}&q=${q}${filter}`);
   }catch(e){
-    if(request === state.listRequest) box.innerHTML = `<div class="empty">${esc(tr('ui.request_failed_error',{error:e.message}))}</div>`;
+    if(request === state.listRequest){
+      state.listLoading = false;
+      box.innerHTML = `<div class="empty">${esc(tr('ui.request_failed_error',{error:e.message}))}</div>`;
+    }
     return;
   }
   if(request !== state.listRequest || source !== state.source) return;
+  state.listLoading = false;
   state.sessions = r.sessions || [];
-  state.nextPage = r.has_more ? {source, q, offset: state.sessions.length, request, token: r.page_token} : null;
+  state.nextPage = r.has_more ? {source, q, filter, offset: state.sessions.length, request, token: r.page_token} : null;
   selections.sessions.rows=state.sessions;
   updateSelections();
   renderList();
@@ -59,9 +71,17 @@ function createSessionRow(s){
 function renderList(){
   const box = $('#list');
   if(state.listRequest === 0) return;
+  if(state.listLoading){
+    box.innerHTML = '<div class="empty">'+esc(tr('ui.loading'))+'</div>';
+    return;
+  }
   box.innerHTML = '';
   selections.sessions.inputs.clear();
   if(!state.sessions.length){
+    if(state.unreadableOnly){
+      box.innerHTML = '<div class="empty">'+esc(tr('ui.no_unreadable_sessions'))+'</div>';
+      return;
+    }
     box.innerHTML = '<div class="empty">'+esc(tr('ui.no_sessions'))+'<p>'+esc(tr('ui.switch_sources_clear_the_title_filter_or_configure_directories_under_environment'))+'</p></div>';
     const configure=document.createElement('button');configure.className='btn';configure.textContent=tr('ui.configure_directories');configure.onclick=()=>$('#btnEnvironment').onclick();box.appendChild(configure);
     return;
@@ -77,7 +97,7 @@ function renderList(){
       more.disabled = true;
       try {
         const token = page.token ? `&page_token=${encodeURIComponent(page.token)}` : '';
-        const result = await api(`/api/sessions?agent=${page.source}&q=${page.q}&offset=${page.offset}${token}`);
+        const result = await api(`/api/sessions?agent=${page.source}&q=${page.q}&offset=${page.offset}${token}${page.filter}`);
         if(page !== state.nextPage || page.request !== state.listRequest) return;
         if(result.restart_required){
           toast(tr('ui.sessions_changed_restart'));

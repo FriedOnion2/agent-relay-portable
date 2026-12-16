@@ -102,6 +102,7 @@ On Ubuntu / macOS, run `Ubuntu首次准备.sh` or `Mac首次准备.command` to c
 
 ### Source notes & verification boundaries
 
+- **Check unreadable sessions before moving:** when a source card reports unreadable sessions, choose **View unreadable sessions** to open the filtered list. Select a session to see the reason without changing the original file.
 - **Separate WorkBuddy editions:** domestic (`workbuddy` / `~/.workbuddy`) and international (`workbuddy_ai` / `~/.workbuddy-ai`) use separate sources, targets, directory settings, and native archive IDs — never merged automatically. DSH and CodeBuddy also remain separate; see the [WorkBuddy edition transfer matrix](docs/en/compatibility.md#workbuddy-edition-transfer-matrix).
 - **Gemini CLI / Apps & Antigravity:**
   - **Gemini CLI:** click **Export Gemini CLI session** or run `relay gemini-session <source> <id> -o session-agentrelay.json`, then load it with `gemini --session-file session-agentrelay.json` (contains redacted Q&A text; excludes source tools, attachments, and reasoning).

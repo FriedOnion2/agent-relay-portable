@@ -119,11 +119,13 @@ def sources_info() -> List[Dict[str, Any]]:
     return out
 
 
-def _matching_sessions(source: str, keyword: str):
+def _matching_sessions(source: str, keyword: str, *, unreadable_only: bool = False):
     a = get(source)
     rows = []
     needle = keyword.lower()
     for s in a.discover():
+        if unreadable_only and s.readable:
+            continue
         if needle:
             hay = f"{s.title} {s.cwd} {s.id}".lower()
             if needle not in hay:
@@ -138,13 +140,14 @@ def list_sessions(source: str, keyword: str = "", limit: int = 500, offset: int 
     return [row.to_dict() for row in rows[offset:offset + limit]]
 
 
-def session_page(source: str, keyword: str, offset: int, page_token: str = "") -> Dict[str, Any]:
-    rows = _matching_sessions(source, keyword)
+def session_page(source: str, keyword: str, offset: int, page_token: str = "", *,
+                 unreadable_only: bool = False) -> Dict[str, Any]:
+    rows = _matching_sessions(source, keyword, unreadable_only=unreadable_only)
     has_more = len(rows) > offset + 500
     token = ""
     if page_token or has_more:
         # Offset is safe only against the same ordered IDs; metadata-only edits need not restart.
-        ordered_keys = json.dumps([source, keyword, [row.id for row in rows]], separators=(",", ":"))
+        ordered_keys = json.dumps([source, keyword, unreadable_only, [row.id for row in rows]], separators=(",", ":"))
         token = hashlib.sha256(ordered_keys.encode("ascii")).hexdigest()
         if page_token and token != page_token:
             return {"sessions": [], "has_more": False, "restart_required": True}

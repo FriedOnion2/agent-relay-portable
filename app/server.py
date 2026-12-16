@@ -190,7 +190,8 @@ class Handler(BaseHTTPRequestHandler):
                     return self._error(message_text('msg.missing_agent_parameter'))
                 offset = max(0, int((q.get("offset") or ["0"])[0]))
                 page = registry.session_page(agent, keyword=(q.get("q") or [""])[0], offset=offset,
-                                             page_token=(q.get("page_token") or [""])[0])
+                                             page_token=(q.get("page_token") or [""])[0],
+                                             unreadable_only=(q.get("unreadable") or [""])[0] == "1")
                 return self._json({"ok": True, "agent": agent, **page})
             if path == "/api/session":
                 agent = (q.get("agent") or [""])[0]
