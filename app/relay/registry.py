@@ -86,6 +86,7 @@ def writable_keys() -> List[str]:
 
 def sources_info() -> List[Dict[str, Any]]:
     out = []
+    claude_stats = {}
     for k in all_keys():
         try:
             a = get(k)
@@ -93,14 +94,21 @@ def sources_info() -> List[Dict[str, Any]]:
             if k in cross_system_keys() and selected_profile():
                 info.update(native_export=True, native_export_target="windows_" + k)
             if info["available"]:
-                s = list(a.discover())
-                info["session_count"] = len(s)
-                info["unreadable_count"] = sum(not row.readable for row in s)
-                if k == 'codex':
-                    info['compressed_count'] = sum(row.path.endswith('.jsonl.zst') for row in s)
-                errors = list(dict.fromkeys(row.error for row in s if row.error))
-                if errors:
-                    info["error"] = join_text(errors[:3], "; ")
+                # These two native views use the same parser. Reuse counts and
+                # warnings only within this request, never their labeled rows.
+                shared = ((a.home, a.clean) if type(a) in (ClaudeAdapter, ClaudeSdkAdapter) else None)
+                stats = claude_stats.get(shared) if shared is not None else None
+                if stats is None:
+                    s = list(a.discover())
+                    stats = {"session_count": len(s), "unreadable_count": sum(not row.readable for row in s)}
+                    if k == 'codex':
+                        stats['compressed_count'] = sum(row.path.endswith('.jsonl.zst') for row in s)
+                    errors = list(dict.fromkeys(row.error for row in s if row.error))
+                    if errors:
+                        stats["error"] = join_text(errors[:3], "; ")
+                    if shared is not None:
+                        claude_stats[shared] = stats
+                info.update(stats)
             else:
                 info["session_count"] = 0
             out.append(info)

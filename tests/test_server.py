@@ -46,7 +46,7 @@ class HttpTests(unittest.TestCase):
         adapter.return_value.discover.side_effect = lambda: tuple(rows)
         return rows
 
-    def test_source_counts_reuse_unchanged_claude_rows_and_recheck_warnings(self):
+    def test_source_counts_scan_shared_claude_store_once_and_recheck_warnings(self):
         with tempfile.TemporaryDirectory() as root:
             adapters = {a.name: a for a in (ClaudeAdapter(home=root), ClaudeSdkAdapter(home=root))}
             project = Path(adapters["claude"].home) / "fixture"
@@ -74,6 +74,8 @@ class HttpTests(unittest.TestCase):
                     patch.object(adapters["claude"], "_peek", wraps=adapters["claude"]._peek) as cli, \
                     patch.object(adapters["claude_sdk"], "_peek", wraps=adapters["claude_sdk"]._peek) as sdk:
                 cold = sources()
+                self.assertEqual((cli.call_count, sdk.call_count), (521, 0))
+                self.assertEqual([row["name"] for row in cold], ["claude", "claude_sdk"])
                 for row in cold:
                     self.assertEqual(row["session_count"], 521)
                     self.assertEqual(row["unreadable_count"], 1)
@@ -82,7 +84,7 @@ class HttpTests(unittest.TestCase):
                 cli.reset_mock()
                 sdk.reset_mock()
                 self.assertEqual(sources(), cold)
-                self.assertEqual((cli.call_count, sdk.call_count), (1, 1))
+                self.assertEqual((cli.call_count, sdk.call_count), (1, 0))
 
                 write_session("bad")
                 (project / "0.jsonl").unlink()
@@ -90,6 +92,26 @@ class HttpTests(unittest.TestCase):
                     self.assertEqual(row["session_count"], 520)
                     self.assertEqual(row["unreadable_count"], 0)
                     self.assertNotIn("error", row)
+
+    def test_source_counts_scan_separately_configured_claude_stores(self):
+        with tempfile.TemporaryDirectory() as root:
+            cli = ClaudeAdapter(home=str(Path(root) / "cli"))
+            sdk = ClaudeSdkAdapter(home=str(Path(root) / "sdk"))
+            for adapter in (cli, sdk):
+                Path(adapter.home).mkdir(parents=True)
+            (Path(sdk.home) / "bad.jsonl").write_text("{broken\n", encoding="utf-8")
+            adapters = {adapter.name: adapter for adapter in (sdk, cli)}
+            with patch.object(server.registry, "all_keys", return_value=list(adapters)), \
+                    patch.object(server.registry, "get", side_effect=adapters.__getitem__), \
+                    patch.object(server.registry, "selected_profile", return_value=None):
+                status, body = self.request("GET", "/api/sources")
+                self.assertEqual(status, 200, body)
+                result = {row["name"]: row for row in json.loads(body)["sources"]}
+                self.assertEqual(result["claude"]["session_count"], 0)
+                self.assertNotIn("error", result["claude"])
+                self.assertEqual(result["claude_sdk"]["session_count"], 1)
+                self.assertEqual(result["claude_sdk"]["unreadable_count"], 1)
+                self.assertTrue(result["claude_sdk"]["error"])
 
     def session_page(self, **params):
         query = urlencode(dict(agent="codex", q="match", **params))
