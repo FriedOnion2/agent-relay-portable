@@ -2,7 +2,7 @@
 // 经典脚本，由 index.html 按顺序加载并共享全局作用域。
 // Task navigation only controls presentation. Writes still use the existing
 // preview token, conflict checks and operation log on the local service.
-const workflow={page:'home',carrying:false,result:null,storageRequest:0,indexJob:null,draftPath:null,draftAgent:null};
+const workflow={page:'home',pageVersion:0,carrying:false,result:null,storageRequest:0,indexJob:null,draftPath:null,draftAgent:null};
 const taskPages={home:'#homePanel',sessions:'#sessionsPanel',storage:'#storagePanel',corpus:'#corpusPanel',
   skills:'#skillPanel',environment:'#environmentPanel',history:'#historyPanel'};
 const taskLabels={home:'ui.where_would_you_like_to_start',sessions:'ui.migrate_sessions',storage:'ui.move_between_devices',corpus:'ui.full_text_search_and_skill_drafts',
@@ -16,6 +16,7 @@ const taskDescriptions={home:'ui.choose_a_task_local_records_and_portable_packag
 function showPage(page,focus=true){
   if(!taskPages[page])return;
   if(page!=='home' && (state.sourceStartup==='loading'||state.sourceStartup==='failed')) state.cancelStartupEvidence=true;
+  if(workflow.page!==page)++workflow.pageVersion;
   workflow.page=page;
   for(const [key,selector] of Object.entries(taskPages))$(selector).style.display=key===page?'':'none';
   renderWorkflow();

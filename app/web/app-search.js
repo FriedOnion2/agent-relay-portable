@@ -152,7 +152,19 @@ async function openCorpusDocument(key, allowThinking=true){
     const pre=document.createElement('pre');pre.style.whiteSpace='pre-wrap';
     pre.textContent=r.conversation.turns.map(t=>t.role+'\n'+t.blocks.map(b=>b.text||(b.name?b.name+'\n':'')+(b.arguments||b.output||'')).join('\n')).join('\n\n');panel.appendChild(pre);
     if(r.can_open){const button=document.createElement('button');button.className='btn';button.textContent=tr('ui.open_the_local_original_session');button.onclick=async()=>{
-      workflow.carrying=false;state.source=r.source;buildTabs();await loadSessions();await openSession({id:r.sid});showPage('sessions');
+      workflow.carrying=false;
+      state.source=r.source;
+      setUnreadableSessionsOnly(false);
+      const query=$('#q');
+      query.value=r.sid;
+      buildTabs();
+      showPage('sessions');
+      const navigation=workflow.pageVersion;
+      const loading=loadSessions();
+      const listing=state.listRequest;
+      await loading;
+      if(navigation!==workflow.pageVersion || listing!==state.listRequest || query.value!==r.sid)return;
+      await openSession({id:r.sid});
     };panel.appendChild(button);}
   }catch(e){if(request===corpusState.documentRequest)toast(e.message,true);}
 }

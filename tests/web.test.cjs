@@ -169,6 +169,43 @@ test('late corpus search and document responses cannot replace current results',
   assert.equal(t.el('#corpusDocument').children.length,2);
 });
 
+test('open original loads the right source and locates the session despite unrelated filters',async()=>{
+  const t=setup();
+  t.app.showPage('corpus');
+  t.app.state.unreadableOnly=true;t.el('#unreadableOnly').checked=true;t.el('#q').value='unrelated';
+  const preview=t.app.openCorpusDocument('fixture-key');
+  t.response(0,{ok:true,source:'claude',sid:'session-42',can_open:true,conversation:{turns:[]}});await preview;
+  const jump=t.el('#corpusDocument').children.at(-1).onclick();
+  assert.equal(t.app.workflow.page,'sessions');
+  assert.equal(t.el('#q').value,'session-42');
+  assert.equal(t.el('#unreadableOnly').checked,false);
+  assert.equal(t.requests[1].url,'/api/sessions?agent=claude&q=session-42');
+  t.response(1,{ok:true,sessions:[{id:'session-42'}]});
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(t.requests[2].url,'/api/session?agent=claude&id=session-42');
+  t.response(2,{ok:true,info:{title:'Original',stats:{}},turns:[]});await jump;
+  assert.equal(t.app.state.current.id,'session-42');
+  assert.equal(t.el('#list').children[0].dataset.id,'session-42');
+});
+
+test('a delayed jump cannot open a session after leaving or editing its filter',async()=>{
+  for(const interruption of ['navigate-and-return','filter']){
+    const t=setup();t.app.showPage('corpus');
+    const preview=t.app.openCorpusDocument('fixture-key');
+    t.response(0,{ok:true,source:'claude',sid:'old',can_open:true,conversation:{turns:[]}});await preview;
+    const jump=t.el('#corpusDocument').children.at(-1).onclick();
+    if(interruption==='navigate-and-return'){
+      t.app.showPage('home');t.app.showPage('sessions');
+    }else t.el('#q').value='new';
+    assert.equal(t.app.workflow.page,'sessions');
+    t.response(1,{ok:true,sessions:[{id:'old'}]});
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.equal(t.requests.length,2);
+    await jump;
+    assert.equal(t.app.state.current,null);
+  }
+});
+
 test('full-text paging supports back and uses page one after any filter changes',async()=>{
   const t=setup();t.app.bind();t.el('#corpusQuery').value='原始';
   const reply=(i,more=true)=>t.response(i,{ok:true,more,indexed:true,results:[]});
