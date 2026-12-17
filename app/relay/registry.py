@@ -7,7 +7,7 @@ from .messages import text as message_text, join_text, error_text
 import hashlib
 import json
 import os
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional, Tuple
 
 from . import ir
 from .adapters.claude import ClaudeAdapter
@@ -86,7 +86,7 @@ def writable_keys() -> List[str]:
 
 def sources_info() -> List[Dict[str, Any]]:
     out = []
-    claude_stats = {}
+    claude_stats: Dict[Tuple[Optional[str], bool], Dict[str, Any]] = {}
     for k in all_keys():
         try:
             a = get(k)
