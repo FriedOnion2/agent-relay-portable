@@ -23,6 +23,15 @@ MAX_SECONDS = 120
 LEXEMES = re.compile(r'[\u3400-\u9fff]+|[^\W_\u3400-\u9fff]+', re.UNICODE)
 
 
+def _original_offset(text, folded_offset):
+    """Locate the original character containing a casefolded offset."""
+    for index, character in enumerate(text):
+        folded_offset -= len(character.casefold())
+        if folded_offset < 0:
+            return index
+    return len(text)
+
+
 def terms(value):
     """ASCII encodings give FTS5 reliable Chinese single/bigram matching."""
     result = []
@@ -387,7 +396,8 @@ class Corpus:
             sql = 'SELECT * FROM docs' + (' WHERE ' + ' AND '.join(where) if where else '') + " ORDER BY offline, CASE origin WHEN 'package' THEN 0 ELSE 1 END,updated_ms DESC,key"
             results, seen, matched = [], set(), 0
             for row in db.execute(sql, args):
-                hay = '\n'.join([row['title'], row['cwd'], row['body'], row['tools']] + ([row['thinking']] if include_thinking else [])).casefold()
+                original = '\n'.join([row['title'], row['cwd'], row['body'], row['tools']] + ([row['thinking']] if include_thinking else []))
+                hay = original.casefold()
                 if any(w not in hay for w in words) or row['canonical'] in seen:
                     continue
                 seen.add(row['canonical'])
@@ -396,8 +406,11 @@ class Corpus:
                 if len(results) == limit:
                     return dict(ok=True, results=results, indexed=True, more=True)
                 hit = min((hay.find(w) for w in words), default=0)
+                if hit and len(original) != len(hay):
+                    hit = _original_offset(original, hit)
+                start = max(0, hit - 80)
                 value = self._public(row)
-                value['snippet'] = hay[max(0, hit-80):max(0, hit-80)+300]
+                value['snippet'] = original[start:start + 300]
                 results.append(value)
             return dict(ok=True, results=results, indexed=True, more=False)
         finally:

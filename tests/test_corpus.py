@@ -97,6 +97,24 @@ class CorpusTests(unittest.TestCase):
         self.assertEqual(self.store.search('" OR NOT * ; DROP TABLE docs')['results'],[])
         with self.assertRaises(ValueError):self.store.search('发布',before='bad date')
 
+    def test_search_snippet_preserves_original_case_and_unicode_offsets(self):
+        prefix = "ßİ" * 200
+        body = prefix + " 混合 TARGETtoken deployHTTP " + ("LOG line " * 40)
+        self.source.write(workflow(prompt=body), session_id='mixed-case')
+        self.update()
+        for query, spelling in (("targetTOKEN", "TARGETtoken"), ("混合", "混合")):
+            expected = body[body.index(spelling) - 80:body.index(spelling) + 220]
+            rows = self.store.search(query)['results']
+            self.assertEqual([row['sid'] for row in rows], ['mixed-case'])
+            self.assertEqual(rows[0]['snippet'], expected)
+
+    def test_search_snippet_does_not_expose_opt_out_thinking(self):
+        self.update(include_thinking=True)
+        row = self.store.search('portable')['results'][0]
+        self.assertNotIn('hiddenreason', row['snippet'])
+        row = self.store.search('hiddenreason', include_thinking=True)['results'][0]
+        self.assertIn('hiddenreason', row['snippet'])
+
     def test_thinking_is_excluded_and_switch_really_purges_cached_content(self):
         self.update()
         self.assertEqual(self.store.search('hiddenreason',include_thinking=True)['results'],[])
