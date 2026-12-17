@@ -97,6 +97,53 @@ class CorpusTests(unittest.TestCase):
         self.assertEqual(self.store.search('" OR NOT * ; DROP TABLE docs')['results'],[])
         with self.assertRaises(ValueError):self.store.search('发布',before='bad date')
 
+    def test_blank_query_pages_canonical_results_in_original_priority(self):
+        conv = workflow()
+        conv.id = "shared"
+        with closing(self.store._connect(write=True)) as db:
+            self.store._put(db, 'a-local', '', 'workbuddy', 'local', 'local',
+                            self.store.owner, '', '', conv, True)
+            self.store._put(db, 'z-package', '', 'workbuddy', 'package', 'package',
+                            '', '', '', conv, True)
+            conv.id = "other"
+            self.store._put(db, 'b-online', '', 'workbuddy', 'other', 'local',
+                            self.store.owner, '', '', conv, True)
+            conv.id = "third"
+            self.store._put(db, 'a-offline', '', 'workbuddy', 'third', 'local',
+                            self.store.owner, '', '', conv, True)
+            with db:
+                db.execute("UPDATE docs SET offline=1 WHERE key='a-offline'")
+        options = dict(source='workbuddy', project='/fixture', after='2026-10-08', tool='Read')
+        expected = ['z-package', 'b-online', 'a-offline']
+        for offset in range(4):
+            page = self.store.search('...', limit=1, offset=offset, **options)
+            self.assertEqual([row['key'] for row in page['results']], expected[offset:offset + 1])
+            self.assertEqual(page['more'], offset < 2)
+        result = self.store.search(**options)['results'][0]
+        self.assertTrue(result['snippet'].startswith('发布流程优化'))
+        self.assertEqual(self.store.search(source='codex')['results'], [])
+
+    def test_blank_query_reads_page_keys_and_rows_in_one_snapshot(self):
+        self.update()
+        with closing(self.store._connect(write=True)) as db:
+            self.assertEqual(db.execute('PRAGMA journal_mode=WAL').fetchone()[0], 'wal')
+        connect = self.store._connect
+        writes = []
+
+        def connect_with_writer():
+            reader = connect()
+            def change_between_queries(sql):
+                if sql.startswith('SELECT * FROM docs WHERE key IN'):
+                    with closing(connect(write=True)) as writer, writer:
+                        writes.append(writer.execute('DELETE FROM docs').rowcount)
+            reader.set_trace_callback(change_between_queries)
+            return reader
+
+        with patch.object(self.store, '_connect', side_effect=connect_with_writer):
+            self.assertEqual([r['sid'] for r in self.store.search()['results']], ['one'])
+        self.assertEqual(writes, [1])
+        self.assertEqual(self.store.search()['results'], [])
+
     def test_search_snippet_preserves_original_case_and_unicode_offsets(self):
         prefix = "ßİ" * 200
         body = prefix + " 混合 TARGETtoken deployHTTP " + ("LOG line " * 40)

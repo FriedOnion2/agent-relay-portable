@@ -357,6 +357,39 @@ class Corpus:
         value['offline'] = bool(row['offline'] or (row['origin'] == 'local' and row['device'] != self.owner))
         return value
 
+    def _browse_page(self, db, clauses, args, include_thinking, limit, offset):
+        # Keep large transcript columns out of the sort and skipped rows. A
+        # single read snapshot keeps picked keys stable across both queries.
+        db.execute('BEGIN')
+        keys, seen = [], set()
+        for row in db.execute('SELECT key,canonical' + clauses, args):
+            canonical = row['canonical']
+            if canonical in seen:
+                continue
+            seen.add(canonical)
+            if len(seen) <= offset:
+                continue
+            keys.append(row['key'])
+            if len(keys) > limit:
+                break
+        page = keys[:limit]
+        results = []
+        if page:
+            marks = ','.join('?' for _ in page)
+            rows = {row['key']: row for row in db.execute(
+                'SELECT * FROM docs WHERE key IN (' + marks + ')', page)}
+            for key in page:
+                row = rows[key]
+                value = self._public(row)
+                value['snippet'] = self._snippet_text(row, include_thinking)[:300]
+                results.append(value)
+        return dict(ok=True, results=results, indexed=True, more=len(keys) > limit)
+
+    @staticmethod
+    def _snippet_text(row, include_thinking):
+        return '\n'.join([row['title'], row['cwd'], row['body'], row['tools']]
+                         + ([row['thinking']] if include_thinking else []))
+
     def search(self, query='', source='', project='', tool='', after='', before='', include_thinking=False, limit=50, offset=0):
         if any(not isinstance(v, str) for v in (query, source, project, tool, after, before)) or type(include_thinking) is not bool:
             raise ValueError(message_text('err.invalid_search_field_type'))
@@ -393,10 +426,12 @@ class Corpus:
         if db is None:
             return dict(ok=True, results=[], indexed=False, more=False)
         try:
-            sql = 'SELECT * FROM docs' + (' WHERE ' + ' AND '.join(where) if where else '') + " ORDER BY offline, CASE origin WHEN 'package' THEN 0 ELSE 1 END,updated_ms DESC,key"
+            clauses = ' FROM docs' + (' WHERE ' + ' AND '.join(where) if where else '') + " ORDER BY offline, CASE origin WHEN 'package' THEN 0 ELSE 1 END,updated_ms DESC,key"
+            if not words:
+                return self._browse_page(db, clauses, args, include_thinking, limit, offset)
             results, seen, matched = [], set(), 0
-            for row in db.execute(sql, args):
-                original = '\n'.join([row['title'], row['cwd'], row['body'], row['tools']] + ([row['thinking']] if include_thinking else []))
+            for row in db.execute('SELECT *' + clauses, args):
+                original = self._snippet_text(row, include_thinking)
                 hay = original.casefold()
                 if any(w not in hay for w in words) or row['canonical'] in seen:
                     continue
