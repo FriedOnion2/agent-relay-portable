@@ -211,6 +211,45 @@ test('new full-text results retire pending previews from the previous page',asyn
   assert.equal(t.el('#corpusDocument').children.length,0);
 });
 
+test('turning off thinking clears existing search and invalidates late results and previews',async()=>{
+  const t=setup();t.app.bind();
+  let pending=t.el('#searchCorpus').onclick();
+  t.response(0,{ok:true,indexed:true,more:true,results:[{key:'a',title:'Old',snippet:'thinking text'}]});await pending;
+  const opening=t.el('#corpusResults').children[0].children[3].onclick();
+  assert.match(t.requests[1].url,/include_thinking=true/);
+  const paging=t.el('#moreCorpus').onclick();
+  t.el('#searchThinking').checked=false;
+  const refreshed=t.el('#searchThinking').onchange();
+  assert.equal(t.el('#corpusResults').children.length,0);
+  assert.equal(t.el('#corpusDocument').children.length,0);
+  assert.match(t.requests[3].url,/include_thinking=false/);
+  assert.match(t.requests[3].url,/offset=0$/);
+  t.response(3,{ok:true,indexed:true,results:[{key:'a',title:'New'}]});await refreshed;
+  t.response(2,{ok:true,indexed:true,results:[{key:'b',title:'Late'}]});await paging;
+  t.response(1,{ok:true,title:'Late preview',conversation:{turns:[]}});await opening;
+  assert.equal(t.el('#corpusResults').children[0].children[0].textContent,'New');
+  assert.equal(t.el('#corpusDocument').children.length,0);
+  t.el('#searchThinking').checked=true;
+  pending=t.el('#corpusResults').children[0].children[3].onclick();
+  assert.match(t.requests[4].url,/include_thinking=false/);
+  t.response(4,{ok:true,title:'Filtered',conversation:{turns:[]}});await pending;
+});
+
+test('search Enter does not submit while selecting a Chinese IME candidate',async()=>{
+  const t=setup();t.app.bind();
+  const handler=t.el('#corpusQuery').onkeydown;
+  const preventDefault=()=>{throw Error('IME needs its default behavior');};
+  handler({key:'Enter',isComposing:true,preventDefault});
+  handler({key:'Enter',keyCode:229,preventDefault});
+  handler({key:'Enter',repeat:true,preventDefault});
+  assert.equal(t.requests.length,0);
+  let prevented=false;
+  const action=handler({key:'Enter',preventDefault(){prevented=true;}});
+  assert.equal(prevented,true);
+  assert.equal(t.requests.length,1);
+  t.response(0,{ok:true,indexed:true,results:[]});await action;
+});
+
 test('Skill candidates are unselected and export requires editing review, captures text and prevents duplicate writes',async()=>{
   const t=setup();t.app.bind();
   t.app.renderDraftCandidates([{id:'draft',name:'workflow',markdown:'draft text',evidence_count:3,score:6,evidence:[]}]);

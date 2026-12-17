@@ -1,6 +1,6 @@
 // 全文搜索、索引任务与 Skill 草稿
 // 经典脚本，由 index.html 按顺序加载并共享全局作用域。
-const corpusState={request:0,documentRequest:0,page:null,searching:false,job:null,busy:false,timer:null,rendered:null,selected:null,exporting:false,indexStatus:null,resultCount:null};
+const corpusState={request:0,documentRequest:0,page:null,searching:false,searchingThinking:false,job:null,busy:false,timer:null,rendered:null,selected:null,exporting:false,indexStatus:null,resultCount:null};
 async function openCorpus(){
   showPage('corpus');
   for(const id of ['#indexSource','#corpusSource']){
@@ -89,6 +89,21 @@ function updateCorpusPager(){
   $('#prevCorpus').disabled=searching||!page||page.offset===0;
   $('#moreCorpus').disabled=searching||!page?.more;
 }
+function clearCorpusDocument(){
+  ++corpusState.documentRequest;
+  $('#corpusDocument').innerHTML='';
+}
+function searchThinkingChanged(){
+  if($('#searchThinking').checked)return;
+  clearCorpusDocument();
+  if(!corpusState.searchingThinking&&!corpusState.page?.includeThinking)return;
+  corpusState.page=null;
+  corpusState.resultCount=null;
+  $('#corpusResults').innerHTML='';
+  $('#searchSummary').textContent='';
+  // The new request also invalidates any pending search with thinking enabled.
+  return searchCorpus();
+}
 async function searchCorpus(direction=0){
   if(direction && (corpusState.searching||!corpusState.page))return;
   const filters={q:$('#corpusQuery').value,source:$('#corpusSource').value,project:$('#corpusProject').value,
@@ -100,13 +115,13 @@ async function searchCorpus(direction=0){
   const offset=direction && page.scope===scope ? Math.max(0,page.offset+direction*CORPUS_PAGE_SIZE) : 0;
   const request=++corpusState.request;
   corpusState.searching=true;
+  corpusState.searchingThinking=filters.include_thinking;
   updateCorpusPager();
   try{
     const r=await api('/api/search?'+scope+'&limit='+CORPUS_PAGE_SIZE+'&offset='+offset);
     if(request!==corpusState.request)return;
-    corpusState.page={scope,offset,more:r.more};
-    ++corpusState.documentRequest;
-    $('#corpusDocument').innerHTML='';
+    corpusState.page={scope,offset,more:r.more,includeThinking:filters.include_thinking};
+    clearCorpusDocument();
     $('#corpusResults').innerHTML='';
     renderSearchSummary(r.results.length);
     if(!r.results.length)$('#corpusResults').textContent=r.indexed?tr('ui.no_matching_sessions'):tr('ui.no_index_yet');
@@ -115,21 +130,23 @@ async function searchCorpus(direction=0){
       const title=document.createElement('b');title.textContent=tm(row,'title')||row.sid;box.appendChild(title);
       const meta=document.createElement('p');meta.textContent=`${row.source} · ${row.origin==='package'?tr('ui.stored_package'):tr('ui.local_record')}${row.offline?tr('ui.offline_cache'):''}${row.partial?tr('ui.partial'):''} · ${row.cwd}`;box.appendChild(meta);
       const snippet=document.createElement('p');snippet.textContent=row.snippet;box.appendChild(snippet);
-      const button=document.createElement('button');button.className='btn';button.textContent=tr('ui.view_session');button.onclick=()=>openCorpusDocument(row.key);box.appendChild(button);
+      const button=document.createElement('button');button.className='btn';button.textContent=tr('ui.view_session');button.onclick=()=>openCorpusDocument(row.key,filters.include_thinking);box.appendChild(button);
       $('#corpusResults').appendChild(box);
     }
   }catch(e){if(request===corpusState.request)toast(e.message,true);}finally{
     if(request===corpusState.request){
       corpusState.searching=false;
+      corpusState.searchingThinking=false;
       updateCorpusPager();
     }
   }
 }
-async function openCorpusDocument(key){
+async function openCorpusDocument(key, allowThinking=true){
   const request=++corpusState.documentRequest;
+  const includeThinking=allowThinking&&$('#searchThinking').checked;
   try{
-    const r=await api('/api/document?key='+encodeURIComponent(key)+'&include_thinking='+$('#searchThinking').checked);
-    if(request!==corpusState.documentRequest)return;
+    const r=await api('/api/document?key='+encodeURIComponent(key)+'&include_thinking='+includeThinking);
+    if(request!==corpusState.documentRequest || (includeThinking&&!$('#searchThinking').checked))return;
     const panel=$('#corpusDocument');panel.innerHTML='';
     const title=document.createElement('h3');title.textContent=tm(r,'title')||r.sid;panel.appendChild(title);
     const pre=document.createElement('pre');pre.style.whiteSpace='pre-wrap';

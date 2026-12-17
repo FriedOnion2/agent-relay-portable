@@ -125,7 +125,13 @@ function bindWorkflow(){
   $('#restoreNewId').onclick=()=>{if(generateId('#restoreId'))$('#restoreConflict').value='new';};
   $('#packagePath').oninput=()=>{$('#selectedPackage').textContent='';$('#restoreError').textContent='';};
   $('#updateCorpusQuick').onclick=()=>startCorpusJob('index');
-  $('#corpusQuery').onkeydown=e=>{if(e.key==='Enter')searchCorpus(0);};
+  $('#corpusQuery').onkeydown=e=>{
+    // Enter may be committing an IME candidate, not submitting a search.
+    if(e.key!=='Enter'||e.isComposing||e.keyCode===229||e.repeat)return;
+    e.preventDefault();
+    return searchCorpus();
+  };
+  $('#searchThinking').onchange=searchThinkingChanged;
   $('#showDistill').onclick=()=>$('#draftCandidates').scrollIntoView?.({block:'start',behavior:'smooth'});
   $('#storeExportedDraft').onclick=()=>{
     if(!workflow.draftPath)return;
