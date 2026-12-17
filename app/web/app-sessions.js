@@ -6,6 +6,7 @@ function setUnreadableSessionsOnly(enabled){
   $('#refreshUnreadable').hidden = !enabled;
 }
 let sessionFilterTimer;
+let pendingSessionPage = null;
 function updateSessionFilterButton(){
   $('#clearSessionFilter').hidden = $('#q').value.length === 0;
 }
@@ -18,6 +19,7 @@ async function loadSessions(){
   const filter = state.unreadableOnly ? '&unreadable=1' : '';
   state.sessions = [];
   state.nextPage = null;
+  pendingSessionPage = null;
   state.listLoading = true;
   ++state.sessionRequest;
   state.current = null;
@@ -97,9 +99,16 @@ function renderList(){
     const more = document.createElement('button');
     more.className = 'btn';
     more.textContent = tr('ui.load_more_sessions');
+    // Redrawing for a language change must not unlock the same page.
+    if(pendingSessionPage?.page === state.nextPage){
+      pendingSessionPage.button = more;
+      more.disabled = true;
+    }
     more.onclick = async () => {
       const page = state.nextPage;
-      if(!page || more.disabled) return;
+      if(!page || more.disabled || more.parentNode !== box || pendingSessionPage) return;
+      const pending = {page, button: more};
+      pendingSessionPage = pending;
       more.disabled = true;
       try {
         const token = page.token ? `&page_token=${encodeURIComponent(page.token)}` : '';
@@ -119,20 +128,19 @@ function renderList(){
         }
         state.sessions.push(...appended);
         state.nextPage = result.has_more ? {...page, offset: page.offset + result.sessions.length, token: result.page_token} : null;
-        // A language change can replace the button while this request is in flight.
         const position = box.scrollTop;
-        if(more.parentNode !== box){
-          renderList();
-        }else{
-          appended.forEach(row=>box.insertBefore(createSessionRow(row),more));
-          if(state.nextPage) more.disabled = false;
-          else box.removeChild(more);
-          updateSelections();
-        }
+        const button = pending.button;
+        appended.forEach(row=>box.insertBefore(createSessionRow(row),button));
+        if(!state.nextPage) box.removeChild(button);
+        updateSelections();
         box.scrollTop = position;
       } catch(error){
         if(page.request === state.listRequest) toast(error.message, true);
-        more.disabled = false;
+      } finally {
+        if(pendingSessionPage === pending){
+          pendingSessionPage = null;
+          pending.button.disabled = false;
+        }
       }
     };
     box.appendChild(more);
