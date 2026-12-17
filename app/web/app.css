@@ -58,6 +58,10 @@
   .tab:hover{background:var(--line-soft)}
   .tab.on{background:var(--accent-soft); color:var(--accent); border-color:var(--accent-line); font-weight:600}
   .side-tools{padding:10px 12px; border-bottom:1px solid var(--line-soft)}
+  .session-filter{display:flex;gap:6px;align-items:center}
+  .session-filter .input{min-width:0}
+  .session-filter .btn{flex:none}
+  .session-filter .btn[hidden]{display:none}
   .input{width:100%; padding:7px 10px; border:1px solid var(--line); border-radius:8px; background:#fff; outline:none}
   .input:focus{border-color:var(--accent); box-shadow:0 0 0 3px var(--accent-soft)}
   .list{flex:1; overflow-y:auto; padding:8px}

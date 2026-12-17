@@ -961,6 +961,7 @@
   "ui.search_past_sessions_inspect_evidence_and_distill_skills_for_review": "全文查找历史会话，核对证据，提炼待审核 Skill。",
   "ui.search_source": "搜索来源",
   "ui.search_thinking_content": "搜索思考内容",
+  "ui.clear_session_filter": "清除筛选词",
   "ui.search_title_directory_id": "搜索标题 / 目录 / id…",
   "ui.select_a_candidate_edit_the_markdown_then_tick_the_review_box_export_only_writes": "选中候选后编辑 Markdown，再勾选审核确认。导出只生成草稿文件，不安装、不执行；同名拒绝覆盖，可修改 name 另存。",
   "ui.select_a_package_below_enter_the_local_project_directory_and_preview_before_rest": "选择下面的包，填写本机项目目录，预览后恢复。元宝包恢复到 AgentRelay 导出目录。",

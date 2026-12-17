@@ -73,7 +73,10 @@
       <p id="geminiAppsImportResult" class="meta" aria-live="polite"></p>
     </div>
     <div class="side-tools">
-      <input class="input" id="q" placeholder="搜索标题 / 目录 / id…" autocomplete="off" data-i18n-placeholder="ui.search_title_directory_id">
+      <div class="session-filter">
+        <input class="input" id="q" placeholder="搜索标题 / 目录 / id…" aria-label="搜索标题 / 目录 / id…" autocomplete="off" data-i18n-placeholder="ui.search_title_directory_id" data-i18n-aria-label="ui.search_title_directory_id">
+        <button type="button" class="btn" id="clearSessionFilter" hidden data-i18n="ui.clear_session_filter">清除筛选词</button>
+      </div>
       <div style="display:flex;gap:8px;align-items:center;margin-top:8px;flex-wrap:wrap">
         <label class="opt"><input type="checkbox" id="unreadableOnly"><span data-i18n="ui.unreadable_sessions_only">只看读取受限的会话</span></label>
         <button type="button" id="refreshUnreadable" class="btn" hidden><span data-i18n="ui.refresh">刷新</span></button>

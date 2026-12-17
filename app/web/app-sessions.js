@@ -5,7 +5,13 @@ function setUnreadableSessionsOnly(enabled){
   state.unreadableOnly = $('#unreadableOnly').checked = enabled;
   $('#refreshUnreadable').hidden = !enabled;
 }
+let sessionFilterTimer;
+function updateSessionFilterButton(){
+  $('#clearSessionFilter').hidden = $('#q').value.length === 0;
+}
 async function loadSessions(){
+  clearTimeout(sessionFilterTimer);
+  updateSessionFilterButton();
   selections.sessions=newSelection();
   const request = ++state.listRequest;
   const source = state.source;

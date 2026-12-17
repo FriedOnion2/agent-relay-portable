@@ -196,14 +196,24 @@ function bind(){
   $('#target').onchange = e => {state.target = e.target.value; updateActions();};
   $('#cwd').oninput = updateActions;
   $('#projectPath').oninput = updateActions;
-  let timer;
-  $('#q').oninput = e => { clearTimeout(timer); timer = setTimeout(loadSessions, 260); };
+  const sessionQuery = $('#q');
+  sessionQuery.oninput = e => {
+    clearTimeout(sessionFilterTimer);
+    updateSessionFilterButton();
+    if(!e.isComposing) sessionFilterTimer = setTimeout(loadSessions, 260);
+  };
+  $('#clearSessionFilter').onclick = () => {
+    if(!sessionQuery.value) return;
+    sessionQuery.value = '';
+    sessionQuery.focus();
+    return loadSessions();
+  };
+  updateSessionFilterButton();
   $('#unreadableOnly').onchange = e => {
-    clearTimeout(timer);
     setUnreadableSessionsOnly(e.target.checked);
     return loadSessions();
   };
-  $('#refreshUnreadable').onclick = () => { clearTimeout(timer); return loadSessions(); };
+  $('#refreshUnreadable').onclick = loadSessions;
   $('#btnGo').onclick = doTransfer;
   $('#btnImport').onclick = doImportWindows;
   $('#btnNewId').onclick = ()=>{

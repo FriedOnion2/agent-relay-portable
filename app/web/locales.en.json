@@ -961,6 +961,7 @@
   "ui.search_past_sessions_inspect_evidence_and_distill_skills_for_review": "Search past sessions, inspect evidence, and distill Skills for review.",
   "ui.search_source": "Search source",
   "ui.search_thinking_content": "Search thinking content",
+  "ui.clear_session_filter": "Clear filter",
   "ui.search_title_directory_id": "Search title / directory / id…",
   "ui.select_a_candidate_edit_the_markdown_then_tick_the_review_box_export_only_writes": "Select a candidate, edit the Markdown, then tick the review box. Export only writes a draft file: nothing is installed or run; a name clash is refused, so change name to save a copy.",
   "ui.select_a_package_below_enter_the_local_project_directory_and_preview_before_rest": "Select a package, enter the local project directory, and preview before restoring. Yuanbao archives restore to the AgentRelay export directory.",

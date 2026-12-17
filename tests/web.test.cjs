@@ -326,10 +326,13 @@ function setup({automaticPreview=true,confirmed=true,randomUUID,search=''}={}){
     }
     querySelectorAll(tag){return this.children.flatMap(child=>[...(child.tagName===tag.toUpperCase()?[child]:[]),...(child.querySelectorAll?.(tag)||[])]);}
     click(){this.clicked=true;}
+    focus(){document.activeElement=this;}
   }
   const elements = new Map();
   const requests=[];
   const previews=[];
+  const timers=new Map();
+  let timerId=0;
   const document={
     body:new Element(),
     querySelector(selector){if(!elements.has(selector)) elements.set(selector,new Element()); return elements.get(selector);},
@@ -338,7 +341,7 @@ function setup({automaticPreview=true,confirmed=true,randomUUID,search=''}={}){
     createTextNode(text){return {textContent:text};},
   };
   const context = vm.createContext({document, encodeURIComponent, Blob, URL, URLSearchParams, navigator:{}, crypto:randomUUID?{randomUUID}:undefined, location:{origin:'http://127.0.0.1:18945',search}, confirm(){return confirmed;},
-    setTimeout(){return 1;}, clearTimeout(){},
+    setTimeout(fn){timers.set(++timerId,fn);return timerId;}, clearTimeout(id){timers.delete(id);},
     fetch(url,options){
       if(url==='/api/preview' && automaticPreview){previews.push({url,options});return Promise.resolve({ok:true,status:200,json:async()=>({ok:true,token:'verified-fixture',target:'claude',blockers:[],warnings:[]})});}
       return new Promise((resolve,reject)=>requests.push({url,options,resolve,reject}));
@@ -349,7 +352,7 @@ function setup({automaticPreview=true,confirmed=true,randomUUID,search=''}={}){
   for(const [name,text] of scriptParts)vm.runInContext(text,context,{filename:name});
   vm.runInContext('globalThis.app={init,backupState,backupOptions,buildBackupAgents,exportBackup,inspectBackup,previewBackup,importBackup,importYuanbao,workflow,showPage,renderOperationResult,selectPackage,selections,selectAll,storeBatch,state,loadSessions,openSession,doTransfer,doImportWindows,updateActions,bind,buildTarget,buildTabs,loadSources,storeCurrent,refreshStorage,restoreStored,buildSkillAgents,loadSkills,refreshSkillPackages,storeSelectedSkill,restoreSelectedSkill,corpusState,searchCorpus,openCorpusDocument,renderDraftCandidates,exportDraft,updateDraftAction,startCorpusJob,pollCorpusJob,cancelCorpusJob,setLang,sep,tr,ts,applyStatic,renderChips,renderList,renderDetail,doBatch,openHistory,refreshHistory,renderHistory,undoOperation,getLang:()=>lang};',context);
   const response = (index,body,status=200)=>requests[index].resolve({ok:status<400,status,json:async()=>body});
-  return {app:context.app, elements, requests, previews, response, document, navigator:context.navigator, el:document.querySelector};
+  return {app:context.app, elements, requests, previews, response, document, timers, navigator:context.navigator, el:document.querySelector};
 }
 
 test('home defers session listing until navigation and reuses the list on return', async()=>{
@@ -535,6 +538,30 @@ test('home opens unreadable sessions, keeps pagination filtered and ignores an o
   t.response(5,{ok:true,sessions:[],has_more:false});
   await refresh;
   assert.match(t.el('#list').innerHTML,/没有符合筛选条件的受限会话/);
+});
+test('clear session filter cancels queued typing, keeps restrictions, and ignores stale pagination',async()=>{
+  const t=setup();t.app.state.source='codex';t.app.state.unreadableOnly=true;t.app.bind();
+  const query=t.el('#q'), clear=t.el('#clearSessionFilter');
+  assert.equal(clear.hidden,true);
+  query.value='old';
+  const first=t.app.loadSessions();
+  assert.equal(clear.hidden,false);
+  t.response(0,{ok:true,sessions:[{id:'old'}],has_more:true,page_token:'first'});await first;
+  const more=t.el('#list').children.at(-1).onclick();
+  query.value='wen';
+  query.oninput({isComposing:true});assert.equal(t.timers.size,0);
+  query.value='文件';
+  query.oninput({isComposing:false});assert.equal(t.timers.size,1);
+  const clearing=clear.onclick();
+  assert.equal(t.timers.size,0);
+  assert.equal(t.document.activeElement,query);
+  assert.equal(query.value,'');
+  assert.equal(clear.hidden,true);
+  assert.equal(t.requests[2].url,'/api/sessions?agent=codex&q=&unreadable=1');
+  t.response(2,{ok:true,sessions:[{id:'fresh',readable:false}]});await clearing;
+  t.response(1,{ok:true,sessions:[{id:'stale'}],restart_required:true});await more;
+  assert.deepEqual(t.el('#list').children.map(row=>row.dataset.id),['fresh']);
+  clear.onclick();assert.equal(t.requests.length,3);
 });
 test('a changed pagination snapshot reloads rather than appending a shifted page',async()=>{
   const t=setup();t.app.state.source='codex';t.el('#q').value='same filter';
