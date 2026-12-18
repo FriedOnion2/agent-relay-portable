@@ -270,30 +270,35 @@ def _plain_lines(stream, limit):
 
 def read_jsonl(path: str, max_bytes: int | None = None, strict: bool = False):
     """Read bounded objects; strict native readers reject corrupt/incomplete rows."""
-    import json
-
-    read = 0
     with open(path, 'rb') as f:
         compressed = os.fspath(path).endswith('.jsonl.zst')
         truncated = bool(max_bytes and os.fstat(f.fileno()).st_size > max_bytes)
         if compressed and truncated:
             raise ValueError(message_text('err.codex_zstd_invalid'))
         lines = _zstd_lines(f, max_bytes or 32 * 1024 * 1024) if compressed else _plain_lines(f, max_bytes)
-        for line in lines:
-            read += len(line)
-            try:
-                line = line.decode("utf-8-sig" if read == len(line) else "utf-8", "strict" if strict else "replace").strip()
-            except UnicodeError as exc:
-                raise ValueError(message_text('err.jsonl_encoding_is_corrupt_complete_reading_is_not_possible')) from exc
-            if not line:
-                continue
-            try:
-                record = json.loads(line)
-                if isinstance(record, dict):
-                    yield record, truncated
-                elif strict:
-                    raise ValueError(message_text('err.every_jsonl_line_must_be_a_json_object'))
-            except (ValueError, TypeError):
-                if strict:
-                    raise ValueError(message_text('err.jsonl_is_corrupt_or_its_last_line_is_incomplete_wait_for_writing_to_finish_or_use_a_comple')) from None
-                continue
+        yield from parse_jsonl_lines(lines, truncated=truncated, strict=strict)
+
+
+def parse_jsonl_lines(lines, *, truncated: bool = False, strict: bool = False):
+    """Decode already-delimited binary JSONL records."""
+    import json
+
+    read = 0
+    for line in lines:
+        read += len(line)
+        try:
+            line = line.decode("utf-8-sig" if read == len(line) else "utf-8", "strict" if strict else "replace").strip()
+        except UnicodeError as exc:
+            raise ValueError(message_text('err.jsonl_encoding_is_corrupt_complete_reading_is_not_possible')) from exc
+        if not line:
+            continue
+        try:
+            record = json.loads(line)
+            if isinstance(record, dict):
+                yield record, truncated
+            elif strict:
+                raise ValueError(message_text('err.every_jsonl_line_must_be_a_json_object'))
+        except (ValueError, TypeError):
+            if strict:
+                raise ValueError(message_text('err.jsonl_is_corrupt_or_its_last_line_is_incomplete_wait_for_writing_to_finish_or_use_a_comple')) from None
+            continue

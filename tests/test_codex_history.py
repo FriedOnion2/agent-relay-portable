@@ -1,5 +1,6 @@
 """Synthetic regressions for client-visible history and failed publication."""
 import json
+import os
 import sys
 import tempfile
 import unittest
@@ -8,6 +9,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'app'))
 from relay import ir, paths  # noqa: E402
+from relay.adapters import codex  # noqa: E402
 from relay.adapters.codex import CodexAdapter  # noqa: E402
 
 
@@ -24,6 +26,39 @@ def conversation():
 
 
 class CodexHistoryTests(unittest.TestCase):
+    def test_title_index_reuses_unchanged_bytes_and_reads_same_size_renames(self):
+        with tempfile.TemporaryDirectory() as root:
+            adapter = CodexAdapter(home=root)
+            day = Path(adapter.home)
+            day.mkdir()
+            (day / 'rollout-example.jsonl').write_text(
+                '{"type":"session_meta","payload":{"id":"example"}}\n', encoding='utf-8')
+            index = Path(adapter.index_path)
+            original = b'\xef\xbb\xbf{"id":"example","thread_name":"Before"}\r\n'
+            index.write_bytes(original + b'{invalid}\n[]\n')
+            with patch.object(codex, 'parse_jsonl_lines', wraps=codex.parse_jsonl_lines) as parse:
+                self.assertEqual(next(iter(adapter.discover())).title, 'Before')
+                self.assertEqual(adapter.read('example').title, 'Before')
+                self.assertEqual(parse.call_count, 1)
+                stamp = index.stat()
+                index.write_bytes(original.replace(b'Before', b'After!') + b'{invalid}\n[]\n')
+                os.utime(index, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+                self.assertEqual(index.stat().st_size, stamp.st_size)
+                self.assertEqual(adapter.read('example').title, 'After!')
+                self.assertEqual(next(iter(adapter.discover())).title, 'After!')
+                self.assertEqual(parse.call_count, 2)
+                index.unlink()
+                self.assertNotEqual(next(iter(adapter.discover())).title, 'After!')
+
+    def test_oversized_title_index_still_reads_last_title(self):
+        with tempfile.TemporaryDirectory() as root:
+            adapter = CodexAdapter(home=root)
+            index = Path(adapter.index_path)
+            index.write_bytes(b'{"id":"s","thread_name":"first"}\n{"id":"s","thread_name":"last"}')
+            with patch.object(codex, 'NAME_CACHE_BYTES', 12):
+                self.assertEqual(adapter._name_index()['s']['name'], 'last')
+                self.assertIsNone(adapter._name_cache)
+
     def test_warm_discovery_reuses_summaries_across_multiple_pages(self):
         with tempfile.TemporaryDirectory() as root:
             adapter = CodexAdapter(home=root)

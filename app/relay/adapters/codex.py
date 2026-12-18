@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from ..messages import text as message_text
 
+import io
 import json
 import os
 import hashlib
@@ -21,9 +22,10 @@ from typing import Any, Dict, Iterable, List, Optional
 
 from .. import ir
 from ..clean import strip_scaffolding, looks_like_system_prompt
-from ..paths import ensure_directory, iso, read_jsonl, safe_ms, atomic_write, uuid7, now_ms, validate_session_id
+from ..paths import ensure_directory, iso, parse_jsonl_lines, read_jsonl, safe_ms, atomic_write, uuid7, now_ms, validate_session_id
 from .base import BaseAdapter, SessionInfo, ToolNameMap
 
+NAME_CACHE_BYTES = 2 * 1024 * 1024
 MAX_INDEX_BYTES = 32 * 1024 * 1024
 MAX_SCAN_BYTES = 128 * 1024 * 1024
 # Codex 只认识配置里存在的 provider；写入未知值会让 thread/resume 直接报错。
@@ -67,21 +69,39 @@ class CodexAdapter(BaseAdapter):
         self.home = os.path.join(root, "sessions")
         self.index_path = os.path.join(root, "session_index.jsonl")
         self.clean = clean
+        self._name_cache: Optional[tuple[bytes, Dict[str, Dict[str, str]]]] = None
 
     # ---------------- 发现 ----------------
 
     def _name_index(self) -> Dict[str, Dict[str, str]]:
         """thread_id -> {name, updated_at}"""
-        out: Dict[str, Dict[str, str]] = {}
         if not os.path.isfile(self.index_path):
-            return out
-        for rec, _ in read_jsonl(self.index_path):
+            self._name_cache = None
+            return {}
+        # Compare a bounded byte snapshot, not timestamps: external clients can
+        # rewrite equal-length titles without a distinguishable mtime.
+        with open(self.index_path, "rb") as handle:
+            snapshot = (handle.read(NAME_CACHE_BYTES + 1)
+                        if os.fstat(handle.fileno()).st_size <= NAME_CACHE_BYTES else None)
+        if snapshot is not None and len(snapshot) <= NAME_CACHE_BYTES:
+            cached = self._name_cache
+            if cached is not None and cached[0] == snapshot:
+                return cached[1]
+            records = parse_jsonl_lines(io.BytesIO(snapshot))
+        else:
+            self._name_cache = None
+            snapshot = None
+            records = read_jsonl(self.index_path)
+        out: Dict[str, Dict[str, str]] = {}
+        for rec, _ in records:
             tid = rec.get("id") or rec.get("thread_id")
             if tid:
                 out[str(tid)] = {
                     "name": rec.get("thread_name") or "",
                     "updated_at": rec.get("updated_at") or "",
                 }
+        if snapshot is not None:
+            self._name_cache = (snapshot, out)
         return out
 
     def discover(self) -> Iterable[SessionInfo]:
