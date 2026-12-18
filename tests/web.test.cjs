@@ -287,6 +287,79 @@ test('search Enter does not submit while selecting a Chinese IME candidate',asyn
   t.response(0,{ok:true,indexed:true,results:[]});await action;
 });
 
+test('full-text results can be reached and traversed by keyboard without submitting another search',async()=>{
+  const t=setup();t.app.bind();t.app.showPage('corpus');
+  const input=t.el('#corpusQuery');input.value='needle';input.focus();
+  const key=(element,name,mods={})=>{
+    const event={key:name,target:element,preventDefault(){this.defaultPrevented=true;},
+      stopPropagation(){this.propagationStopped=true;},...mods};
+    element.onkeydown?.(event);
+    return event;
+  };
+  assert.equal(key(input,'ArrowDown').defaultPrevented,undefined);
+  const pending=t.app.searchCorpus();
+  t.response(0,{ok:true,indexed:true,results:['a','b','c'].map(key=>({key,title:key,source:'codex'}))});
+  await pending;
+  const [first,middle,last]=t.el('#corpusResults').querySelectorAll('button');
+  for(const mods of [{isComposing:true},{keyCode:229},{altKey:true},{shiftKey:true}]){
+    assert.equal(key(input,'ArrowDown',mods).defaultPrevented,undefined);
+    assert.equal(t.document.activeElement,input);
+  }
+  assert.equal(key(input,'ArrowDown').defaultPrevented,true);
+  assert.equal(t.document.activeElement,first);
+  key(first,'ArrowDown');assert.equal(t.document.activeElement,middle);
+  key(middle,'End');assert.equal(t.document.activeElement,last);
+  key(last,'ArrowDown');assert.equal(t.document.activeElement,last);
+  key(last,'ArrowUp');assert.equal(t.document.activeElement,middle);
+  key(middle,'Home');assert.equal(t.document.activeElement,first);
+  assert.equal(key(first,'Tab').defaultPrevented,undefined);
+  assert.equal(key(first,'Enter').defaultPrevented,undefined);
+  assert.equal(key(first,'Escape').propagationStopped,true);
+  assert.equal(t.document.activeElement,input);
+  assert.equal(input.value,'needle');assert.equal(t.requests.length,1);
+});
+
+test('new search pages restore the same result by key or fall back to the search field',async()=>{
+  const t=setup();t.app.bind();t.app.showPage('corpus');
+  const results=[{key:'a',title:'First',source:'codex'}];
+  const reply=(i,rows)=>t.response(i,{ok:true,indexed:true,results:rows});
+  let pending=t.app.searchCorpus();reply(0,results);await pending;
+  const button=t.el('#corpusResults').querySelectorAll('button')[0];
+  button.focus();
+  pending=t.app.searchCorpus();reply(1,[{key:'new',title:'Inserted',source:'codex'},...results]);await pending;
+  const current=t.el('#corpusResults').querySelectorAll('button')[1];
+  assert.equal(t.document.activeElement,current);
+  assert.notEqual(current,button);
+  t.app.setLang('en');
+  assert.equal(current['aria-label'],'View session: First');
+  assert.equal(t.document.activeElement,current);
+  pending=t.app.searchCorpus();reply(2,[]);await pending;
+  assert.equal(t.document.activeElement,t.el('#corpusQuery'));
+  const other=t.el('#corpusTool');other.focus();
+  pending=t.app.searchCorpus();reply(3,results);await pending;
+  assert.equal(t.document.activeElement,other);
+});
+
+test('keyboard result activation focuses a current preview and Escape returns to its result',async()=>{
+  const t=setup();t.app.bind();t.app.showPage('corpus');
+  const waiting=t.app.searchCorpus();
+  t.response(0,{ok:true,indexed:true,results:[{key:'a',title:'A',source:'codex'}]});await waiting;
+  const item=t.el('#corpusResults').querySelectorAll('button')[0];
+  item.focus();
+  let opening=item.onclick({detail:0});
+  assert.match(t.requests[1].url,/key=a/);
+  t.response(1,{ok:true,title:'A',conversation:{turns:[]}});await opening;
+  const title=t.el('#corpusDocument').children[0];
+  assert.equal(t.document.activeElement,title);
+  assert.equal(title.tabIndex,-1);
+  title.onkeydown({key:'Escape',preventDefault(){},stopPropagation(){}});
+  assert.equal(t.document.activeElement,item);
+  opening=item.onclick({detail:0});
+  const query=t.el('#corpusQuery');query.focus();
+  t.response(2,{ok:true,title:'A',conversation:{turns:[]}});await opening;
+  assert.equal(t.document.activeElement,query);
+});
+
 test('Skill candidates are unselected and export requires editing review, captures text and prevents duplicate writes',async()=>{
   const t=setup();t.app.bind();
   t.app.renderDraftCandidates([{id:'draft',name:'workflow',markdown:'draft text',evidence_count:3,score:6,evidence:[]}]);

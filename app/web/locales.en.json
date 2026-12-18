@@ -803,6 +803,8 @@
   "ui.free_space_v_gib": "Free space: {v} GiB",
   "ui.from": "From",
   "ui.full_skill_directory_to_save_must_contain_skill_md": "Full Skill directory to save; must contain SKILL.md",
+  "ui.search_keyboard_help": "Press ↓ to reach the results, ↑ or ↓ to move between them, and Esc to return to the search field.",
+  "ui.view_search_result": "View session: {title}",
   "ui.full_text_keywords": "Full-text keywords",
   "ui.full_text_search": "Full-text search",
   "ui.full_text_search_a_chinese_character_a_short_phrase_or_english": "Full-text search: a Chinese character, a short phrase, or English",

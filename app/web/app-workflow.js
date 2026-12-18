@@ -127,6 +127,11 @@ function bindWorkflow(){
   $('#packagePath').oninput=()=>{$('#selectedPackage').textContent='';$('#restoreError').textContent='';};
   $('#updateCorpusQuick').onclick=()=>startCorpusJob('index');
   $('#corpusQuery').onkeydown=e=>{
+    if(e.key==='ArrowDown'&&isPlainCorpusKey(e)){
+      const [first]=corpusResultButtons();
+      if(first){e.preventDefault();first.focus();}
+      return;
+    }
     // Enter may be committing an IME candidate, not submitting a search.
     if(e.key!=='Enter'||e.isComposing||e.keyCode===229||e.repeat)return;
     e.preventDefault();

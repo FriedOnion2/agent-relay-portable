@@ -47,6 +47,7 @@ function applyLang(){
   renderBackupReport();
   if(corpusState.indexStatus)renderIndexSummary(corpusState.indexStatus);
   if(corpusState.resultCount!=null)renderSearchSummary(corpusState.resultCount);
+  corpusResultButtons().forEach(translateCorpusResultButton);
 }
 
 async function api(url, options){

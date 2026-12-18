@@ -803,6 +803,8 @@
   "ui.free_space_v_gib": "剩余空间：{v} GiB",
   "ui.from": "从",
   "ui.full_skill_directory_to_save_must_contain_skill_md": "待保存的完整 Skill 目录，须含 SKILL.md",
+  "ui.search_keyboard_help": "按 ↓ 进入搜索结果，↑ / ↓ 切换，Esc 返回搜索框。",
+  "ui.view_search_result": "查看会话：{title}",
   "ui.full_text_keywords": "全文关键词",
   "ui.full_text_search": "全文搜索",
   "ui.full_text_search_a_chinese_character_a_short_phrase_or_english": "中文单字、短词或英文全文搜索",

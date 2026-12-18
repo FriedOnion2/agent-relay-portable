@@ -89,6 +89,43 @@ function updateCorpusPager(){
   $('#prevCorpus').disabled=searching||!page||page.offset===0;
   $('#moreCorpus').disabled=searching||!page?.more;
 }
+function corpusResultButtons(){
+  return Array.from($('#corpusResults').querySelectorAll('button'));
+}
+function isPlainCorpusKey(e){
+  return !e.defaultPrevented&&!e.isComposing&&e.keyCode!==229&&!e.altKey&&!e.ctrlKey&&!e.metaKey&&!e.shiftKey;
+}
+function navigateCorpusResults(e){
+  if(!isPlainCorpusKey(e))return;
+  const buttons=corpusResultButtons();
+  const index=buttons.indexOf(e.target);
+  if(index<0)return;
+  const last=buttons.length-1;
+  let target;
+  if(e.key==='ArrowDown')target=buttons[Math.min(last,index+1)];
+  else if(e.key==='ArrowUp')target=buttons[Math.max(0,index-1)];
+  else if(e.key==='Home')target=buttons[0];
+  else if(e.key==='End')target=buttons[last];
+  else if(e.key==='Escape')target=$('#corpusQuery');
+  else return;
+  e.preventDefault();
+  e.stopPropagation();
+  target.focus();
+}
+function clearCorpusResults(){
+  const focused=corpusResultButtons().find(button=>button===document.activeElement);
+  $('#corpusResults').innerHTML='';
+  return focused?.dataset.key;
+}
+function restoreCorpusResultFocus(key){
+  if(key===undefined)return;
+  const result=corpusResultButtons().find(button=>button.dataset.key===key);
+  (result||$('#corpusQuery')).focus();
+}
+function translateCorpusResultButton(button){
+  button.textContent=tr('ui.view_session');
+  button.setAttribute('aria-label',tr('ui.view_search_result',{title:button.dataset.title}));
+}
 function clearCorpusDocument(){
   ++corpusState.documentRequest;
   $('#corpusDocument').innerHTML='';
@@ -99,7 +136,7 @@ function searchThinkingChanged(){
   if(!corpusState.searchingThinking&&!corpusState.page?.includeThinking)return;
   corpusState.page=null;
   corpusState.resultCount=null;
-  $('#corpusResults').innerHTML='';
+  restoreCorpusResultFocus(clearCorpusResults());
   $('#searchSummary').textContent='';
   // The new request also invalidates any pending search with thinking enabled.
   return searchCorpus();
@@ -122,7 +159,7 @@ async function searchCorpus(direction=0){
     if(request!==corpusState.request)return;
     corpusState.page={scope,offset,more:r.more,includeThinking:filters.include_thinking};
     clearCorpusDocument();
-    $('#corpusResults').innerHTML='';
+    const focusedKey=clearCorpusResults();
     renderSearchSummary(r.results.length);
     if(!r.results.length)$('#corpusResults').textContent=r.indexed?tr('ui.no_matching_sessions'):tr('ui.no_index_yet');
     for(const row of r.results){
@@ -130,9 +167,14 @@ async function searchCorpus(direction=0){
       const title=document.createElement('b');title.textContent=tm(row,'title')||row.sid;box.appendChild(title);
       const meta=document.createElement('p');meta.textContent=`${row.source} · ${row.origin==='package'?tr('ui.stored_package'):tr('ui.local_record')}${row.offline?tr('ui.offline_cache'):''}${row.partial?tr('ui.partial'):''} · ${row.cwd}`;box.appendChild(meta);
       const snippet=document.createElement('p');snippet.textContent=row.snippet;box.appendChild(snippet);
-      const button=document.createElement('button');button.className='btn';button.textContent=tr('ui.view_session');button.onclick=()=>openCorpusDocument(row.key,filters.include_thinking);box.appendChild(button);
+      const button=document.createElement('button');button.className='btn';
+      button.dataset.key=row.key;button.dataset.title=title.textContent;
+      translateCorpusResultButton(button);button.onkeydown=navigateCorpusResults;
+      button.onclick=e=>openCorpusDocument(row.key,filters.include_thinking,e?.detail===0?button:null);
+      box.appendChild(button);
       $('#corpusResults').appendChild(box);
     }
+    restoreCorpusResultFocus(focusedKey);
   }catch(e){if(request===corpusState.request)toast(e.message,true);}finally{
     if(request===corpusState.request){
       corpusState.searching=false;
@@ -141,7 +183,7 @@ async function searchCorpus(direction=0){
     }
   }
 }
-async function openCorpusDocument(key, allowThinking=true){
+async function openCorpusDocument(key, allowThinking=true, focusOrigin=null){
   const request=++corpusState.documentRequest;
   const includeThinking=allowThinking&&$('#searchThinking').checked;
   try{
@@ -166,6 +208,15 @@ async function openCorpusDocument(key, allowThinking=true){
       if(navigation!==workflow.pageVersion || listing!==state.listRequest || query.value!==r.sid)return;
       await openSession({id:r.sid});
     };panel.appendChild(button);}
+    if(focusOrigin&&document.activeElement===focusOrigin&&workflow.page==='corpus'){
+      title.tabIndex=-1;
+      title.onkeydown=e=>{
+        if(e.key!=='Escape'||!isPlainCorpusKey(e))return;
+        e.preventDefault();e.stopPropagation();
+        restoreCorpusResultFocus(key);
+      };
+      title.focus();
+    }
   }catch(e){if(request===corpusState.documentRequest)toast(e.message,true);}
 }
 function renderDraftCandidates(candidates){

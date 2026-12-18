@@ -250,7 +250,7 @@
   <p id="indexSummary" class="muted" aria-live="polite"></p>
   <pre id="corpusStatus" style="white-space:pre-wrap" aria-live="polite"></pre>
   <div class="bar" style="flex-wrap:wrap">
-    <input class="input" id="corpusQuery" placeholder="中文单字、短词或英文全文搜索" style="width:300px" aria-label="全文关键词" data-i18n-placeholder="ui.full_text_search_a_chinese_character_a_short_phrase_or_english" data-i18n-aria-label="ui.full_text_keywords">
+    <input class="input" id="corpusQuery" aria-describedby="corpusKeyboardHelp" placeholder="中文单字、短词或英文全文搜索" style="width:300px" aria-label="全文关键词" data-i18n-placeholder="ui.full_text_search_a_chinese_character_a_short_phrase_or_english" data-i18n-aria-label="ui.full_text_keywords">
     <select class="sel" id="corpusSource" aria-label="搜索来源" data-i18n-aria-label="ui.search_source"><option value="" data-i18n="ui.all_sources">全部来源</option></select>
     <details class="advanced"><summary><span data-i18n="ui.project_tool_and_date_filters">项目、工具与日期筛选</span></summary>
     <input class="input" id="corpusProject" placeholder="项目路径包含" style="width:200px" data-i18n-placeholder="ui.project_path_contains">
@@ -263,6 +263,7 @@
     <button class="btn" id="prevCorpus" disabled><span data-i18n="ui.previous_page">上一页</span></button>
     <button class="btn" id="moreCorpus" disabled><span data-i18n="ui.next_page">下一页</span></button>
   </div>
+  <p id="corpusKeyboardHelp" class="muted" data-i18n="ui.search_keyboard_help">按 ↓ 进入搜索结果，↑ / ↓ 切换，Esc 返回搜索框。</p>
   <p id="searchSummary" class="muted" aria-live="polite"></p>
   <div id="corpusResults"></div>
   <div id="corpusDocument"></div>
