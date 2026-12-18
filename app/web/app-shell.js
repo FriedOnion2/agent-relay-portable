@@ -16,10 +16,12 @@ function renderSourceStartup(){
   const failed = state.sourceStartup === 'failed';
   $('#sourceStartupStatus').textContent = pending ? tr('ui.scanning_sources') : failed ? tr('ui.source_scan_retry') : '';
   $('#btnExit').disabled = state.transferring || pending;
-  for(const id of ['btnSessions','btnStorage','btnCorpus','btnSkillStorage','btnEnvironment',
-                   'homeMigrate','homeMove','homeSearch','homeSkills','homeConfigure']){
+  for(const id of ['btnSessions','btnStorage','btnCorpus','btnSkillStorage',
+                   'homeMigrate','homeMove','homeSearch','homeSkills']){
     $('#'+id).disabled = pending || failed;
   }
+  // Keep directory repair available even when the first scan could not finish.
+  $('#btnEnvironment').disabled = $('#homeConfigure').disabled = pending;
   document.querySelectorAll('[data-history-undo]').forEach(button=>{button.disabled = pending || failed;});
 }
 

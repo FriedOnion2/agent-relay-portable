@@ -17,7 +17,9 @@ async function saveDeviceHome(){
   state.transferring=true;updateActions();$('#saveDeviceHome').disabled=true;
   try{
     showEnvironment(await api('/api/device-home',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)}));
-    await loadSources();buildTabs();buildTarget();await loadSessions();toast(tr('ui.directory_saved'));
+    if(state.sourceStartup==='failed')await refreshHomeSources();
+    else{await loadSources();buildTabs();buildTarget();await loadSessions();}
+    toast(tr('ui.directory_saved'));
   }catch(e){toast(tr('ui.save_failed_error',{error:e.message}),true);}
   finally{state.transferring=false;$('#saveDeviceHome').disabled=false;updateActions();}
 }

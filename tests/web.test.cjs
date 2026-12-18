@@ -443,6 +443,34 @@ test('startup leaves history usable and a failed first scan can be retried',asyn
   assert.equal(t.requests.length,5); // Opening History canceled the deep link even after returning Home.
 });
 
+test('source scan failure leaves directory settings available and saving recovers startup',async()=>{
+  const t=setup({search:'?document=startup-evidence'});
+  const starting=t.app.init();
+  t.response(0,catalogs.zh);t.response(1,catalogs.en);
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(t.el('#homeConfigure').disabled,true);
+  t.response(2,{ok:false,error:'source scan failed'},503);await starting;
+  assert.equal(t.el('#homeConfigure').disabled,false);
+  assert.equal(t.el('#btnEnvironment').disabled,false);
+  assert.equal(t.el('#btnSessions').disabled,true);
+  const opening=t.el('#homeConfigure').onclick();
+  assert.equal(t.app.workflow.page,'environment');
+  assert.equal(t.requests[3].url,'/api/environment');
+  t.response(3,{ok:true,system:'fixture',data_root:'/fixture'});await opening;
+  t.el('#deviceAgent').value='codex';t.el('#deviceHome').value='/fixture/codex';
+  const saving=t.el('#saveDeviceHome').onclick();
+  assert.equal(t.requests[4].url,'/api/device-home');
+  t.response(4,{ok:true,system:'fixture',data_root:'/fixture'});
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(t.requests[5].url,'/api/sources');
+  t.response(5,{ok:true,sources:[{name:'codex',available:true,session_count:1}]});
+  await saving;
+  assert.equal(t.app.workflow.page,'environment');
+  assert.equal(t.el('#btnSessions').disabled,false);
+  assert.equal(t.el('#sourceStartupStatus').textContent,'');
+  assert.equal(t.requests.length,6);
+});
+
 test('startup still opens an evidence deep link when navigation was not changed',async()=>{
   const t=setup({search:'?document=startup-evidence'});
   const starting=t.app.init();
