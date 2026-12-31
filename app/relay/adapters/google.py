@@ -92,16 +92,18 @@ def _records(raw, suffix):
     return metadata, list(messages.values()), cleared and not messages
 
 
-def _parts(content):
+def _parts(content, thinking=False):
     if isinstance(content, str):
-        yield ir.Block.text_block(content)
+        yield ir.Block.thinking_block(content) if thinking else ir.Block.text_block(content)
     elif isinstance(content, list):
         for part in content:
-            yield from _parts(part)
+            yield from _parts(part, thinking)
     elif isinstance(content, dict):
+        if ir.hidden(content) or content.get('type') == 'redacted_thinking':
+            return
         value = _string(content.get('text'))
         if value:
-            yield ir.Block.thinking_block(value) if content.get('thought') else ir.Block.text_block(value)
+            yield ir.Block.thinking_block(value) if thinking or ir.is_thought(content) else ir.Block.text_block(value)
         for field in ('inlineData', 'fileData'):
             if isinstance(content.get(field), dict):
                 yield ir.Block(ir.IMAGE, media_type=_string(content[field].get('mimeType')))
@@ -117,6 +119,9 @@ def gemini_conversation(raw, path, identity, *, allow_empty=False):
     for message in messages:
         if not isinstance(message, dict):
             raise _invalid()
+        if ir.hidden(message):
+            continue
+        thinking = ir.is_thought(message)
         role = {'user': ir.USER, 'gemini': ir.ASSISTANT, 'info': ir.SYSTEM,
                 'warning': ir.SYSTEM, 'error': ir.SYSTEM}.get(_string(message.get('type')))
         if role is None:
@@ -126,13 +131,15 @@ def gemini_conversation(raw, path, identity, *, allow_empty=False):
         content = message.get('displayContent')
         if content is None:
             content = message.get('content')
-        blocks = [b for b in _parts(content) if b.kind != ir.TEXT or b.text]
+        blocks = [b for b in _parts(content, thinking) if b.kind != ir.TEXT or b.text]
         for thought in message.get('thoughts') or []:
-            if isinstance(thought, dict):
+            if isinstance(thought, dict) and not ir.hidden(thought):
                 summary = '\n'.join(filter(None, map(_string, (thought.get('subject'), thought.get('description')))))
                 if summary:
                     blocks.append(ir.Block.thinking_block(summary))
         for tool in message.get('toolCalls') or []:
+            if thinking or (isinstance(tool, dict) and (ir.hidden(tool) or ir.is_thought(tool))):
+                continue
             if not isinstance(tool, dict) or not _string(tool.get('id')) or not _string(tool.get('name')):
                 raise _invalid()
             args = ir.tool_payload(tool.get('args', {}), blocks)
@@ -146,7 +153,8 @@ def gemini_conversation(raw, path, identity, *, allow_empty=False):
             conv.model = model or conv.model
     if not conv.title or conv.title == doc['sessionId']:
         conv.use_display_title(conv.first_user_text() or str(doc['sessionId']))
-    if cleared or (not conv.turns and messages and all(m.get('displayContent') in ([], '') for m in messages)):
+    if cleared or (not conv.turns and messages and all(ir.hidden(m) or m.get('displayContent') in ([], '')
+                                                      for m in messages)):
         conv.meta['history_cleared'] = True
         conv.use_display_title(str(doc['sessionId']))
     elif not conv.turns and not allow_empty:

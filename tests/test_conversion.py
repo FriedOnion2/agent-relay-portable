@@ -89,6 +89,75 @@ class ConversionTests(unittest.TestCase):
             self.assertEqual(conv.turns[-1].blocks[-1].output, 'tested')
         self.assertNotIn('invisible', conversion.render(rows, 'agentrelay-json'))
 
+    def test_hidden_and_analysis_markers_apply_to_wrappers_messages_and_parts(self):
+        hidden = {'is_visually_hidden_from_conversation': True}
+        thought = {'channel': 'analysis'}
+        cases = [
+            {'mapping': {'a': chat_node(None, 'user', 'visible'),
+                         'b': chat_node('a', 'assistant', 'invisible-marker', **hidden),
+                         'c': dict(chat_node('b', 'assistant', 'invisible-marker'), **hidden),
+                         'd': chat_node('c', 'assistant', 'thinking-marker', **thought)}},
+            {'sessionId': 'source', 'projectHash': 'p', 'messages': [
+                {'type': 'user', 'content': 'visible'},
+                {'type': 'gemini', 'metadata': hidden, 'content': 'invisible-marker'},
+                {'type': 'gemini', 'content': [{'text': 'invisible-marker', **hidden},
+                                               {'text': 'thinking-marker', **thought}]},
+                {'type': 'gemini', 'content': 'thinking-marker', **thought}]},
+            {'info': {}, 'messages': [
+                {'type': 'user', 'text': 'visible'},
+                {'type': 'assistant', 'text': 'invisible-marker', **hidden},
+                {'info': {'role': 'assistant', **hidden}, 'parts': [{'text': 'invisible-marker'}]},
+                {'type': 'assistant', 'content': [{'type': 'text', 'text': 'thinking-marker'}], **thought}]},
+            {'turns': [
+                {'role': 'user', 'blocks': [{'kind': 'text', 'text': 'visible'}]},
+                {'role': 'assistant', 'blocks': [{'kind': 'text', 'text': 'invisible-marker'}], **hidden},
+                {'role': 'assistant', 'blocks': [{'kind': 'text', 'text': 'invisible-marker', **hidden},
+                                                 {'kind': 'text', 'text': 'thinking-marker', **thought}]},
+                {'role': 'assistant', 'blocks': [{'kind': 'text', 'text': 'thinking-marker'}], **thought}]},
+        ]
+        for data in cases:
+            rows = conversion.parse(encode(data))
+            with self.subTest(source=rows[0].source):
+                for target in conversion.TARGETS:
+                    normal = conversion.render(rows, target)
+                    self.assertNotIn('invisible-marker', normal)
+                    self.assertNotIn('thinking-marker', normal)
+                    extended = conversion.render(rows, target, include_thinking=True)
+                    self.assertIn('visible', extended)
+                    self.assertNotIn('invisible-marker', extended)
+                    self.assertEqual('thinking-marker' in extended, target not in conversion.SESSION_TARGETS)
+
+    def test_generic_messages_with_info_keep_tool_results_instead_of_switching_to_opencode(self):
+        record = {'info': {'name': 'archive'}, 'messages': [
+            {'role': 'user', 'content': 'keep'},
+            {'role': 'tool', 'tool_call_id': 't', 'content': 'result-marker'}]}
+        for fmt in ('auto', 'messages'):
+            rows = conversion.parse(encode(record), fmt)
+            self.assertEqual(rows[0].source, 'messages-json')
+            self.assertEqual(rows[0].stats()['tool_result'], 1)
+            for target in ('messages-json', 'messages-jsonl', 'agentrelay-json'):
+                again = conversion.parse(conversion.render(rows, target).encode())
+                self.assertEqual(again[0].turns[1].blocks[0].output, 'result-marker')
+        record['info']['revert'] = {'messageID': 'ambiguous'}
+        with self.assertRaises(ValueError):
+            conversion.parse(encode(record))
+
+    def test_tool_identity_is_checked_before_export_and_redaction(self):
+        from relay import sensitive
+        for name in ('', '  ', None):
+            call = {'kind': 'tool_call', 'call_id': 'a'}
+            if name is not None:
+                call['name'] = name
+            with self.assertRaises(ValueError):
+                conversion.parse(encode({'turns': [{'role': 'assistant', 'blocks': [call]}]}))
+        for malformed in ([], {}, 5):
+            source = ir.Conversation(turns=[ir.Turn(ir.ASSISTANT, [ir.Block.tool_call(malformed, 'read')])])
+            with self.assertRaises(ValueError):
+                sensitive.redact_conversation(source)
+            for redact in (False, True):
+                with self.assertRaises(ValueError):
+                    conversion.render([source], 'messages-json', redact_secrets=redact)
+
     def test_grok_active_branch_ignores_sibling_and_rejects_inconsistent_exports(self):
         def item(key, parent, body, sender='assistant', chat='chat'):
             return {'response': {'_id': key, 'parent_response_id': parent, 'message': body,

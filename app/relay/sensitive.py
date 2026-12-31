@@ -96,8 +96,13 @@ _FIELDS = {ir.TEXT: ("text",), ir.THINKING: ("text",),
 
 def redacted_call_ids(conv: ir.Conversation) -> Dict[str, str]:
     """Give sensitive IDs distinct, stable aliases without shadowing valid IDs."""
-    used = {b.call_id for turn in conv.turns for b in turn.blocks
-            if b.kind in (ir.TOOL_CALL, ir.TOOL_RESULT) and b.call_id}
+    used = set()
+    for turn in conv.turns:
+        for block in turn.blocks:
+            if block.kind in (ir.TOOL_CALL, ir.TOOL_RESULT):
+                if not isinstance(block.call_id, str):
+                    raise ValueError(message_text('err.convert_format'))
+                used.add(block.call_id)
     aliases: Dict[str, str] = {}
     counter = 0
     for turn in conv.turns:
@@ -146,7 +151,7 @@ def redact_conversation(conv: ir.Conversation) -> ir.Conversation:
         for block in turn.blocks:
             changes = {name: redact_text(getattr(block, name)) for name in _FIELDS.get(block.kind, ())
                        if name != 'call_id'}
-            if block.call_id in aliases:
+            if block.kind in (ir.TOOL_CALL, ir.TOOL_RESULT) and block.call_id in aliases:
                 changes['call_id'] = aliases[block.call_id]
             # Opaque blocks are not safely redactable. Keep their place but
             # prevent nested resource metadata from appearing in a reading copy.

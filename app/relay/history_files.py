@@ -72,7 +72,7 @@ def _blocks(content):
         if not isinstance(part, dict):
             raise invalid()
         kind = part.get('type') or part.get('content_type') or 'text'
-        if ir.hidden(part):
+        if ir.hidden(part) or kind == 'redacted_thinking':
             continue
         if ir.is_thought(part):
             value = _string(part.get('thinking') or part.get('text'))
@@ -129,7 +129,7 @@ def _turn(row):
         for part in content if isinstance(content, list) else [content]:
             if isinstance(part, str):
                 blocks.append(ir.Block.thinking_block(part))
-            elif isinstance(part, dict) and not ir.hidden(part):
+            elif isinstance(part, dict) and not ir.hidden(part) and part.get('type') != 'redacted_thinking':
                 value = _string(part.get('thinking') or part.get('text'))
                 if value:
                     blocks.append(ir.Block.thinking_block(value))
@@ -168,7 +168,7 @@ def messages(data, source='messages-json'):
                            created_at=_timestamp(data, 'created_at', 'create_time'),
                            updated_at=_timestamp(data, 'updated_at', 'update_time', 'modify_time'))
     for row in rows:
-        if ir.hidden(row):
+        if ir.hidden(row) or row.get('type') == 'redacted_thinking':
             continue
         turn = _turn(row)
         if turn.blocks:
@@ -196,7 +196,8 @@ def _branch(data):
             raise ValueError(text('err.convert_branch'))
         visited.add(node_id)
         node = mapping[node_id]
-        chain.append(node.get('message'))
+        if not ir.hidden(node):
+            chain.append(node.get('message'))
         node_id = node.get('parent')
     if data.get('current_node') is None and len(visited) != len(mapping):
         raise ValueError(text('err.convert_branch'))
@@ -210,14 +211,16 @@ def _chatgpt(data):
             continue
         role = msg['author']['role']
         meta = msg.get('metadata') or {}
-        if (role not in (ir.USER, ir.ASSISTANT) or meta.get('is_visually_hidden_from_conversation')
+        if (role not in (ir.USER, ir.ASSISTANT) or ir.hidden(msg)
                 or msg.get('recipient', 'all') != 'all'):
             continue
         content = msg['content']
+        if ir.hidden(content):
+            continue
         kind = content.get('content_type', 'text')
         if kind in ('text', 'multimodal_text', 'code'):
             parts = content.get('parts', content.get('text', ''))
-            if ir.is_thought(msg):
+            if ir.is_thought(msg) or ir.is_thought(content):
                 parts = [{'type': 'thinking', 'text': b.text} for b in _blocks(parts) if b.kind == ir.TEXT]
         elif kind in ('thoughts', 'reasoning_recap'):
             parts = [{'type': 'thinking', 'text': content.get('content', '')}]
@@ -271,8 +274,11 @@ def _opencode(data):
         entries = entries[:cuts[0]]
     for entry in entries:
         info = entry.get('info', entry)
+        if ir.hidden(entry) or ir.hidden(info):
+            continue
+        thinking = ir.is_thought(entry) or ir.is_thought(info)
         role = info.get('role') or info.get('type')
-        if role == 'shell':
+        if role == 'shell' and not thinking:
             # OpenCode 2 represents user-run shell commands as standalone
             # events. Preserve the relationship without executing anything.
             cid = _string(info.get('shellID') or info.get('id'))
@@ -297,7 +303,8 @@ def _opencode(data):
         if role == ir.USER and entry.get('files'):
             content = (content if isinstance(content, list) else [content or '']) + [
                 {'type': 'file'} for _ in _list(entry['files'])]
-        rows.append({'role': role, 'content': content, 'timestamp': (info.get('time') or {}).get('created'),
+        rows.append({'role': role, 'content': content, 'is_thinking': thinking,
+                     'timestamp': (info.get('time') or {}).get('created'),
                      'model': info.get('model') or info.get('modelID')})
     info = data['info']
     times = info.get('time') or {}
@@ -311,15 +318,25 @@ def _relay(data):
                            title=_string(data.get('title')), model=_string(data.get('model')),
                            created_at=_stamp(data.get('created_at')), updated_at=_stamp(data.get('updated_at')))
     for row in _list(data['turns']):
+        if ir.hidden(row) or row.get('type') == 'redacted_thinking':
+            continue
         if row['role'] not in (ir.USER, ir.ASSISTANT, ir.SYSTEM):
             raise invalid()
         blocks = []
         for b in _list(row['blocks']):
+            if ir.hidden(b) or b.get('type') == 'redacted_thinking':
+                continue
             kind = b['kind']
             fields = {ir.TEXT: ('text',), ir.THINKING: ('text',), ir.TOOL_CALL: ('call_id', 'name', 'arguments'),
                       ir.TOOL_RESULT: ('call_id', 'output', 'is_error'), ir.IMAGE: (), ir.RAW: ()}
             if kind not in fields or any(type(b[k]) is not (bool if k == 'is_error' else str)
                                          for k in fields[kind] if k in b):
+                raise invalid()
+            if ir.is_thought(row) or ir.is_thought(b):
+                if kind in (ir.TEXT, ir.THINKING) and b.get('text'):
+                    blocks.append(ir.Block.thinking_block(b['text']))
+                continue
+            if kind == ir.TOOL_CALL and not b.get('name', '').strip():
                 raise invalid()
             blocks.append(ir.Block(kind, **{k: b[k] for k in fields[kind] if k in b}))
         if blocks:
@@ -340,6 +357,13 @@ def identify(data):
         return 'agentrelay', 'turns'
     if 'messages' in data:
         if 'info' in data:
+            # Generic message archives may also have an "info" object. OpenCode
+            # uses nested info/parts (v1) or top-level event types (v2).
+            rows = _list(data['messages'])
+            if rows and all(isinstance(r, dict) and ('role' in r or 'sender' in r) for r in rows):
+                if isinstance(data['info'], dict) and data['info'].get('revert') is not None:
+                    raise invalid()  # ambiguous visibility boundary
+                return 'messages', 'messages'
             return 'opencode', 'messages'
         if 'sessionId' in data and 'projectHash' in data:
             return 'gemini', 'messages'

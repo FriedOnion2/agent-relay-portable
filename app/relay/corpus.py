@@ -22,7 +22,7 @@ VERSION = 1
 MAX_TEXT = 200000
 MAX_DOCUMENTS = 10000
 MAX_SECONDS = 120
-REPLAY_VERSION = 'replay-v3'
+REPLAY_VERSION = 'replay-v4'
 
 
 def terms(value):

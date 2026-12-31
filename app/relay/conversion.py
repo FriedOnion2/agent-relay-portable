@@ -192,6 +192,8 @@ def _project(conv, target, thinking, redact):
     for turn in conv.turns:
         blocks = []
         for b in turn.blocks:
+            if b.kind in (ir.TOOL_CALL, ir.TOOL_RESULT) and not isinstance(b.call_id, str) and not text_only:
+                raise invalid()
             if text_only and (turn.role not in (ir.USER, ir.ASSISTANT) or b.kind != ir.TEXT):
                 dropped['system' if turn.role == ir.SYSTEM else b.kind] += 1
             elif b.kind == ir.TEXT or (b.kind == ir.THINKING and thinking):
@@ -200,7 +202,8 @@ def _project(conv, target, thinking, redact):
                 elif b.kind == ir.THINKING:
                     dropped[ir.THINKING] += 1
             elif b.kind == ir.TOOL_CALL:
-                blocks.append(ir.Block.tool_call(aliases.get(b.call_id, b.call_id), safe(b.name), tool_text(b.arguments, blocks)))
+                blocks.append(ir.Block.tool_call(aliases.get(b.call_id, b.call_id), safe(b.name).strip() or 'unknown',
+                                                 tool_text(b.arguments, blocks)))
             elif b.kind == ir.TOOL_RESULT:
                 blocks.append(ir.Block.tool_result(aliases.get(b.call_id, b.call_id), tool_text(b.output, blocks), bool(b.is_error)))
             elif b.kind == ir.IMAGE:
