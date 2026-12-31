@@ -19,6 +19,7 @@ from .adapters.workbuddy_ai import WorkBuddyAIAdapter
 from .adapters.codebuddy import CodeBuddyAdapter
 from .adapters.yuanbao import YuanbaoAdapter
 from .adapters.google import AntigravityAdapter, GeminiAdapter, GeminiAppsAdapter
+from .adapters.grok import GrokAdapter
 from .adapters.markdown import render as render_markdown
 from .adapters.base import BaseAdapter
 from .windows import WindowsSource, selected_profile
@@ -27,7 +28,8 @@ from .ubuntu import UbuntuSource, selected_profile as selected_ubuntu
 _ADAPTERS = {"workbuddy": WorkBuddyAdapter, "workbuddy_ai": WorkBuddyAIAdapter, "dsh": DshAdapter,
              "codebuddy": CodeBuddyAdapter, "claude": ClaudeAdapter,
              "claude_sdk": ClaudeSdkAdapter, "codex": CodexAdapter, "yuanbao": YuanbaoAdapter,
-             "gemini": GeminiAdapter, "antigravity": AntigravityAdapter, "gemini_apps": GeminiAppsAdapter}
+             "gemini": GeminiAdapter, "antigravity": AntigravityAdapter, "gemini_apps": GeminiAppsAdapter,
+             "grok": GrokAdapter}
 
 _CACHE: Dict[str, BaseAdapter] = {}
 

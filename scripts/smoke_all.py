@@ -17,6 +17,7 @@ SCRIPTS = Path(__file__).resolve().parent
 CLIENTS = [
     ('Codex', 'smoke_codex_resume.py'),
     ('DSH', 'smoke_dsh_native.py'),
+    ('Grok Build', 'smoke_grok_export.py'),
     ('Claude Code', '需要登录才能续聊，且无法无头驱动'),
     ('CodeBuddy', 'AgentRelay 只读取 CodeBuddy，没有写入路径可测'),
     ('WorkBuddy', '桌面应用，无法在无界面环境启动'),

@@ -266,7 +266,7 @@ class BackupTests(unittest.TestCase):
     def test_incremental_backups_cover_all_builtin_sources_and_chain(self):
         writers = {}
         portable = self.root / 'portable-imports'
-        restore_home = patch('relay.adapters.google.portable_home', side_effect=lambda agent: portable / agent)
+        restore_home = patch('relay.adapters.context.portable_home', side_effect=lambda agent: portable / agent)
         self.addCleanup(restore_home.stop)
         restore_home.start()
         for agent in registry._ADAPTERS:
@@ -287,6 +287,12 @@ class BackupTests(unittest.TestCase):
             for writer in writers.values():
                 writer.write(sample(), cwd=str(self.project),
                              session_id='11111111-1111-4111-8111-11111111111%d' % n)
+            session = Path(registry.get('grok').home) / 'sessions' / 'project' / ('grok-%d' % n)
+            session.mkdir(parents=True, exist_ok=True)
+            (session / 'summary.json').write_text(json.dumps({'info': {'cwd': str(self.project)},
+                'created_at': '2026-01-01T10:00:00Z'}), encoding='utf-8')
+            (session / 'chat_history.jsonl').write_text(json.dumps({'type': 'user', 'content': 'fixture-%d' % n}),
+                                                       encoding='utf-8')
             chats = Path(registry.get('gemini').home) / 'sample' / 'chats'
             chats.mkdir(parents=True, exist_ok=True)
             (chats / ('session-%d.json' % n)).write_text(json.dumps({

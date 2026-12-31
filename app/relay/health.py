@@ -43,6 +43,17 @@ def check(agent):
                         {'role': 'user', 'content': 'health fixture request'},
                         {'role': 'assistant', 'content': 'health fixture response', 'thinking': 'fixture thinking'}]}]}),
                     encoding='utf-8')
+            elif agent == 'grok':
+                directory = home / 'sessions' / 'project' / 'health-session'
+                directory.mkdir(parents=True)
+                (directory / 'summary.json').write_text(json.dumps({'info': {'id': directory.name}}), encoding='utf-8')
+                rows = [{'sessionUpdate': tag + '_message_chunk', 'content': {'type': 'text', 'text': value}}
+                        for tag, value in [('user', 'health fixture request'), ('agent', 'health fixture response')]]
+                rows.extend([{'sessionUpdate': 'tool_call', 'toolCallId': '1', 'title': 'read'},
+                             {'sessionUpdate': 'tool_call_update', 'toolCallId': '1', 'status': 'completed',
+                              'rawOutput': 'fixture result'}])
+                (directory / 'updates.jsonl').write_text('\n'.join(json.dumps({'method': 'session/update',
+                    'params': {'sessionId': directory.name, 'update': row}}) for row in rows), encoding='utf-8')
             elif agent == 'gemini':
                 chat = home / 'sample' / 'chats' / 'session-health.jsonl'
                 chat.parent.mkdir(parents=True)
@@ -54,7 +65,7 @@ def check(agent):
                 chat.write_text('\n'.join(map(json.dumps, rows)), encoding='utf-8')
             elif agent == 'gemini_apps':
                 from .gemini_apps import activity
-                from .adapters.google import encode_context
+                from .adapters.context import encode_context
                 item = activity({'header': 'Gemini Apps', 'title': 'Prompted health fixture request',
                                  'time': '2026-01-01T00:00:00Z',
                                  'safeHtmlItem': [{'html': '<p>health fixture response</p>'}]})

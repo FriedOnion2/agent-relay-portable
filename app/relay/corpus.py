@@ -58,6 +58,9 @@ def _stamp(paths):
 def _dependencies(adapter, row):
     native = getattr(adapter, 'adapter', adapter)
     paths = [row.path]
+    if native.name == 'grok' and Path(row.path).suffix == '.jsonl':
+        folder = Path(row.path).parent
+        paths.extend((folder / 'summary.json', folder / 'updates.jsonl'))
     # Codex discovery has already resolved this thread's title. The shared
     # file is checked for concurrent edits, not hashed into every rollout.
     if hasattr(native, 'index_path') and not isinstance(native, registry.CodexAdapter):
@@ -75,6 +78,9 @@ def _dependencies(adapter, row):
 
 def _index_rows(adapter, stopped):
     """Resolve unique file-backed sessions once, only for the native JSONL readers."""
+    if isinstance(adapter, registry.GrokAdapter):
+        yield from adapter.index_rows()
+        return
     if not isinstance(adapter, (registry.WorkBuddyAdapter, registry.ClaudeAdapter, registry.CodexAdapter)):
         for row in adapter.discover():
             yield row, partial(adapter.read, row.id)
@@ -127,6 +133,12 @@ class _FtsRows:
         return self.ids.get(key)
 
 
+def _delete_document(db, fts, key):
+    db.execute('DELETE FROM docs WHERE key=?', (key,))
+    db.execute('DELETE FROM search_fts WHERE rowid=? AND key=?', (fts.get(key), key))
+    fts.ids.pop(key, None)
+
+
 def _finish_scan(db, fts, online, complete, scope, source=None, owner=None, roots=None):
     """Reconcile availability once, leaving a completely unchanged source untouched."""
     if source is None:
@@ -156,9 +168,7 @@ def _finish_scan(db, fts, online, complete, scope, source=None, owner=None, root
         if changes:
             db.executemany('UPDATE docs SET offline=? WHERE key=?', changes)
         for key in missing:
-            db.execute('DELETE FROM docs WHERE key=?', (key,))
-            db.execute('DELETE FROM search_fts WHERE rowid=? AND key=?', (fts.get(key), key))
-            fts.ids.pop(key, None)
+            _delete_document(db, fts, key)
 
 
 def _snapshot(conv, include_thinking):
@@ -360,9 +370,15 @@ class Corpus:
                                         or (title_index and title_stamp != _stamp(title_index))
                                         or (isinstance(adapter, registry.CodexAdapter) and conv.id != row.native_id)):
                                     raise ValueError(message_text('err.source_file_is_changing_update_the_index_again'))
-                                self._put(db, key, scope, source, row.id, 'local', owner, str(row.path), stamp, conv,
-                                          include_thinking, fts)
-                                state['indexed'] += 1
+                                if not conv.turns and conv.meta.get('history_cleared'):
+                                    # An explicit rewind is authoritative, even if a
+                                    # different record fails during this same scan.
+                                    with db:
+                                        _delete_document(db, fts, key)
+                                else:
+                                    self._put(db, key, scope, source, row.id, 'local', owner, str(row.path), stamp, conv,
+                                              include_thinking, fts)
+                                    state['indexed'] += 1
                             online.add(key)
                         except Exception as exc:
                             complete = False

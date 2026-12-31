@@ -1151,8 +1151,8 @@
   "ui.backup_delta_restore": "This is an incremental backup. Restore earlier packages first, then preview conflicts for this package.",
   "ui.backup_unchanged": "Skipped {count} unchanged items.",
   "msg.backup_baseline_incomplete": "The baseline has export errors. Use a successfully exported archive.",
-  "err.google_context_format": "Could not read this Google source record. Check its format, size, and location.",
-  "err.google_context_skill_unsupported": "This source supports session and artifact archives only.",
+  "err.google_context_format": "Cannot read this conversation. Check its format, size and location.",
+  "err.google_context_skill_unsupported": "Skill storage is unavailable for this source.",
   "msg.gemini_read_note": "Reads Gemini CLI sessions saved as JSON or JSONL.",
   "msg.antigravity_read_note": "Reads Antigravity user and assistant transcripts, artifacts and saved text. Select the desktop, IDE or CLI data directory in Environment.",
   "msg.google_context_restore_note": "Restores to the AgentRelay imports folder for browsing, search, and migration out. The project folder is optional.",
@@ -1193,5 +1193,7 @@
   "ui.prev_match": "Previous hit",
   "ui.next_match": "Next hit",
   "ui.system_role": "System",
-  "ui.call_label": "Tool call"
+  "ui.call_label": "Tool call",
+  "msg.grok_read_note": "Reads Grok Build replay logs, falling back to the chat cache when absent. Packages restore into AgentRelay. Grok writes are unavailable.",
+  "err.grok_record": "Cannot read this Grok Build record. Check for duplicate IDs, an unsupported log or a file over 32 MiB."
 }

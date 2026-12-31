@@ -428,11 +428,13 @@ def _plan(manifest, files, options):
                         row['reason'] = message_text('msg.backup_exists')
                     else:
                         data = session_store.SessionPackage(inner, _members(item, files))
-                        if data.google_conversation is None and not Path(row['cwd']).is_absolute():
+                        if data.context_conversation is None and not Path(row['cwd']).is_absolute():
                             _fail('project_required')
                         # The shared native preview validates directory existence
                         # and Windows path rules before any target writes.
-                        preview.package_report(data, row['cwd'], row['session_id'], 'none')
+                        plan = preview.package_report(data, row['cwd'], row['session_id'], 'none')
+                        if plan['blockers']:
+                            raise ValueError(plan['blockers'][0])
                         existing[agent].add(sid)
                 else:
                     row['title'] = inner['skill']['name']

@@ -1151,8 +1151,8 @@
   "ui.backup_delta_restore": "这是增量包。请先恢复先前的包，再预览本包的冲突。",
   "ui.backup_unchanged": "已跳过 {count} 个未变化项。",
   "msg.backup_baseline_incomplete": "基线包有导出错误，请用成功导出的包作为基线。",
-  "err.google_context_format": "无法读取这份 Google 来源记录。请检查文件格式、大小和位置。",
-  "err.google_context_skill_unsupported": "此来源仅支持会话和产物归档。",
+  "err.google_context_format": "无法读取这份会话记录。请检查格式、大小和位置。",
+  "err.google_context_skill_unsupported": "该来源不支持 Skill 存储。",
   "msg.gemini_read_note": "读取 Gemini CLI 保存的 JSON／JSONL 会话。",
   "msg.antigravity_read_note": "读取反重力用户和助手的逐轮正文、任务文档和手动保存的文本。可在环境设置选择桌面、IDE 或 CLI 的数据目录。",
   "msg.google_context_restore_note": "恢复到 AgentRelay 的导入目录，可浏览、搜索或迁出。项目目录可留空。",
@@ -1193,5 +1193,7 @@
   "ui.prev_match": "上一处",
   "ui.next_match": "下一处",
   "ui.system_role": "系统",
-  "ui.call_label": "工具调用"
+  "ui.call_label": "工具调用",
+  "msg.grok_read_note": "只读 Grok Build 的回放日志。缺少日志时读取聊天缓存。备份恢复到 AgentRelay，无法写回 Grok。",
+  "err.grok_record": "无法读取 Grok Build 记录。请检查重名会话、日志格式或大小上限（32 MiB）。"
 }

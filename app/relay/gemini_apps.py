@@ -5,8 +5,8 @@ from html.parser import HTMLParser
 from pathlib import Path
 
 from . import archive, ir, oplog, registry
-from .adapters.google import encode_context
-from .google_context import context_home
+from .adapters.context import encode_context
+from .context_store import context_home
 from .messages import text
 from .native_import import _exclusive_lock
 from .paths import atomic_write, ensure_directory, parse_iso

@@ -144,7 +144,7 @@ class GoogleTests(unittest.TestCase):
             session_store.restore_session(package, '')
         corpus = Corpus(self.root / 'index')
         with patch.dict('os.environ', {'RELAY_ANTIGRAVITY_HOME': target.home}), \
-                patch('relay.adapters.google.portable_home', return_value=target.restored_home):
+                patch('relay.adapters.context.portable_home', return_value=target.restored_home):
             scanned = corpus.update(sources=['antigravity'], packages=False)
         self.assertEqual(scanned['indexed'], 1, scanned)
         self.assertEqual(len(corpus.search('反重力验收文本')['results']), 1)

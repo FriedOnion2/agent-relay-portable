@@ -36,6 +36,8 @@ def source_files(conv):
         return {}
     path = Path(conv.path)
     files = [path]
+    if conv.source == 'grok' and path.suffix == '.jsonl':
+        files.append(path.parent / 'summary.json')
     if conv.meta.get('source_format') == 'codebuddy-ide-manifest':
         manifest = json.loads(archive.read_file(path).decode('utf-8'))
         for row in manifest.get('messages', []):
@@ -184,9 +186,9 @@ def package(package_path, cwd, session_id=None, dsh_compression='zstd'):
 
 def package_report(data, cwd, session_id=None, dsh_compression='zstd'):
     from . import session_store, registry
-    if data.google_conversation is not None:
-        from . import google_context
-        return google_context.report(data, cwd, session_id)
+    if data.context_conversation is not None:
+        from . import context_store
+        return context_store.report(data, cwd, session_id)
     if data.yuanbao_row is not None:
         from . import yuanbao
         return yuanbao.package_report(data.manifest, data.yuanbao_row, cwd, session_id, dsh_compression)
