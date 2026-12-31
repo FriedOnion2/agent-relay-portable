@@ -90,31 +90,64 @@ def redact_text(text: str) -> str:
     return "".join(pieces)
 
 
-_FIELDS = {ir.TEXT: ("text",), ir.THINKING: ("text",), ir.TOOL_CALL: ("arguments",), ir.TOOL_RESULT: ("output",)}
+_FIELDS = {ir.TEXT: ("text",), ir.THINKING: ("text",),
+           ir.TOOL_CALL: ("arguments", "name", "call_id"), ir.TOOL_RESULT: ("output", "call_id")}
+
+
+def redacted_call_ids(conv: ir.Conversation) -> Dict[str, str]:
+    """Give sensitive IDs distinct, stable aliases without shadowing valid IDs."""
+    used = {b.call_id for turn in conv.turns for b in turn.blocks
+            if b.kind in (ir.TOOL_CALL, ir.TOOL_RESULT) and b.call_id}
+    aliases: Dict[str, str] = {}
+    counter = 0
+    for turn in conv.turns:
+        for block in turn.blocks:
+            value = block.call_id
+            if (block.kind not in (ir.TOOL_CALL, ir.TOOL_RESULT) or not value
+                    or value in aliases or not scan_text(value)):
+                continue
+            counter += 1
+            while 'relay-redacted-%d' % counter in used:
+                counter += 1
+            aliases[value] = 'relay-redacted-%d' % counter
+    return aliases
 
 
 def scan_conversation(conv: ir.Conversation) -> Dict[str, Any]:
     kinds: Dict[str, Dict[str, Any]] = {}
     locations: List[Dict[str, Any]] = []
+
+    def scan(value, name, ti=None, bi=None):
+        if not isinstance(value, str):
+            return
+        for row in scan_text(value):
+            entry = kinds.setdefault(row["kind"], {"kind": row["kind"], "label": row["label"], "count": 0})
+            entry["count"] += 1
+            if len(locations) < 200:
+                locations.append({"turn": ti, "block": bi, "field": name,
+                                  "kind": row["kind"], "length": row["length"]})
+
+    scan(conv.title, 'title')
+    scan(conv.model, 'model')
     for turn_index, turn in enumerate(conv.turns):
+        scan(turn.model, 'model', turn_index)
         for block_index, block in enumerate(turn.blocks):
             for field_name in _FIELDS.get(block.kind, ()):
-                for row in scan_text(getattr(block, field_name)):
-                    entry = kinds.setdefault(row["kind"], {"kind": row["kind"], "label": row["label"], "count": 0})
-                    entry["count"] += 1
-                    if len(locations) < 200:
-                        locations.append({"turn": turn_index, "block": block_index, "field": field_name,
-                                          "kind": row["kind"], "length": row["length"]})
+                scan(getattr(block, field_name), field_name, turn_index, block_index)
     ordered = sorted(kinds.values(), key=lambda row: -row["count"])
     return {"total": sum(row["count"] for row in ordered), "kinds": ordered, "locations": locations}
 
 
 def redact_conversation(conv: ir.Conversation) -> ir.Conversation:
     turns = []
+    aliases = redacted_call_ids(conv)
     for turn in conv.turns:
         blocks = []
         for block in turn.blocks:
-            changes = {name: redact_text(getattr(block, name)) for name in _FIELDS.get(block.kind, ())}
+            changes = {name: redact_text(getattr(block, name)) for name in _FIELDS.get(block.kind, ())
+                       if name != 'call_id'}
+            if block.call_id in aliases:
+                changes['call_id'] = aliases[block.call_id]
             # Opaque blocks are not safely redactable. Keep their place but
             # prevent nested resource metadata from appearing in a reading copy.
             if block.kind in (ir.RAW, ir.IMAGE):
@@ -124,8 +157,9 @@ def redact_conversation(conv: ir.Conversation) -> ir.Conversation:
                 if name in changes:
                     changes[name] = ir.tool_payload(changes[name], [], redact=redact_text)
             blocks.append(replace(block, **changes) if changes else block)
-        turns.append(replace(turn, blocks=blocks))
-    return replace(conv, turns=turns, title=redact_text(conv.title))
+        turns.append(replace(turn, blocks=blocks, model=redact_text(turn.model) if turn.model else turn.model))
+    return replace(conv, turns=turns, title=redact_text(conv.title),
+                   model=redact_text(conv.model) if conv.model else conv.model)
 
 
 def summary_line(result: Dict[str, Any]) -> str:

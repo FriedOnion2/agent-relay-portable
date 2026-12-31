@@ -11,7 +11,7 @@ from .messages import text as message_text, error_text
 import uuid
 from typing import Any, Callable, Dict, List, Optional, Sequence
 
-from . import registry
+from . import registry, sensitive
 
 NAMESPACE = uuid.UUID("5d0f9d2c-7a63-4b57-9d5e-2f3e8c1a6b10")
 POLICIES = ("skip", "new", "fail")
@@ -55,6 +55,8 @@ def run(source: str, target: str, ids: Optional[Sequence[str]] = None, keyword: 
     stopped = False
     for index, row in enumerate(rows, 1):
         item: Dict[str, Any] = {"id": row["id"], "title": row["title"], "turns": row["turns"]}
+        if redact_secrets:
+            item["title"] = sensitive.redact_text(item["title"])
         tid = target_id(source, row["id"], target)
         item["target_id"] = tid
         try:

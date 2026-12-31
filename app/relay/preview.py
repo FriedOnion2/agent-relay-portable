@@ -178,7 +178,8 @@ def report(conv, target, options, destination, native=False):
             warnings.append(message_text('msg.detected_value_suspected_secrets_value2_migration_copies_them_into_the_target_app_unchange', value=findings['total'], value2=sensitive.summary_line(findings)))
     evidence = conv.to_dict()
     return dict(ok=True, mode='native' if native else 'convert', source=conv.source, id=conv.id, target=target,
-                title=conv.title, findings=findings, target_cwd=options.get('cwd') or conv.cwd, blockers=blockers,
+                title=sensitive.redact_text(conv.title) if options.get('redact_secrets') else conv.title,
+                findings=findings, target_cwd=options.get('cwd') or conv.cwd, blockers=blockers,
                 token=fingerprint({'conversation':evidence, 'files':source_files(conv), 'options':options, 'target':target, 'destination':destination}),
                 warnings=list(dict.fromkeys(warnings)),
                 **{key:[{'item':label, 'count':count} for label,count in values.items()] for key,values in counts.items()})

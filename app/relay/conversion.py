@@ -13,7 +13,7 @@ from .adapters.markdown import render as render_markdown
 from .history_files import invalid
 from .messages import Message, lang_text, text
 from .paths import atomic_write, now_ms, parse_iso
-from .sensitive import redact_text
+from .sensitive import redact_text, redacted_call_ids
 
 MAX_CONVERSATIONS = 4096
 MAX_MESSAGES = 100000
@@ -155,6 +155,7 @@ def _project(conv, target, thinking, redact):
     if conv.truncated:
         raise ValueError(text('msg.the_source_session_is_incomplete_and_cannot_be_migrated'))
     text_only = target in SESSION_TARGETS
+    aliases = redacted_call_ids(conv) if redact and not text_only else {}
 
     def safe(value):
         if not isinstance(value, str):
@@ -199,9 +200,9 @@ def _project(conv, target, thinking, redact):
                 elif b.kind == ir.THINKING:
                     dropped[ir.THINKING] += 1
             elif b.kind == ir.TOOL_CALL:
-                blocks.append(ir.Block.tool_call(safe(b.call_id), safe(b.name), tool_text(b.arguments, blocks)))
+                blocks.append(ir.Block.tool_call(aliases.get(b.call_id, b.call_id), safe(b.name), tool_text(b.arguments, blocks)))
             elif b.kind == ir.TOOL_RESULT:
-                blocks.append(ir.Block.tool_result(safe(b.call_id), tool_text(b.output, blocks), bool(b.is_error)))
+                blocks.append(ir.Block.tool_result(aliases.get(b.call_id, b.call_id), tool_text(b.output, blocks), bool(b.is_error)))
             elif b.kind == ir.IMAGE:
                 blocks.append(ir.Block(ir.IMAGE))
                 dropped['image'] += 1
