@@ -27,6 +27,15 @@ def fixture(root):
 
 
 class ClaudeSdkTests(unittest.TestCase):
+    def test_cli_and_sdk_use_identical_utf16_directory_keys(self):
+        with tempfile.TemporaryDirectory() as root:
+            cli, sdk = ClaudeAdapter(root), ClaudeSdkAdapter(root)
+            cwd = 'C:/Nonexistent/Atlas.1_中文😀'
+            self.assertEqual(cli.project_dir_for(cwd), 'C--Nonexistent-Atlas-1-----')
+            self.assertEqual(cli.project_dir_for(cwd), sdk.project_dir_for(cwd))
+            self.assertEqual(cli.project_dir_for('/not-here/' + 'a' * 200 + '😀'),
+                             '-not-here-' + 'a' * 190 + '-5cuo61')
+
     def test_default_store_shared_but_overrides_are_independent(self):
         self.assertEqual(locations.default_home("claude_sdk"), locations.default_home("claude"))
         with patch.dict(os.environ, {"CLAUDE_CONFIG_DIR":"/native", "RELAY_CLAUDE_HOME":"/cli",

@@ -67,11 +67,15 @@ def _jsonl(path):
 
 def _project_key(cwd):
     # Claude's official SDK sanitizer and signed 32-bit/base36 path hash.
-    key = re.sub(r"[^A-Za-z0-9]", "-", cwd)
+    # JavaScript regex and charCodeAt both operate on UTF-16 code units.
+    # A supplementary character contributes two separators and two hash terms.
+    encoded = cwd.encode('utf-16-le', errors='surrogatepass')
+    units = [int.from_bytes(encoded[i:i + 2], 'little') for i in range(0, len(encoded), 2)]
+    key = ''.join(chr(unit) if unit < 128 and chr(unit).isalnum() else '-' for unit in units)
     if len(key) > 200:
         value = 0
-        for char in cwd:
-            value = (value * 31 + ord(char)) & 0xFFFFFFFF
+        for unit in units:
+            value = (value * 31 + unit) & 0xFFFFFFFF
         value = abs(value if value < 0x80000000 else value - 0x100000000)
         hashed = ""
         while value:
@@ -88,11 +92,6 @@ def _exclusive_lock(path):
         yield
     finally:
         path.unlink()
-
-
-def _claude_project(adapter, cwd):
-    indexed = adapter._project_index().get(_norm_cwd(cwd))
-    return indexed or _project_key(cwd)
 
 
 def _units(text):
@@ -196,7 +195,7 @@ def _native_jsonl(source, target, conv, cwd, requested_id):
         if target.find_path(sid):
             raise FileExistsError(message_text('err.target_session_id_already_exists_choose_a_new_session_id'))
         if native in ("claude", "claude_sdk"):
-            path = Path(target.home) / _claude_project(target, cwd) / (sid + ".jsonl")
+            path = Path(target.home) / target.project_dir_for(cwd) / (sid + ".jsonl")
         elif native == "codex":
             now = dt.datetime.now(dt.timezone.utc)
             path = Path(target.home) / now.strftime("%Y/%m/%d") / f"rollout-{now.strftime('%Y-%m-%dT%H-%M-%S')}-{sid}.jsonl"

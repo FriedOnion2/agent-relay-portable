@@ -14,6 +14,7 @@ from ..messages import text as message_text, error_text
 
 import json
 import os
+import unicodedata
 from typing import Any, Dict, Iterable, List, Optional
 
 from .. import ir
@@ -195,6 +196,13 @@ class ClaudeAdapter(BaseAdapter):
         self.clean = clean
 
     # ---------------- 发现 ----------------
+
+    def project_dir_for(self, cwd):
+        # Both the CLI and SDK list sessions by the same canonical project key.
+        from ..native_import import _project_key
+        if os.path.isdir(cwd):
+            cwd = os.path.realpath(cwd)
+        return _project_key(unicodedata.normalize('NFC', cwd))
 
     def discover(self) -> Iterable[SessionInfo]:
         for path in self._iter_files(self.home, "*.jsonl"):
