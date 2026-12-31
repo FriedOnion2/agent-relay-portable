@@ -22,6 +22,7 @@ VERSION = 1
 MAX_TEXT = 200000
 MAX_DOCUMENTS = 10000
 MAX_SECONDS = 120
+REPLAY_VERSION = 'replay-v3'
 
 
 def terms(value):
@@ -77,8 +78,9 @@ def _dependencies(adapter, row):
         stamp = digest([stamp, row.dependency_digest])
     # A file need not change when a reader learns to discard stale history.
     # Rebuild only the affected clients' old cache entries on the next update.
-    if native.name in ('codex', 'claude', 'claude_sdk', 'gemini', 'codebuddy', 'grok', 'workbuddy', 'workbuddy_ai', 'dsh_sqlite'):
-        return 'replay-v2:' + stamp
+    if native.name in ('codex', 'claude', 'claude_sdk', 'gemini', 'codebuddy', 'grok', 'workbuddy', 'workbuddy_ai',
+                       'dsh', 'dsh_sqlite'):
+        return REPLAY_VERSION + ':' + stamp
     return stamp
 
 
@@ -401,7 +403,7 @@ class Corpus:
                         relative = path.relative_to(storage).as_posix()
                         key = digest([scope, relative])
                         try:
-                            stamp = digest(['replay-v2', _stamp([path]), include_thinking])
+                            stamp = digest([REPLAY_VERSION, _stamp([path]), include_thinking])
                             old = db.execute('SELECT stamp FROM docs WHERE key=?', (key,)).fetchone()
                             if old and old['stamp'] == stamp:
                                 state['unchanged'] += 1
@@ -416,7 +418,7 @@ class Corpus:
                             data = session_store.SessionPackage.read(path)
                             with data.open_source() as source:
                                 conv = source.read(data.session['id'])
-                                if stamp != digest(['replay-v2', _stamp([path]), include_thinking]):
+                                if stamp != digest([REPLAY_VERSION, _stamp([path]), include_thinking]):
                                     raise ValueError(message_text('err.source_file_is_changing_update_the_index_again'))
                                 if not conv.turns and conv.meta.get('history_cleared'):
                                     with db:

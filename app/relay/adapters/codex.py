@@ -395,8 +395,11 @@ class CodexAdapter(BaseAdapter):
         if kind in ("function_call_output", "custom_tool_call_output"):
             # Relay's lossless error annotation is separate from Codex's native
             # text output. Do not infer failure from arbitrary output strings.
-            return role, [ir.Block.tool_result(payload.get("call_id") or "", message_text(payload.get("output")) or "",
-                                              payload.get("relay_is_error") is True)]
+            parts = []
+            output = ir.tool_payload(payload.get("output"), parts)
+            parts.append(ir.Block.tool_result(payload.get("call_id") or "", message_text(output) or "",
+                                              payload.get("relay_is_error") is True))
+            return role, parts
         if kind == "web_search_call":
             return role, [ir.Block.tool_call(payload.get("call_id") or payload.get("id") or "", "WebSearch",
                                              json.dumps(payload.get("action") or {}, ensure_ascii=False))]
@@ -462,7 +465,7 @@ class CodexAdapter(BaseAdapter):
             conv.id = os.path.splitext(os.path.basename(path))[0]
         if not conv.title:
             conv.title = conv.first_user_text(60)
-        return conv
+        return ir.filter_tool_payloads(conv)
 
     # ---------------- 写入 ----------------
 

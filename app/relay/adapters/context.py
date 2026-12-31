@@ -73,7 +73,7 @@ def decode_context(raw, agent, path=''):
                 raise _invalid()
             blocks.append(ir.Block(**block))
         conv.turns.append(ir.Turn(turn['role'], blocks, ts=_string(turn.get('ts')), model=_string(turn.get('model'))))
-    return conv
+    return ir.filter_tool_payloads(conv)
 
 
 class ContextSource(ReadOnlyAdapter):

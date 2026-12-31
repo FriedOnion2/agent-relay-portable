@@ -164,6 +164,9 @@ def _project(conv, target, thinking, redact):
     out = ir.Conversation(source=safe(conv.source), title=safe(conv.title), model=safe(conv.model),
                           created_at=safe(conv.created_at), updated_at=safe(conv.updated_at))
     dropped = Counter()
+    encrypted = conv.meta.get('encrypted_reasoning')
+    if type(encrypted) is int and encrypted > 0:
+        dropped[ir.THINKING] += encrypted
 
     def tool_text(value, blocks):
         # Some native adapters carry a structured tool response as a JSON
@@ -193,6 +196,8 @@ def _project(conv, target, thinking, redact):
             elif b.kind == ir.TEXT or (b.kind == ir.THINKING and thinking):
                 if b.text and (not text_only or b.text.strip()):
                     blocks.append(ir.Block(b.kind, text=safe(b.text)))
+                elif b.kind == ir.THINKING:
+                    dropped[ir.THINKING] += 1
             elif b.kind == ir.TOOL_CALL:
                 blocks.append(ir.Block.tool_call(safe(b.call_id), safe(b.name), tool_text(b.arguments, blocks)))
             elif b.kind == ir.TOOL_RESULT:

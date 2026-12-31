@@ -64,7 +64,9 @@ def _blocks(content):
     for part in content if isinstance(content, list) else [content]:
         if not isinstance(part, dict):
             continue
-        if part.get('type') in ('image', 'image_url'):
+        if ir.hidden(part) or ir.is_thought(part):
+            continue
+        if part.get('type') in ir.MEDIA_KINDS:
             result.append(ir.Block(ir.IMAGE, media_type=_string(part.get('mimeType')) or 'image'))
         elif part.get('type') == 'content':
             result.extend(_blocks(part.get('content')))
@@ -381,4 +383,4 @@ class GrokAdapter(ContextSource):
         if not conv.turns:
             conv.meta['history_cleared'] = True
             conv.title = conv.id
-        return conv
+        return ir.filter_tool_payloads(conv)

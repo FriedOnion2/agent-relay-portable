@@ -170,6 +170,24 @@ class CorpusTests(unittest.TestCase):
         self.assertEqual((result['indexed'], result['unchanged']), (1, 2))
         self.assertEqual([r['sid'] for r in self.store.search('renamedmarker')['results']], ids[:1])
 
+    def test_tool_payloads_only_index_ordinary_arguments_and_enabled_readable_thoughts(self):
+        doc = workflow()
+        doc.turns[1].blocks[-1].arguments = json.dumps({
+            'normal': 'publicmarker', 'nested': json.dumps({
+                'media': {'type': 'document', 'source': {'data': 'attachmentmarker'}},
+                'reasoning_content': 'privatemarker',
+                'cipher': {'type': 'redacted_thinking', 'data': 'encryptedmarker'},
+            })
+        })
+        doc.turns[2].blocks[0].output = json.dumps({'type': 'image', 'data': 'picturemarker'})
+        self.source.write(doc, session_id='payloads')
+        for enable in (False, True, False):
+            self.assertTrue(self.update(include_thinking=enable)['ok'])
+            self.assertTrue(self.store.search('publicmarker')['results'])
+            self.assertEqual(bool(self.store.search('privatemarker', include_thinking=True)['results']), enable)
+            for word in ('attachmentmarker', 'encryptedmarker', 'picturemarker'):
+                self.assertFalse(self.store.search(word, include_thinking=True)['results'])
+
     def test_codex_reads_one_title_snapshot_and_rejects_mid_scan_edits(self):
         agent = registry.get('codex', clean=True)
         for _ in range(4):

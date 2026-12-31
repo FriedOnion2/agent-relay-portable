@@ -99,7 +99,7 @@ class WorkBuddyAdapter(BaseAdapter):
         conv.title = title or codebuddy_history.fallback_title(conv)
         if cleared:
             conv.meta['history_cleared'] = True
-        return conv
+        return ir.filter_tool_payloads(conv)
 
     def _parse_records(self, path, records) -> ir.Conversation:
         conv = ir.Conversation(
@@ -201,14 +201,15 @@ class WorkBuddyAdapter(BaseAdapter):
 
             elif rt == "function_call_result":
                 cid = rec.get("callId") or ""
+                ensure_assistant(ts)
                 out = rec.get("output")
                 if isinstance(out, dict):
+                    out = ir.tool_payload(out, pending_assistant.blocks)
                     out = out["text"] if isinstance(out.get("text"), str) else json.dumps(out, ensure_ascii=False)
                 elif out is None:
                     out = ""
                 elif not isinstance(out, str):
                     out = json.dumps(out, ensure_ascii=False)
-                ensure_assistant(ts)
                 pending_assistant.blocks.append(
                     ir.Block.tool_result(cid, out or "", is_error=str(rec.get("status")) == "error")
                 )

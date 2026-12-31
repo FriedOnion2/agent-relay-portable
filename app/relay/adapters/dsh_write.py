@@ -73,6 +73,8 @@ def history_events(conv, include_thinking, remap_tools, created):
             text = "[未完成的历史工具调用 %s]\n%s" % (block.name, block.arguments)
         elif block.kind == ir.TOOL_RESULT:
             text = "[历史工具结果 %s%s]\n%s" % (block.call_id, "，错误" if block.is_error else "", block.output)
+        elif block.kind == ir.IMAGE:
+            text = "[附件已省略]"
         else:
             text = "[来源内容块]\n" + json.dumps(block.__dict__, ensure_ascii=False)
         return {"type":"text", "text":text}

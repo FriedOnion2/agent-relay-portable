@@ -1225,6 +1225,7 @@
   "ui.convert_input": "输入文件",
   "ui.convert_drop": "或拖入 JSON / JSONL 文件，最大 32 MiB",
   "err.convert_drop_one": "一次只能拖入一个文件。请单独选择 JSON 或 JSONL 文件。",
+  "err.migration_empty_selection": "按当前选项，目标无法保留任何会话内容。请更换会话、目标或迁移选项。",
   "ui.convert_file_help": "支持 ChatGPT、Claude、Grok 网页导出，OpenCode、Gemini CLI、AgentRelay 和通用消息格式。",
   "ui.convert_local": "本机处理，不保存上传副本。请先解压 ZIP。",
   "ui.convert_selection": "导出范围",

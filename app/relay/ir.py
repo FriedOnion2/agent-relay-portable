@@ -157,7 +157,8 @@ class Conversation:
 
 MEDIA_KINDS = ('image', 'image_url', 'image_asset_pointer', 'file', 'document', 'attachment',
                'input_image', 'output_image', 'input_file', 'blob', 'audio', 'input_audio', 'file_asset_pointer')
-THOUGHT_KINDS = ('analysis', 'reasoning', 'thinking', 'thought', 'reasoning_text', 'thoughts', 'reasoning_recap')
+THOUGHT_KINDS = ('analysis', 'reasoning', 'thinking', 'thought', 'reasoning_text', 'thoughts', 'reasoning_recap',
+                 'redacted_thinking')
 
 
 def hidden(value):
@@ -203,7 +204,7 @@ def tool_payload(value, omitted, depth=0, *, redact=None):
         omitted.append(Block(IMAGE))
         return {}
     if is_thought(value):
-        thought = value.get('text') or value.get('thinking')
+        thought = '' if value.get('type') == 'redacted_thinking' else value.get('text') or value.get('thinking')
         omitted.append(Block.thinking_block(thought if isinstance(thought, str) else ''))
         return {}
     result = {}
@@ -216,6 +217,26 @@ def tool_payload(value, omitted, depth=0, *, redact=None):
         elif key not in ('thoughtSignature', 'thought_signature', 'encrypted_content', 'signature'):
             result[key] = tool_payload(part, omitted, depth + 1, redact=redact)
     return result
+
+
+def filter_tool_payloads(conv):
+    """Separate media and thoughts after streamed tool arguments have been joined."""
+    for turn in conv.turns:
+        clean = []
+        for block in turn.blocks:
+            if block.kind in (TOOL_CALL, TOOL_RESULT):
+                field_name = 'arguments' if block.kind == TOOL_CALL else 'output'
+                value = tool_payload(getattr(block, field_name), clean)
+                if not isinstance(value, str):
+                    value = json.dumps(value, ensure_ascii=False)
+                setattr(block, field_name, value)
+            elif block.kind == RAW:
+                block.meta = tool_payload(block.meta, clean)
+                if not block.meta:
+                    continue
+            clean.append(block)
+        turn.blocks = clean
+    return conv
 
 
 def _trim(s: str, n: int) -> str:

@@ -251,10 +251,9 @@ def transfer(source: str, sid: str, target: str, cwd: str | None = None,
         options['redact_secrets'] = True
     plan = preview.report(conv, target, options, dst.home)
     preview.check_token(preview_token, plan['token'])
-    conv = preview.prepare(conv, new_title)
-    if redact_secrets:
-        from . import sensitive
-        conv = sensitive.redact_conversation(conv)
+    if plan['blockers']:
+        raise ValueError(plan['blockers'][0])
+    conv = preview.prepare(conv, target, options)
     from . import oplog
     with oplog.track("transfer", _write_roots(dst), source=source, target=target, session=sid,
                      title=conv.title) as record:

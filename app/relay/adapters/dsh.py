@@ -289,4 +289,4 @@ def parse_records(records, path, source):
     if not all(isinstance(value, str) for value in fields):
         raise ValueError(message_text('err.dsh_event_sequence_is_discontinuous_or_data_is_invalid'))
     conv.title = conv.title or conv.first_user_text(60)
-    return conv
+    return ir.filter_tool_payloads(conv)

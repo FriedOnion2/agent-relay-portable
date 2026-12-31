@@ -223,7 +223,7 @@ class ClaudeAdapter(BaseAdapter):
             return SessionInfo(self.name, conv.id, message_text('ui.claude_read_restricted'), conv.cwd, conv.model or "",
                                None, st["updated_ms"], st["size"], 0, path, False,
                                message_text('err.claude_first_message_oversized'))
-        if not conv.turns and not conv.title:
+        if not conv.turns and not conv.title and not conv.meta.get("history_cleared"):
             return None
         return SessionInfo(
             source=self.name, id=conv.id, title=conv.title or conv.first_user_text(60) or message_text('ui.untitled_session'),
@@ -281,25 +281,27 @@ class ClaudeAdapter(BaseAdapter):
                 conv.model = model
 
             blocks: List[ir.Block] = []
-            tool_ids: List[str] = []
             for b in _iter_content(msg):
                 bt = b.get("type")
-                if bt == "text":
+                if ir.hidden(b):
+                    continue
+                if bt == "redacted_thinking":
+                    conv.meta["encrypted_reasoning"] = conv.meta.get("encrypted_reasoning", 0) + 1
+                elif ir.is_thought(b):
+                    text = b.get("thinking") or b.get("text") or ""
+                    if self.clean:
+                        text = strip_scaffolding(text)
+                    if text:
+                        blocks.append(ir.Block.thinking_block(text))
+                elif bt == "text":
                     text = b.get("text") or ""
                     if self.clean:
                         text = strip_scaffolding(text)
                     if text:
                         blocks.append(ir.Block.text_block(text))
-                elif bt == "thinking":
-                    text = b.get("thinking") or ""
-                    if self.clean:
-                        text = strip_scaffolding(text)
-                    if text:
-                        blocks.append(ir.Block.thinking_block(text))
                 elif bt == "tool_use":
                     cid = b.get("id") or ""
-                    tool_ids.append(cid)
-                    args = b.get("input")
+                    args = ir.tool_payload(b.get("input"), blocks)
                     if not isinstance(args, str):
                         args = json.dumps(args or {}, ensure_ascii=False)
                     blocks.append(ir.Block.tool_call(cid, b.get("name") or "unknown", args))
@@ -310,14 +312,14 @@ class ClaudeAdapter(BaseAdapter):
                     blk = ir.Block.tool_result(b.get("tool_use_id") or "", out,
                                                is_error=bool(b.get("is_error")))
                     blocks.append(blk)
-                elif bt == "image":
-                    src = b.get("source") or {}
-                    data = src.get("data") if isinstance(src, dict) else None
-                    blocks.append(ir.Block(kind=ir.IMAGE,
-                                           media_type=src.get("media_type", "image/png") if isinstance(src, dict) else "image/png",
-                                           text=data or "", meta={"source": src}))
+                elif bt in ir.MEDIA_KINDS:
+                    # Native packages copy the file directly. Never treat base64
+                    # data or an attachment locator as a user-authored message.
+                    blocks.append(ir.Block(ir.IMAGE))
                 else:
-                    blocks.append(ir.Block(kind=ir.RAW, meta={"source_block":b}))
+                    cleaned = ir.tool_payload(b, blocks)
+                    if cleaned:
+                        blocks.append(ir.Block(kind=ir.RAW, meta={"source_block":cleaned}))
 
             if not blocks:
                 continue
@@ -334,6 +336,8 @@ class ClaudeAdapter(BaseAdapter):
                                            model=model, source_type=rt,
                                            meta={k:rec[k] for k in ("uuid", "parentUuid", "isCompactSummary") if k in rec}))
             conv.turns.extend(grouped)
+        if not conv.turns and conv.meta.get("encrypted_reasoning"):
+            conv.meta["history_cleared"] = True
         return conv
 
     # ---------------- 写入 ----------------
