@@ -1663,6 +1663,8 @@ test('copy handoff button copies generated text and skill preview renders diff s
 });
 test('search marks original Unicode text, follows the submitted query and returns to the result',async()=>{
   const t=setup();t.app.bind();t.app.showPage('corpus');
+  let scrolls=0;
+  t.el('#corpusFilters').scrollIntoView=()=>scrolls++;
   t.el('#corpusQuery').value='tree';
   const waiting=t.app.searchCorpus();
   t.response(0,{ok:true,indexed:true,results:[{key:'r',title:'Tree',snippet:'🙂Tree <tag>',highlights:[[1,5]]}]});
@@ -1677,6 +1679,8 @@ test('search marks original Unicode text, follows the submitted query and return
     role:'user',blocks:[{kind:'text',text:'🙂tree <script>x</script>'}]}]}});
   await pending;
   const panel=t.el('#corpusDocument');
+  assert.equal(scrolls,1);
+  assert.equal(button['aria-current'],'true');
   const [back,prev,next]=panel.querySelectorAll('button');
   const marks=panel.querySelectorAll('mark');
   assert.deepEqual(marks.map(m=>m.textContent),['Tree','tree']);
@@ -1685,8 +1689,37 @@ test('search marks original Unicode text, follows the submitted query and return
   prev.onclick();assert.equal(marks[0]['aria-current'],'true');
   t.app.setLang('en');assert.match(back.textContent,/results/i);
   back.onclick();
+  assert.equal(button['aria-current'],'false');
   assert.equal(t.document.activeElement,button);
   assert.equal(panel.children.length,0);
+});
+
+test('search result cards show title and path once without displacing Unicode highlights',async()=>{
+  const t=setup();t.app.bind();
+  const pending=t.app.searchCorpus();
+  t.response(0,{ok:true,indexed:true,results:[{key:'unicode',source:'grok',title:'🙂ABC',cwd:'/🙂ABC',
+    snippet:'🙂ABC\n/🙂ABC\n🙂ABC',highlights:[[1,4],[7,10],[12,15]]}]});
+  await pending;
+  const [title,path,body,button]=t.el('#corpusResults').children[0].children;
+  for(const node of [title,path,body])assert.deepEqual(node.querySelectorAll('mark').map(m=>m.textContent),['ABC']);
+  assert.equal(body.children[0].textContent,'🙂');
+  assert.equal(button.dataset.title,'🙂ABC');
+});
+
+test('only the displayed search result stays current, including after stale requests',async()=>{
+  const t=setup();t.app.bind();t.app.showPage('corpus');
+  const pending=t.app.searchCorpus();
+  const rows=[{key:'old',title:'Old'},{key:'new',title:'New'}];
+  t.response(0,{ok:true,indexed:true,results:rows});await pending;
+  const buttons=t.el('#corpusResults').querySelectorAll('button');
+  const first=buttons[0].onclick(),second=buttons[1].onclick();
+  t.response(2,{ok:true,title:'New',conversation:{turns:[]}});await second;
+  t.response(1,{ok:true,title:'Old',conversation:{turns:[]}});await first;
+  assert.deepEqual(buttons.map(b=>b['aria-current']),['false','true']);
+  const fresh=t.app.searchCorpus();
+  t.response(3,{ok:true,indexed:true,results:rows});await fresh;
+  assert.equal(buttons[1]['aria-current'],'false');
+  assert.equal(t.el('#corpusDocument').children.length,0);
 });
 
 function conversionFixture(fields={}){
@@ -1694,6 +1727,39 @@ function conversionFixture(fields={}){
     items:[{title:'Empty',source:'chatgpt-export',turns:0},{title:'Atlas',source:'opencode',turns:2}],
     stats:{turns:2,tool_call:1,tool_result:1,thinking:0},omitted:{thinking:1,image:2},...fields};
 }
+
+test('a single dropped file replaces the session and a rejected drop clears pending and ready previews',async()=>{
+  const t=setup();t.app.bind();
+  t.app.state.current={source:'grok',id:'synthetic'};
+  const prev=t.el('#btnConvertSession').onclick();t.response(0,conversionFixture());await prev;
+  const area=t.el('#convertDrop'),file={name:'history.jsonl',size:72};
+  let prevented=0;
+  const event={preventDefault:()=>prevented++,dataTransfer:{types:['Files'],files:[file]}};
+  area.ondragover(event);
+  assert.equal(event.dataTransfer.dropEffect,'copy');
+  t.el('#convertThinking').checked=true;t.el('#convertRedact').checked=false;
+  const dropped=area.ondrop(event);
+  assert.equal(prevented,2);
+  assert.match(t.requests[1].url,/convert-file.*redact=1&thinking=0/);
+  assert.equal(t.requests[1].options.body,file);
+  assert.equal(t.el('#convertName').textContent,file.name);
+  t.response(1,conversionFixture());await dropped;
+  assert.equal(t.el('#convertDownload').disabled,false);
+  const stale=t.el('#convertRefresh').onclick();
+  event.dataTransfer.files=[file,file];
+  await area.ondrop(event);
+  t.response(2,conversionFixture());await stale;
+  assert.equal(t.el('#convertDownload').disabled,true);
+  assert.equal(t.el('#convertRefresh').disabled,true);
+  assert.equal(t.el('#convertName').textContent,'');
+  assert.match(t.el('#convertReport').textContent,/一个文件/);
+  t.app.setLang('en');
+  assert.match(t.el('#convertReport').textContent,/one file/);
+  await t.el('#convertDownload').onclick();
+  assert.equal(t.requests.length,3);
+  await t.el('#convertClear').onclick();
+  assert.match(t.el('#convertReport').textContent,/Select JSON/);
+});
 
 test('conversion previews the exported conversation, preserves selection and binds the download to the preview',async()=>{
   const t=setup();t.app.bind();t.el('#homeConvert').onclick();

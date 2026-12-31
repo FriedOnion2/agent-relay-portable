@@ -39,7 +39,8 @@ function renderConversion(){
   $('#convertHint').textContent=tr(`ui.convert_hint_${target.replace('-','_')}`);
   const name=c.session?tr('ui.convert_active',{name:AGENTS[c.session.source]||c.session.source}):c.file?.name;
   $('#convertName').textContent=name||'';
-  $('#convertClear').disabled=$('#convertRefresh').disabled=!c.file&&!c.session;
+  $('#convertRefresh').disabled=!c.file&&!c.session;
+  $('#convertClear').disabled=!c.file&&!c.session&&!c.error;
   $('#convertDownload').disabled=!report||c.busy;
   for(const id of ['#convertThinking','#convertRedact'])$(id).disabled=isSingleSession(target);
   if(!report){
@@ -89,7 +90,9 @@ async function inspectConversion(){
 function setConversionInput(file=null,session=null){
   const c=conversionState;
   c.file=file;c.session=session;
-  if(!file)$('#convertFile').value='';
+  // The File reference is enough. Allow the same path to be selected again.
+  $('#convertFile').value='';
+  $('#convertDrop').classList.remove('dragging');
   conversionRange([]);
   $('#convertNumber').value='';
   $('#convertThinking').checked=false;
@@ -137,6 +140,25 @@ function bindConversion(){
   $('#convertFile').onchange=()=>{
     const file=$('#convertFile').files?.[0];
     if(file)return setConversionInput(file);
+  };
+  const drop=$('#convertDrop');
+  drop.ondragover=e=>{
+    if(!e.dataTransfer?.types.includes('Files'))return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect='copy';
+    drop.classList.add('dragging');
+  };
+  drop.ondragleave=e=>{
+    if(!drop.contains(e.relatedTarget))drop.classList.remove('dragging');
+  };
+  drop.ondrop=e=>{
+    e.preventDefault();
+    const files=e.dataTransfer?.files;
+    if(files?.length===1)return setConversionInput(files[0]);
+    // Invalidate even a pending preview before reporting a rejected drop.
+    setConversionInput();
+    conversionState.error={error_message:{code:'err.convert_drop_one',params:{}}};
+    renderConversion();
   };
   $('#convertTarget').onchange=()=>{
     if(isSingleSession($('#convertTarget').value)){

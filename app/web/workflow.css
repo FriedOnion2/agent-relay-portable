@@ -110,6 +110,7 @@ button:focus-visible,summary:focus-visible,[tabindex]:focus-visible{outline:3px 
 .conversion-form .field{font-size:13px;margin:18px 0 0;gap:8px}
 .conversion-form select{height:40px}
 .convert-file{background:var(--bg);border:1px dashed #b5c4da;border-radius:10px;padding:20px;text-align:center}
+.convert-file.dragging{background:var(--accent-soft);border-color:var(--accent);outline:2px solid var(--accent-line)}
 .convert-file strong{overflow-wrap:anywhere;display:block;margin-bottom:14px}
 .convert-file strong:empty{display:none}
 .convert-file>p{margin:12px 0 0}

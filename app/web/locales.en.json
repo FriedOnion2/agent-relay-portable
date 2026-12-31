@@ -1223,6 +1223,8 @@
   "ui.convert_task": "Extract chats from ChatGPT, Claude, Grok and other exports.",
   "ui.convert_pick": "Choose a conversation file",
   "ui.convert_input": "Input file",
+  "ui.convert_drop": "or drop a JSON / JSONL file (32 MiB max)",
+  "err.convert_drop_one": "Drop one file at a time. Choose a single JSON or JSONL file.",
   "ui.convert_file_help": "Accepts ChatGPT, Claude and Grok web exports, OpenCode, Gemini CLI, AgentRelay and generic messages.",
   "ui.convert_local": "Processed locally without keeping an uploaded copy. Unzip archives first.",
   "ui.convert_selection": "Conversations",

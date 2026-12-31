@@ -140,9 +140,15 @@ function translateCorpusResultButton(button){
   button.textContent=tr('ui.view_session');
   button.setAttribute('aria-label',tr('ui.view_search_result',{title:button.dataset.title}));
 }
+function markCorpusResult(key){
+  for(const button of corpusResultButtons()){
+    button.setAttribute('aria-current',button.dataset.key===key?'true':'false');
+  }
+}
 function clearCorpusDocument(){
   ++corpusState.documentRequest;
   corpusState.translateReader=null;
+  markCorpusResult(null);
   $('#corpusReader').classList.remove('reading');
   $('#corpusDocument').innerHTML='';
 }
@@ -180,11 +186,10 @@ async function searchCorpus(direction=0){
     if(!r.results.length)$('#corpusResults').textContent=r.indexed?tr('ui.no_matching_sessions'):tr('ui.no_index_yet');
     for(const row of r.results){
       const box=document.createElement('div');box.className='session';
-      const title=document.createElement('b');title.textContent=tm(row,'title')||row.sid;box.appendChild(title);
-      const meta=document.createElement('p');meta.textContent=`${row.source} · ${row.origin==='package'?tr('ui.stored_package'):tr('ui.local_record')}${row.offline?tr('ui.offline_cache'):''}${row.partial?tr('ui.partial'):''} · ${row.cwd}`;box.appendChild(meta);
-      const snippet=document.createElement('p');renderMarkedText(snippet,row.snippet,row.highlights);box.appendChild(snippet);
+      const displayTitle=tm(row,'title')||row.sid;
+      renderCorpusSnippet(box,row,displayTitle);
       const button=document.createElement('button');button.className='btn';
-      button.dataset.key=row.key;button.dataset.title=title.textContent;
+      button.dataset.key=row.key;button.dataset.title=displayTitle;
       translateCorpusResultButton(button);button.onkeydown=navigateCorpusResults;
       button.onclick=e=>openCorpusDocument(row.key,filters.include_thinking,e?.detail===0?button:null,filters.q);
       box.appendChild(button);
@@ -198,6 +203,32 @@ async function searchCorpus(direction=0){
       updateCorpusPager();
     }
   }
+}
+function renderCorpusSnippet(box,row,displayTitle){
+  // A window starting at the start of the record already contains its
+  // title and path. Display them once and preserve Unicode match offsets.
+  const cwd=row.cwd||'',snippet=row.snippet||'',ranges=row.highlights||[];
+  const prefix=(row.title||'')+'\n'+cwd+'\n';
+  const split=snippet.startsWith(prefix)&&displayTitle===row.title;
+  const pathStart=Array.from(row.title||'').length+1;
+  const textStart=split?Array.from(prefix).length:0;
+  const part=(from,to)=>ranges.filter(([a,b])=>a>=from&&b<=to).map(([a,b])=>[a-from,b-from]);
+  const title=document.createElement('b');
+  renderMarkedText(title,displayTitle,split?part(0,pathStart-1):[]);
+  box.appendChild(title);
+  const meta=document.createElement('p');meta.className='muted';
+  const info=[AGENTS[row.source]||row.source,tr(row.origin==='package'?'ui.stored_package':'ui.local_record')].join(' · ')+
+    (row.offline?tr('ui.offline_cache'):'')+(row.partial?tr('ui.partial'):'');
+  meta.textContent=info+(cwd?' · ':'');
+  if(cwd){
+    const path=document.createElement('span');
+    renderMarkedText(path,cwd,split?part(pathStart,textStart-1):[]);
+    meta.appendChild(path);
+  }
+  box.appendChild(meta);
+  const body=document.createElement('p');
+  renderMarkedText(body,split?snippet.slice(prefix.length):snippet,part(textStart,Infinity));
+  box.appendChild(body);
 }
 function renderMarkedText(node,text,ranges,marks=[]){
   if(!ranges?.length){node.textContent=text||'';return;}
@@ -265,7 +296,7 @@ function renderCorpusReader(panel,r,key,focusOrigin){
     index=(index+step+marks.length)%marks.length;
     marks[index].setAttribute('aria-current','true');
     refresh();
-    if(scroll)marks[index].scrollIntoView?.({block:'nearest'});
+    if(scroll)revealInList(body,marks[index]);
   }
   if(marks.length){
     count=child(actions,'span','match-count');count.setAttribute('aria-live','polite');
@@ -274,14 +305,26 @@ function renderCorpusReader(panel,r,key,focusOrigin){
   }
   corpusState.translateReader=refresh;
   $('#corpusReader').classList.add('reading');
+  markCorpusResult(key);
   refresh();
   const show=workflow.page==='corpus'&&(!focusOrigin||document.activeElement===focusOrigin);
   if(show){
-    panel.scrollIntoView?.({block:'start'});
+    $('#corpusFilters').scrollIntoView?.({block:'start'});
+    const current=corpusResultButtons().find(button=>button.dataset.key===key);
+    if(current)revealInList($('#corpusResults'),current.parentNode);
     if(focusOrigin){title.tabIndex=-1;title.focus({preventScroll:true});}
   }
   if(marks.length)pick(0,show);
   return label;
+}
+
+// Scroll the matching pane only, leaving the search controls and the other pane in place.
+function revealInList(list,item){
+  if(!list.contains?.(item))return;
+  const outer=list.getBoundingClientRect(),inner=item.getBoundingClientRect();
+  if(inner.top<outer.top||inner.bottom>outer.bottom){
+    list.scrollTop+=inner.top-outer.top-Math.max(0,(outer.height-inner.height)/2);
+  }
 }
 
 async function openCorpusDocument(key, allowThinking=true, focusOrigin=null, query=''){

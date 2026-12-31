@@ -9,6 +9,8 @@
   }
   *{box-sizing:border-box}
   #corpusPanel .session{padding:12px;margin:8px 0;background:var(--panel);border:1px solid var(--line);border-radius:8px}
+  #corpusResults .session:has(button[aria-current="true"]){border-color:var(--accent);background:var(--accent-soft);box-shadow:inset 3px 0 var(--accent)}
+  #corpusFilters{scroll-margin-top:12px}
   #corpusReader{overflow-wrap:anywhere}
   #corpusReader.reading{display:grid;grid-template-columns:minmax(230px,2fr) minmax(0,3fr);gap:16px;align-items:start}
   #corpusReader.reading #corpusResults{max-height:65vh;overflow:auto;padding:0 4px}

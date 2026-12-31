@@ -246,12 +246,12 @@
   <div class="conversion-grid">
     <div class="conversion-form">
       <h2 data-i18n="ui.convert_input">输入文件</h2>
-      <div class="convert-file">
+      <div class="convert-file" id="convertDrop">
         <strong id="convertName"></strong>
         <label class="file-button"><span class="btn" data-i18n="ui.convert_pick">选择对话文件</span>
           <input type="file" id="convertFile" accept=".json,.jsonl,.ndjson,application/json">
         </label>
-        <span class="muted">JSON · JSONL · 32 MiB</span>
+        <span class="muted" data-i18n="ui.convert_drop">或拖入 JSON / JSONL 文件，最大 32 MiB</span>
         <p class="muted" data-i18n="ui.convert_file_help">支持 ChatGPT、Claude、Grok 网页导出，OpenCode、Gemini CLI、AgentRelay 和通用消息格式。</p>
       </div>
       <label class="field" id="convertRange" hidden><span data-i18n="ui.convert_selection">导出范围</span><select class="sel" id="convertNumber"></select></label>
@@ -299,7 +299,7 @@
   <div class="bar"><button class="btn primary" id="updateCorpusQuick"><span data-i18n="ui.update_index">更新索引</span></button><button class="btn" id="extractDrafts"><span data-i18n="ui.distill_skill_drafts">提炼 Skill 草稿</span></button><button class="btn" id="cancelCorpus" disabled><span data-i18n="ui.cancel_job">取消任务</span></button></div>
   <p id="indexSummary" class="muted" aria-live="polite"></p>
   <pre id="corpusStatus" style="white-space:pre-wrap" aria-live="polite"></pre>
-  <div class="bar" style="flex-wrap:wrap">
+  <div class="bar" id="corpusFilters" style="flex-wrap:wrap">
     <input class="input" id="corpusQuery" aria-describedby="corpusKeyboardHelp" placeholder="中文单字、短词或英文全文搜索" style="width:300px" aria-label="全文关键词" data-i18n-placeholder="ui.full_text_search_a_chinese_character_a_short_phrase_or_english" data-i18n-aria-label="ui.full_text_keywords">
     <select class="sel" id="corpusSource" aria-label="搜索来源" data-i18n-aria-label="ui.search_source"><option value="" data-i18n="ui.all_sources">全部来源</option></select>
     <details class="advanced"><summary><span data-i18n="ui.project_tool_and_date_filters">项目、工具与日期筛选</span></summary>
