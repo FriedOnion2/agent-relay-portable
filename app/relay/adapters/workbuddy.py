@@ -143,20 +143,18 @@ class WorkBuddyAdapter(BaseAdapter):
                 if model and not conv.model:
                     conv.model = model
 
-                blocks: List[ir.Block] = []
                 content = rec.get("content") or (rec.get("message") or {}).get("content") or []
                 if isinstance(content, str):
                     content = [{"type": "text", "text": content}]
-                for b in content:
-                    if not isinstance(b, dict):
-                        continue
-                    bt = b.get("type")
-                    if bt in ("input_text", "output_text", "text") or (bt is None and set(b) == {"text"}):
-                        text = b.get("text") or ""
-                        if self.clean:
-                            text = strip_scaffolding(text)
-                        if text:
-                            blocks.append(ir.Block.text_block(text))
+                parts = [b["text"] for b in content if isinstance(b, dict) and b.get("text") and
+                         (b.get("type") in ("input_text", "output_text", "text") or set(b) == {"text"})]
+                # A reminder can start in one block and end in another. Strip
+                # the complete envelope before deriving the title or indexing.
+                if self.clean and any("<" in part for part in parts):
+                    parts = [strip_scaffolding("\n".join(parts))]
+                elif self.clean:
+                    parts = [part.strip() for part in parts]
+                blocks = [ir.Block.text_block(part) for part in parts if part]
 
                 if not blocks:
                     continue

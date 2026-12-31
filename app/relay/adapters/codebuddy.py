@@ -162,25 +162,43 @@ class CodeBuddyAdapter(WorkBuddyAdapter):
             if ts:
                 conv.created_at = conv.created_at or ts
                 conv.updated_at = ts
-            if role == "user":
+            statuses = (extra.get("toolStatus") or {}) if role == "tool" else {}
+            if role == "tool":
+                # IDE builds also store tool replies as a string or text
+                # blocks. Never promote that text to an assistant answer.
+                call_id = (inner.get("toolCallId") or env.get("toolCallId") or
+                           (next(iter(statuses)) if len(statuses) == 1 else ""))
+                results = [b for b in parsed if b.kind == ir.TOOL_RESULT]
+                for result in results:
+                    result.call_id = result.call_id or call_id
+                if not results:
+                    output = "\n".join(b.text for b in parsed if b.kind == ir.TEXT)
+                    if output:
+                        results.append(ir.Block.tool_result(call_id, output, bool(inner.get("isError"))))
+                parsed = results
+            elif role == "user":
                 text = "\n".join(b.text for b in parsed if b.kind == ir.TEXT)
                 cwd = re.search(r"Workspace Folder:\s*([^\r\n<]+)", text)
                 if cwd and not conv.cwd:
                     conv.cwd = cwd.group(1).strip().replace("\\", "/")
                 source_blocks = extra.get("sourceContentBlocks")
                 if source_blocks:
-                    parsed = [ir.Block.text_block(b["text"]) for b in source_blocks
-                              if isinstance(b, dict) and isinstance(b.get("text"), str)]
+                    parts = [b["text"] for b in source_blocks if isinstance(b, dict)
+                             and b.get("type", "text") in ("text", "input_text") and isinstance(b.get("text"), str)]
+                    if self.clean:
+                        parts = [strip_scaffolding("\n".join(parts))]
+                    parsed = [ir.Block.text_block(part) for part in parts if part]
                 elif self.clean:
                     query = re.search(r"<user_query>([\s\S]*?)</user_query>", text)
-                    parsed = [ir.Block.text_block(query.group(1).strip() if query else strip_scaffolding(text))]
+                    body = strip_scaffolding(query.group(1) if query else text)
+                    parsed = [ir.Block.text_block(body)] if body else []
             for block in parsed:
                 if block.kind == ir.TOOL_RESULT:
                     seen_results.add(block.call_id)
             if parsed:
                 conv.turns.append(ir.Turn(ir.ASSISTANT if role == "tool" else role or ir.SYSTEM,
                                   parsed, ts=ts, model=model, source_type="codebuddy-ide-message"))
-            for call_id, status in ((extra.get("toolStatus") or {}) if role == "tool" else {}).items():
+            for call_id, status in statuses.items():
                 if call_id not in seen_results and "result" in status:
                     seen_results.add(call_id)
                     conv.turns.append(ir.Turn(ir.ASSISTANT, [ir.Block.tool_result(call_id,

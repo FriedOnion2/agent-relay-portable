@@ -48,14 +48,13 @@ def _titles(rows):
     return next((latest[k][1] for k in TITLES if k in latest), '')
 
 
-def _branch(rows, last_marker, separator_id):
+def _branch(rows, first_change, last_change, separator_id):
     """Do not collapse ordinary transcripts: call and assistant IDs may be shared."""
     items = [(i, row) for i, row in enumerate(rows) if row.get('type') in ITEMS]
-    if last_marker is None and not any((r.get('providerData') or {}).get('contentFilterNotice') is True
-                                       for _, r in items):
+    if last_change is None:
         return [r for _, r in items]
-    if last_marker is not None and (not items or items[-1][0] < last_marker):
-        head = rows[last_marker].get('parentId')
+    if not items or items[-1][0] < last_change:
+        head = rows[last_change].get('parentId')
     else:
         head = items[-1][1].get('id')
         if not head:
@@ -69,10 +68,7 @@ def _branch(rows, last_marker, separator_id):
             lookup.setdefault(identity, []).append((index, row))
     # Older Relay exports are strictly linear before the first rewind.
     # A missing parent in a mixed tree is not evidence of adjacency.
-    if head and last_marker is not None and items and items[-1][0] < last_marker:
-        if (all('parentId' not in r for _, r in items) and not any(r.get('type') == MARKER for r in rows[:last_marker])
-                and isinstance(head, str) and len(lookup.get(head, ())) == 1 and lookup[head][0][0] < last_marker):
-            return [r for i, r in items if i <= lookup[head][0][0]]
+    legacy = all('parentId' not in r for i, r in items if i < first_change)
     selected = []
     end = len(rows)
     while head is not None and head != separator_id:
@@ -82,6 +78,9 @@ def _branch(rows, last_marker, separator_id):
         if index >= end:
             raise ValueError(text('err.codebuddy_branch'))
         if entry.get('type') in ITEMS:
+            if legacy and index < first_change:
+                selected.extend(r for i, r in reversed(items) if i <= index)
+                break
             selected.append(entry)
         head, end = entry.get('parentId'), index
     selected.reverse()
@@ -92,8 +91,14 @@ def replay(records):
     """Read metadata separately. A clear marker resets the visible title and history."""
     cut = next((i for i in reversed(range(len(records))) if _separator(records[i])), None)
     rows = records[cut + 1:] if cut is not None else records
-    marker = next((i for i in reversed(range(len(rows))) if rows[i].get('type') == MARKER), None)
-    selected = _branch(rows, marker, records[cut].get('id') if cut is not None else None)
+    first = marker = None
+    for index, row in enumerate(rows):
+        if row.get('type') == MARKER or (row.get('type') in ITEMS and
+                (row.get('providerData') or {}).get('contentFilterNotice') is True):
+            if first is None:
+                first = index
+            marker = index
+    selected = _branch(rows, first, marker, records[cut].get('id') if cut is not None else None)
     visible = [r for r in selected if role(r) not in ('user-context', 'current-context', 'additional-data')]
     metadata = [r for r in rows if r.get('type') == 'session-meta']
     cleared = (marker is not None or cut is not None) and not visible
@@ -102,6 +107,8 @@ def replay(records):
         # An automatically generated title for a discarded root can disclose
         # text that is no longer in the active branch.
         title_rows = [r for r in rows[:marker] if r.get('type') == 'custom-title'] + rows[marker + 1:]
+        metadata = [dict(r, meta={k: v for k, v in (r.get('meta') or {}).items()
+                                  if k != 'codebuddy.ai/sessionTitle'}) for r in metadata]
     return metadata + visible, _titles(title_rows) if not cleared else '', cleared
 
 

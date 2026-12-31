@@ -50,6 +50,7 @@ _STRIP_TAGS = (
     "system-reminder-data",
     "app-context",
     "environment_context",
+    "image_local_path",
 )
 
 _TAG_RE = re.compile(

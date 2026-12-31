@@ -87,6 +87,62 @@ class CodeBuddyReplayTests(unittest.TestCase):
         rows += [message('g', None, 'new root')]
         self.assertEqual([t.text() for t in self.read(rows).turns], ['new root'])
 
+    def test_legacy_linear_prefix_survives_resends_and_repeated_forks(self):
+        prefix = [{k: v for k, v in row.items() if k != 'parentId'} for row in self.origin]
+        marker = dict(type='resend-fork-notice', id='n', parentId='b')
+        for cls in (WorkBuddyAdapter, WorkBuddyAIAdapter, CodeBuddyAdapter):
+            self.source = cls(str(self.home))
+            for parent in ('b', 'n'):
+                with self.subTest(cls=cls, parent=parent):
+                    rows = prefix + [marker, message('e', parent, 'edited')]
+                    self.assertEqual([t.text() for t in self.read(rows).turns], ['first', 'second', 'edited'])
+                    rows.append(dict(type='resend-fork-notice', id='again', parentId='b'))
+                    self.assertEqual([t.text() for t in self.read(rows).turns], ['first', 'second'])
+            # Once a journal has real parent links, an unlinked item starts a new root.
+            mixed = prefix[:1] + [self.origin[1], prefix[2], dict(marker, parentId='c')]
+            self.assertEqual([t.text() for t in self.read(mixed).turns], ['discarded'])
+
+    def test_filtered_branch_and_split_context_are_excluded_from_titles_and_exports(self):
+        title = dict(type='ai-title', aiTitle='SECRET')
+        notice = message('filtered', 'b', 'notice', 'assistant', contentFilterNotice=True)
+        split = dict(type='message', role='user', content=[
+            dict(type='text', text='<system-reminder>SECRET'),
+            dict(type='text', text='</system-reminder><user_query>public</user_query>')])
+        image = message('image', None, '<image_local_path>C:/SECRET/path.png</image_local_path>')
+        for cls in (WorkBuddyAdapter, WorkBuddyAIAdapter, CodeBuddyAdapter):
+            self.source = cls(str(self.home))
+            for rows, expected in [
+                (self.origin + [title, notice], 'first'),
+                (self.origin + [dict(type='session-meta', meta={'codebuddy.ai/sessionTitle': [title]}), notice], 'first'),
+                ([image, split], 'public'),
+            ]:
+                with self.subTest(cls=cls, expected=expected):
+                    conv = self.read(rows)
+                    self.assertEqual(conv.title, expected)
+                    self.assertNotIn('SECRET', str(conv.to_dict()))
+                    for target in conversion.SESSION_TARGETS:
+                        self.assertNotIn('SECRET', conversion.render([conv], target))
+
+    def test_ide_tool_role_never_becomes_assistant_text_or_duplicates_a_status(self):
+        session = self.home / 'history' / 'workspace' / 'session'
+        messages = session / 'messages'
+        messages.mkdir(parents=True)
+        (session / 'index.json').write_text('{"messages":[{"id":"q"},{"id":"t"}]}', encoding='utf8')
+        (messages / 'q.json').write_text('{"role":"user","message":{"content":"visible"}}', encoding='utf8')
+        for content in ('SECRET', [{'type': 'text', 'text': 'SECRET'}],
+                        [{'type': 'tool-result', 'toolCallId': 'x', 'content': 'SECRET'}]):
+            for extra in ({}, {'toolStatus': {'x': {'result': 'SECRET'}}}):
+                with self.subTest(content=content, extra=extra):
+                    row = {'role': 'tool', 'message': {'content': content, 'toolCallId': 'x'}, 'extra': extra}
+                    (messages / 't.json').write_text(json.dumps(row), encoding='utf8')
+                    conv = self.source.read(next(self.source.discover()).id)
+                    self.assertEqual(conv.stats()['tool_result'], 1)
+                    self.assertEqual(conv.turns[-1].blocks[0].call_id, 'x')
+                    self.assertEqual(conv.turns[-1].blocks[0].output, 'SECRET')
+                    self.assertEqual(conversion.render([conv], 'markdown').count('SECRET'), 1)
+                    for target in conversion.SESSION_TARGETS:
+                        self.assertNotIn('SECRET', conversion.render([conv], target))
+
     def test_clear_and_content_filter_never_resurrect_old_turns(self):
         for row in [message('s', 'd', 'divider', 'system', isSessionSeparator=True),
                     message('clear-id', 'd', 'divider', 'system'),
