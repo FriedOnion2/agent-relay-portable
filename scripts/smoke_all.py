@@ -18,6 +18,7 @@ CLIENTS = [
     ('Codex', 'smoke_codex_resume.py'),
     ('DSH', 'smoke_dsh_native.py'),
     ('Grok Build', 'smoke_grok_export.py'),
+    ('Gemini CLI core', 'smoke_gemini_recording.py'),
     ('OpenCode 2', 'smoke_opencode_session.py'),
     ('Claude Agent SDK', 'smoke_claude_sdk.py'),
     ('Claude Code', '使用 SDK 验证本地记录；未验证登录后的交互续聊'),

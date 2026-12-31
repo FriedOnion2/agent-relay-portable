@@ -36,7 +36,7 @@ def main():
             return result.stdout.strip()
 
         version = run('--version')
-        if not version.removeprefix('opencode ').lstrip('v').startswith('2.'):
+        if not version.split()[-1].lstrip('v').startswith('2.'):
             print('skip: requires OpenCode 2')
             return 77
         sample = {'messages': [{'role': 'user', 'content': '检查 Atlas'},
