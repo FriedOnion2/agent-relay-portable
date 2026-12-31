@@ -19,6 +19,20 @@ from relay.adapters.workbuddy import WorkBuddyAdapter
 from relay.adapters.workbuddy_ai import WorkBuddyAIAdapter
 
 
+def fixture_environment(profile, *, launcher=False):
+    """Keep host storage, account overrides and launcher caches out of package tests."""
+    profile.mkdir(parents=True, exist_ok=True)
+    env = {key: value for key, value in os.environ.items()
+           if not key.upper().startswith('RELAY_') and not key.upper().endswith('_HOME')
+           and key.upper() != 'CLAUDE_CONFIG_DIR'}
+    for key in ('USERPROFILE', 'HOME', 'APPDATA', 'LOCALAPPDATA', 'XDG_CONFIG_HOME', 'XDG_CACHE_HOME',
+                'XDG_STATE_HOME', 'XDG_DATA_HOME'):
+        env[key] = str(profile)
+    if not launcher:
+        env['PATH'] = ''  # The frozen program cannot rely on Python or Node from the host.
+    return env
+
+
 def smoke(binary):
     binary = Path(binary).resolve()
     with tempfile.TemporaryDirectory(prefix='AgentRelay release 中文 ') as folder:
@@ -27,9 +41,8 @@ def smoke(binary):
         for home in homes.values():
             Path(home).mkdir()
         (root / 'config.json').write_text(json.dumps({'agent_homes': homes, 'open_browser': False}), encoding='utf-8')
-        env = dict(os.environ, RELAY_PORTABLE_ROOT=str(root))
-        # Runtime must not depend on Python/Node found on PATH.
-        env['PATH'] = ''
+        env = fixture_environment(root / 'profile')
+        env['RELAY_PORTABLE_ROOT'] = str(root)
         source = WorkBuddyAdapter(home=homes['workbuddy'])
         conversation = ir.Conversation(source='fixture', title='Release 打包测试', cwd=str(root), turns=[
             ir.Turn(ir.USER, [ir.Block.text_block('portable fixture')]),
@@ -351,12 +364,7 @@ def smoke_relocation(binary):
             ir.Turn(ir.USER, [ir.Block.text_block('portable relocation marker')]),
             ir.Turn(ir.ASSISTANT, [ir.Block.text_block('ready')])])
         WorkBuddyAdapter(home=str(root / homes['workbuddy'])).write(conversation, session_id='relocation')
-        env = dict(os.environ)
-        # Exercise native default placement with no developer interpreter,
-        # inherited storage/log override or current-directory dependency.
-        for name in ('RELAY_PORTABLE_ROOT', 'RELAY_STORAGE_HOME', 'RELAY_LOG_HOME'):
-            env.pop(name, None)
-        env['PATH'] = ''
+        env = fixture_environment(parent / 'profile')
 
         def run(*args):
             result = subprocess.run([str(root / relative_binary), *args], cwd=parent, env=env,
