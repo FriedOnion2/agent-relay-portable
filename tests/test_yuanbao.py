@@ -217,8 +217,13 @@ class YuanbaoTests(unittest.TestCase):
     def test_cached_list_still_rejects_links_and_details_detect_new_corruption(self):
         shutil.copyfile(self.source, self.home / 'batch.json')
         rows = list(self.adapter.discover())
-        with patch.object(archive, 'is_link', return_value=True):
+        # Enumeration filters links before opening them. Simulate a file
+        # replaced by a link after enumeration and before the cache lookup.
+        with patch.object(self.adapter, '_files', return_value=[str(self.home / 'batch.json')]), \
+                patch.object(archive, 'is_link', return_value=True):
             self.assertFalse(next(self.adapter.discover()).readable)
+        with patch.object(archive, 'is_link', return_value=True):
+            self.assertEqual(list(self.adapter.discover()), [])
         (self.home / 'batch.json').write_text('{broken', encoding='utf-8')
         with self.assertRaises(ValueError):
             self.adapter.read(rows[0].id)

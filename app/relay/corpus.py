@@ -76,6 +76,8 @@ def _dependencies(adapter, row):
         paths.extend(Path(row.path).parent / 'messages' / (validate_session_id(r['id']) + '.json') for r in refs)
         paths.append(Path(row.path).parent.parent / 'index.json')
     stamp = _stamp(paths)
+    if getattr(row, 'dependency_digest', ''):
+        stamp = digest([stamp, row.dependency_digest])
     # A file need not change when a reader learns to discard stale history.
     # Rebuild only the affected clients' old cache entries on the next update.
     if native.name in ('codex', 'claude', 'claude_sdk', 'gemini', 'codebuddy'):

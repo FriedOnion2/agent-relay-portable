@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import datetime
+import hashlib
 import os
 import re
 import uuid
@@ -120,6 +121,7 @@ class History:
         self.lookup = lookup
         self.limit = self.remaining = limit
         self.dependencies = []
+        self.parent_digest = hashlib.sha256()
         self.seen = set()
         self.has_parent = self.has_hidden_prefix = self.external_images = False
         self.start = 0
@@ -130,12 +132,12 @@ class History:
         size = os.path.getsize(path)
         compressed = path.endswith('.zst')
         offset = bookmark[2] if bookmark else None
-        if (offset and offset > self.remaining) or ((compressed or not bookmark) and size > self.limit):
+        if (offset and offset > self.remaining) or (not bookmark and size > self.limit):
             raise ValueError(text('err.codex_too_large'))
         with open(path, 'rb') as stream:
             def lines():
                 if compressed:
-                    yield from _zstd_lines(stream, self.limit)
+                    yield from _zstd_lines(stream, self.remaining, prefix_bytes=offset)
                     return
                 while True:
                     line = stream.readline(self.remaining + 1)
@@ -152,6 +154,10 @@ class History:
                     used += len(line)
                     if offset and (used > offset or not line.endswith(b'\n')):
                         raise invalid()
+                    if offset:
+                        # st_ctime is creation time on Windows. Catch same-size
+                        # parent edits even if a sync tool preserves mtime.
+                        self.parent_digest.update(line)
                     yield line
                     if offset and used == offset:
                         return  # Do not inspect later, unrelated parent records.
@@ -177,6 +183,11 @@ class History:
             self.seen.add(ids[1])
         with closing(self._physical(path, bookmark)) as physical:
             first = next(physical, None)
+            # Older streamed exports can start with empty event envelopes.
+            # No history, visibility or ordinal information is discarded here.
+            while (first and not bookmark and first.get('type') == 'event_msg'
+                   and first.get('payload') == {} and 'ordinal' not in first):
+                first = next(physical, None)
             if not first or first.get('type') != 'session_meta':
                 if bookmark:
                     raise invalid()
@@ -192,7 +203,7 @@ class History:
                 raise invalid()
             base = _position(meta['history_base']) if meta.get('history_base') is not None else None
             start = meta.get('subagent_history_start_ordinal')
-            strict = bool(bookmark or base or start is not None)
+            strict = bool(bookmark or base or start is not None or meta.get('history_mode') == 'paginated')
             ordinal = base[1] if base else 0
             if strict:
                 if (meta.get('history_mode') != 'paginated' or type(first.get('ordinal')) is not int
@@ -219,11 +230,27 @@ class History:
             def segment():
                 nonlocal ordinal
                 for row in physical:
-                    ordinal += 1
                     if row.get('type') == 'session_meta':
                         raise invalid()
-                    if strict and (type(row.get('ordinal')) is not int or row['ordinal'] != ordinal):
-                        raise invalid()
+                    if strict:
+                        # Codex's paginated projection skips missing, repeated
+                        # and regressing ordinals, but accepts forward gaps.
+                        current = row.get('ordinal')
+                        if current is None:
+                            # Standalone imports may be followed by unnumbered
+                            # legacy rollback events. Ignoring one would expose
+                            # deleted turns. A shared prefix requires a position.
+                            if (row.get('type') == 'event_msg'
+                                    and (row.get('payload') or {}).get('type') == 'thread_rolled_back'):
+                                if bookmark or base or start is not None:
+                                    raise invalid()
+                                yield dict(row, ordinal=ordinal)
+                            continue
+                        if type(current) is int and 0 <= current <= ordinal:
+                            continue
+                        if type(current) is not int or not 0 <= current < 2**64 - 1:
+                            raise invalid()
+                        ordinal = current
                     if bookmark and ordinal >= bookmark[1]:
                         raise invalid()
                     yield row

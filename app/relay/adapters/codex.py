@@ -358,6 +358,7 @@ class CodexAdapter(BaseAdapter):
             cwd=cwd.replace("\\", "/"), model=model,
             created_ms=created_ms, updated_ms=updated_ms or st["updated_ms"],
             size=st["size"], turns=replay.count, path=path, dependencies=tuple(history.dependencies),
+            dependency_digest=history.parent_digest.hexdigest() if history.dependencies else "",
         )
 
     # ---------------- 读取 ----------------
@@ -412,6 +413,9 @@ class CodexAdapter(BaseAdapter):
             names = self._name_index()
         conv = ir.Conversation(source=self.name, path=path,
                                truncated=os.path.getsize(path) > MAX_SCAN_BYTES)
+        if conv.truncated:
+            # A partial replay could include content later removed by a rollback.
+            return conv
         replay = _Replay(conv)
         history = History(lookup or RolloutLookup(self), MAX_SCAN_BYTES)
         for rec in history.records(path):

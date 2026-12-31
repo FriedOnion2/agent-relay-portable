@@ -153,6 +153,55 @@ class PaginatedHistoryTests(unittest.TestCase):
         self.parent.write_bytes(self.prefix.replace(b'shared', b'edited'))
         self.assertEqual(self.source.read(CHILD).turns[0].text(), 'edited 中文')
 
+    def test_compressed_parent_does_not_charge_the_unrelated_tail(self):
+        try:
+            import zstandard
+        except ImportError:
+            self.skipTest('optional zstandard')
+        packed = Path(str(self.parent) + '.zst')
+        self.parent.unlink()
+        budget = self.child.stat().st_size + len(self.prefix)
+        for tail in (encode(message(2, 'z' * 5000)), os.urandom(8192)):
+            packed.write_bytes(zstandard.ZstdCompressor().compress(self.prefix + tail))
+            with patch('relay.adapters.codex.MAX_SCAN_BYTES', budget):
+                self.assertEqual(self.source.read(CHILD).turns[0].text(), 'shared 中文')
+            with patch('relay.adapters.codex.MAX_SCAN_BYTES', budget - 1), self.assertRaises(ValueError):
+                self.source.read(CHILD)
+
+    def test_paginated_projection_skips_invalid_positions_and_allows_forward_gaps(self):
+        self.child.write_bytes(encode(meta(CHILD), message(1, 'first'), message(1, 'repeated'),
+                                      message(None, 'missing'), message(0, 'reversed'), message(4, 'last')))
+        self.assertEqual([t.text() for t in self.source.read(CHILD).turns], ['first', 'last'])
+        self.child.write_bytes(encode(meta(CHILD, subagent_history_start_ordinal=3),
+                                      message(1, 'hidden'), message(3, 'shown')))
+        self.assertEqual([t.text() for t in self.source.read(CHILD).turns], ['shown'])
+
+    def test_unpositioned_rollback_must_not_expose_parent_history(self):
+        rollback = dict(type='event_msg', payload={'type': 'thread_rolled_back', 'num_turns': 1})
+        self.child.write_bytes(self.child_prefix + encode(rollback))
+        with self.assertRaises(ValueError):
+            self.source.read(CHILD)
+
+    def test_parent_body_change_with_same_timestamp_refreshes_the_index(self):
+        prefix = self.prefix + encode(message(2, 'alphaold'))
+        self.parent.write_bytes(prefix)
+        self.child.write_bytes(encode(meta(CHILD, 3, history_base=position(PARENT, 3, prefix)),
+                                      message(4, 'child')))
+        index = corpus.Corpus(self.home / 'index')
+        with patch.dict(os.environ, {'RELAY_CODEX_HOME': str(self.home)}):
+            self.assertEqual(index.update(sources=['codex'], packages=False)['indexed'], 1)
+            before = next(self.source.discover())
+            original = self.parent.stat()
+            self.parent.write_bytes(prefix.replace(b'alphaold', b'betaneww'))
+            os.utime(self.parent, ns=(original.st_atime_ns, original.st_mtime_ns))
+            after = next(self.source.discover())
+            self.assertEqual(before.title, after.title)
+            self.assertNotEqual(before.dependency_digest, after.dependency_digest)
+            self.assertNotIn('dependency_digest', after.to_dict())
+            self.assertEqual(index.update(sources=['codex'], packages=False)['indexed'], 1)
+            self.assertFalse(index.search('alphaold')['results'])
+            self.assertTrue(index.search('betaneww')['results'])
+
 
 if __name__ == '__main__':
     unittest.main()

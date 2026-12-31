@@ -223,8 +223,8 @@ def validate_session_id(sid: str) -> str:
     return sid
 
 
-def _zstd_lines(stream, limit):
-    """Yield complete lines from one frame and reject trailing or missing bytes."""
+def _zstd_lines(stream, limit, *, prefix_bytes=None):
+    """Read a full frame or only a fork's exact decoded prefix, ignoring its tail."""
     try:
         import zstandard as zstd
     except ImportError:
@@ -239,10 +239,12 @@ def _zstd_lines(stream, limit):
             if decoder.eof:
                 raise ValueError(message_text('err.codex_zstd_invalid'))
             data = decoder.decompress(chunk)
+            if prefix_bytes is not None:
+                data = data[:prefix_bytes - total]
             total += len(data)
             if total > limit:
                 raise ValueError(message_text('err.codex_too_large'))
-            if decoder.unused_data:
+            if decoder.unused_data and total != prefix_bytes:
                 raise ValueError(message_text('err.codex_zstd_invalid'))
             start = 0
             while (end := data.find(b'\n', start)) >= 0:
@@ -251,6 +253,10 @@ def _zstd_lines(stream, limit):
                 pending.clear()
                 start = end + 1
             pending.extend(data[start:])
+            if total == prefix_bytes:
+                break
+        if prefix_bytes is not None and total == prefix_bytes and not pending:
+            return
         if not decoder.eof or not total or pending:
             raise ValueError(message_text('err.codex_zstd_invalid'))
     except zstd.ZstdError as exc:
