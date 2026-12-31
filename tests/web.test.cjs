@@ -1723,7 +1723,7 @@ test('only the displayed search result stays current, including after stale requ
 });
 
 function conversionFixture(fields={}){
-  return {ok:true,token:'original',count:1,skipped:1,included:[2],
+  return {ok:true,token:'original',count:1,skipped:1,included:[2],redacted:true,
     items:[{title:'Empty',source:'chatgpt-export',turns:0},{title:'Atlas',source:'opencode',turns:2}],
     stats:{turns:2,tool_call:1,tool_result:1,thinking:0},omitted:{thinking:1,image:2},...fields};
 }
@@ -1770,13 +1770,14 @@ test('conversion previews the exported conversation, preserves selection and bin
   assert.match(t.requests[0].url,/^\/api\/convert-file\?target=markdown&lang=zh&redact=1&thinking=0$/);
   assert.equal(t.el('#convertDownload').disabled,true);
   t.response(0,conversionFixture());await opening;
-  assert.equal(t.el('#convertReport').children[1].textContent,'opencode · Atlas');
-  assert.match(t.el('#convertReport').children[2].textContent,/跳过 1/);
+  assert.equal(t.el('#convertReport').children[1].textContent,'OpenCode → Markdown · 已启用密钥脱敏');
+  assert.equal(t.el('#convertReport').children[2].textContent,'Atlas');
+  assert.match(t.el('#convertReport').children[3].textContent,/跳过 1/);
   const translating=t.app.setLang('en');
   assert.equal(t.el('#convertDownload').disabled,true);
   assert.match(t.requests[1].url,/lang=en/);
   t.response(1,conversionFixture({token:'english'}));await translating;
-  assert.match(t.el('#convertReport').children[2].textContent,/Skipped 1/);
+  assert.match(t.el('#convertReport').children[3].textContent,/Skipped 1/);
   assert.equal(t.el('#convertRange').hidden,false);
   t.el('#convertTarget').value='gemini-session';
   const changing=t.el('#convertTarget').onchange();
@@ -1784,6 +1785,7 @@ test('conversion previews the exported conversation, preserves selection and bin
   assert.equal(t.el('#convertThinking').disabled,true);
   assert.equal(t.el('#convertRedact').disabled,true);
   t.response(2,conversionFixture({token:'gemini',skipped:0}));await changing;
+  assert.equal(t.el('#convertReport').children[1].textContent,'OpenCode → Gemini CLI · Secret redaction on');
   assert.equal(t.el('#convertNumber').children.length,2);
   assert.equal(t.el('#convertNumber').value,'2');
   t.el('#convertTarget').value='messages-jsonl';
@@ -1794,7 +1796,8 @@ test('conversion previews the exported conversation, preserves selection and bin
   t.el('#convertThinking').checked=true;t.el('#convertRedact').checked=false;
   const updated=t.el('#convertThinking').onchange();
   assert.match(t.requests[4].url,/redact=0&thinking=1&number=2$/);
-  t.response(4,conversionFixture({token:'checked',skipped:0}));await updated;
+  t.response(4,conversionFixture({token:'checked',skipped:0,redacted:false}));await updated;
+  assert.equal(t.el('#convertReport').children[1].textContent,'OpenCode → Messages JSONL · Secret redaction off');
   const download=t.el('#convertDownload').onclick();
   assert.equal(t.requests[5].options.headers['X-Relay-Preview'],'checked');
   assert.equal(t.requests[5].options.body,file);

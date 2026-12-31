@@ -3,6 +3,9 @@ const conversionState={file:null,session:null,report:null,error:null,version:0,b
 const conversionExtensions={markdown:'md',txt:'txt','messages-json':'json','messages-jsonl':'jsonl',
   'agentrelay-json':'json','gemini-session':'json','opencode-session':'json'};
 const isSingleSession=target=>target==='gemini-session'||target==='opencode-session';
+const conversionSources=new Map(Object.entries({...AGENTS,opencode:'OpenCode',agentrelay:'AgentRelay',
+  'messages-json':'Messages','chatgpt-export':'ChatGPT','claude-export':'Claude','grok-export':'Grok'}));
+const conversionSource=row=>conversionSources.get(row.source)||row.source;
 
 function conversionRequest(){
   const c=conversionState;
@@ -26,7 +29,7 @@ function conversionRange(items){
     option.value=value;option.textContent=label;sel.appendChild(option);
   };
   if(!isSingleSession($('#convertTarget').value))add('',tr('ui.convert_all',{n:items.length}));
-  items.forEach((row,i)=>add(String(i+1),(i+1)+'. '+(row.title||tr('ui.convert_untitled'))+' · '+row.source));
+  items.forEach((row,i)=>add(String(i+1),(i+1)+'. '+(row.title||tr('ui.convert_untitled'))+' · '+conversionSource(row)));
   sel.value=before;
   $('#convertRange').hidden=items.length<2;
 }
@@ -57,8 +60,11 @@ function renderConversion(){
   const included=report.included.map(number=>report.items[number-1]);
   const item=included[0];
   line('strong',tr(report.count===1?'ui.convert_stats_one':'ui.convert_stats',{n:report.count,turns:stats.turns}));
-  line('p',report.count===1?[item.source,item.title].filter(Boolean).join(' · '):
-    [...new Set(included.map(r=>r.source))].join(' · '));
+  const origins=[...new Set(included.map(conversionSource))];
+  const input=origins.length>3?tr('ui.convert_sources',{n:origins.length}):origins.join(' / ');
+  const output=tr(`ui.convert_format_${target.replace('-','_')}`).split(' · ')[0];
+  line('p',input+' → '+output+' · '+tr(report.redacted?'ui.convert_redact_on':'ui.convert_redact_off'));
+  if(report.count===1&&item.title)line('p',item.title);
   if(report.skipped)line('p',tr('ui.convert_skipped',{n:report.skipped}));
   line('b',tr('ui.convert_kept'));
   line('p',tr('ui.convert_tools',{calls:stats.tool_call,results:stats.tool_result,thinking:stats.thinking}));
