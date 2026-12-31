@@ -53,6 +53,107 @@ def _content_to_text(items: Any) -> str:
     return ""
 
 
+_CONTEXT_MARKERS = (
+    ("# AGENTS.md instructions", "</INSTRUCTIONS>"),
+    ("<hook_prompt ", "</hook_prompt>"),
+    ("<codex_internal_context", "</codex_internal_context>"),
+    *((f"<{tag}>", f"</{tag}>") for tag in (
+        "environment_context", "skill", "user_shell_command", "turn_aborted",
+        "subagent_notification", "recommended_plugins", "goal_context")),
+)
+
+
+def _context_text(value):
+    value = value.strip()
+    if value.startswith(("Another language model started to solve this problem and produced a summary of its thinking process.",
+                         "Warning: The maximum number of unified exec processes you can keep open is",
+                         "Warning: Your account was flagged for potentially high-risk cyber activity")):
+        return True
+    if value.startswith("Warning: apply_patch was requested via ") and value.endswith(
+            "Use the apply_patch tool instead of exec_command."):
+        return True
+    if value.startswith("<external_"):
+        tag, sep, _ = value.partition(">")
+        return bool(sep and value.endswith("</" + tag[1:] + ">"))
+    return any(value.startswith(start) and value.endswith(end) for start, end in _CONTEXT_MARKERS)
+
+
+def _instruction(record, payload):
+    """Cold-resume boundary for historical thread_rolled_back events."""
+    if (record.get("metadata") or {}).get("realtime_session_end_input") is True:
+        return False
+    if payload.get("type") == "agent_message":
+        return True
+    if payload.get("type") != "message":
+        return False
+    content = payload.get("content")
+    if payload.get("role") == ir.USER:
+        if isinstance(content, str):
+            return not _context_text(content)
+        return not any(_context_text(p.get("text", "")) for p in content or []
+                       if isinstance(p, dict) and p.get("type") == "input_text")
+    # Some client versions persisted inter-agent instructions as JSON text.
+    if payload.get("role") != ir.ASSISTANT or not isinstance(content, list) or len(content) != 1:
+        return False
+    part = content[0]
+    if not isinstance(part, dict) or part.get("type") not in ("input_text", "output_text"):
+        return False
+    raw = part.get("text") or ""
+    if not raw.lstrip().startswith("{") or '"trigger_turn"' not in raw:
+        return False
+    try:
+        item = json.loads(raw)
+    except (ValueError, RecursionError):
+        return False
+    return (isinstance(item, dict) and type(item.get("trigger_turn")) is bool
+            and all(isinstance(item.get(key), str) for key in ("author", "recipient", "content")))
+
+
+class _Replay:
+    """Store small instruction checkpoints. Listing does not retain whole transcripts."""
+
+    def __init__(self, conv=None):
+        self.conv = conv
+        self.count = self.encrypted = 0
+        self.last_role = None
+        self.first_user = ""
+        self.checkpoints = []
+        self.rewound = False
+
+    def rollback(self, count):
+        if type(count) is not int or not 0 <= count <= 0xffffffff:
+            raise ValueError(message_text('err.codex_rollback'))
+        if not count or not self.checkpoints:
+            return
+        cut = max(0, len(self.checkpoints) - count)
+        self.count, self.last_role, self.first_user, self.encrypted, block_count = self.checkpoints[cut]
+        del self.checkpoints[cut:]
+        self.rewound = True
+        if self.conv is not None:
+            del self.conv.turns[self.count:]
+            if self.count:
+                del self.conv.turns[-1].blocks[block_count:]
+
+    def append(self, record, payload, role, blocks, ts):
+        if _instruction(record, payload):
+            last = len(self.conv.turns[-1].blocks) if self.conv is not None and self.count else 0
+            self.checkpoints.append((self.count, self.last_role, self.first_user, self.encrypted, last))
+        if not blocks:
+            if payload.get("type") == "reasoning" and payload.get("encrypted_content"):
+                self.encrypted += 1
+            return
+        if role == ir.USER or self.last_role != ir.ASSISTANT:
+            self.count += 1
+            if self.conv is not None:
+                self.conv.turns.append(ir.Turn(role=role, ts=iso(ts) if ts is not None else None,
+                    source_type="response_item/message" if role == ir.USER else "codex-turn"))
+        if self.conv is not None:
+            self.conv.turns[-1].blocks.extend(blocks)
+        if role == ir.USER and not self.first_user:
+            self.first_user = ir.summarize_line(blocks[0].text, 60)
+        self.last_role = role
+
+
 class CodexAdapter(BaseAdapter):
     name = "codex"
     label = "OpenAI Codex"
@@ -162,10 +263,8 @@ class CodexAdapter(BaseAdapter):
         model = ""
         created_ms = None
         updated_ms = None
-        turns = 0
-        last_role = None
-        first_user = ""
-        for rec, _trunc in read_jsonl(path, MAX_SCAN_BYTES, strict=path.endswith(".zst")):
+        replay = _Replay()
+        for rec, _trunc in read_jsonl(path, MAX_SCAN_BYTES, strict=True):
             rt = rec.get("type")
             pl = rec.get("payload") or {}
             ts = safe_ms(rec.get("timestamp"))
@@ -177,12 +276,9 @@ class CodexAdapter(BaseAdapter):
                 cwd = cwd or pl.get("cwd") or ""
             elif rt == "response_item":
                 role, blocks = self._response_blocks(pl)
-                if blocks:
-                    if role == ir.USER or last_role != ir.ASSISTANT:
-                        turns += 1
-                    last_role = role
-                    if role == ir.USER and not first_user:
-                        first_user = ir.summarize_line(blocks[0].text, 60)
+                replay.append(rec, pl, role, blocks, ts)
+            elif rt == "event_msg" and pl.get("type") == "thread_rolled_back":
+                replay.rollback(pl.get("num_turns"))
             if ts is not None:
                 created_ms = ts if created_ms is None else min(created_ms, ts)
                 updated_ms = ts if updated_ms is None else max(updated_ms, ts)
@@ -194,10 +290,10 @@ class CodexAdapter(BaseAdapter):
         if not sid:
             sid = os.path.splitext(os.path.basename(path))[0]
         return SessionInfo(
-            source=self.name, id=str(sid), title=first_user or message_text('ui.untitled_session'),
+            source=self.name, id=str(sid), title=replay.first_user or message_text('ui.untitled_session'),
             cwd=cwd.replace("\\", "/"), model=model,
             created_ms=created_ms, updated_ms=updated_ms or st["updated_ms"],
-            size=st["size"], turns=turns, path=path,
+            size=st["size"], turns=replay.count, path=path,
         )
 
     # ---------------- 读取 ----------------
@@ -252,20 +348,8 @@ class CodexAdapter(BaseAdapter):
             names = self._name_index()
         conv = ir.Conversation(source=self.name, path=path,
                                truncated=os.path.getsize(path) > MAX_SCAN_BYTES)
-        pending_assistant: Optional[ir.Turn] = None
-
-        def flush():
-            nonlocal pending_assistant
-            if pending_assistant and pending_assistant.blocks:
-                conv.turns.append(pending_assistant)
-            pending_assistant = None
-
-        def ensure_assistant(ts_ms):
-            nonlocal pending_assistant
-            if pending_assistant is None:
-                pending_assistant = ir.Turn(role=ir.ASSISTANT, ts=iso(ts_ms), source_type="codex-turn")
-
-        for rec, truncated in read_jsonl(path, MAX_SCAN_BYTES, strict=path.endswith(".zst")):
+        replay = _Replay(conv)
+        for rec, truncated in read_jsonl(path, MAX_SCAN_BYTES, strict=True):
             conv.truncated = conv.truncated or truncated
             rt = rec.get("type")
             pl = rec.get("payload") or {}
@@ -274,7 +358,7 @@ class CodexAdapter(BaseAdapter):
             if rt == "session_meta":
                 conv.id = str(pl.get("id") or pl.get("session_id") or conv.id)
                 conv.cwd = (pl.get("cwd") or "").replace("\\", "/")
-                conv.created_at = conv.created_at or iso(ts)
+                conv.created_at = conv.created_at or (iso(ts) if ts is not None else None)
                 conv.meta.update({
                     "originator": pl.get("originator"),
                     "cli_version": pl.get("cli_version"),
@@ -293,23 +377,17 @@ class CodexAdapter(BaseAdapter):
 
             elif rt == "response_item":
                 role, blocks = self._response_blocks(pl)
-                if blocks:
-                    if role == ir.USER:
-                        flush()
-                        conv.turns.append(ir.Turn(role=role, blocks=blocks, ts=iso(ts),
-                                                  source_type="response_item/message"))
-                    else:
-                        ensure_assistant(ts)
-                        pending_assistant.blocks.extend(blocks)
-                elif pl.get("type") == "reasoning" and pl.get("encrypted_content"):
-                    conv.meta["encrypted_reasoning"] = conv.meta.get("encrypted_reasoning", 0) + 1
+                replay.append(rec, pl, role, blocks, ts)
+            elif rt == "event_msg" and pl.get("type") == "thread_rolled_back":
+                replay.rollback(pl.get("num_turns"))
 
-            # event_msg / token_usage_record 与迁移无关，忽略
-
-            if ts:
+            if ts is not None:
                 conv.updated_at = iso(ts)
 
-        flush()
+        if replay.encrypted:
+            conv.meta["encrypted_reasoning"] = replay.encrypted
+        if replay.rewound and not conv.turns:
+            conv.meta["history_cleared"] = True
         if not conv.id:
             conv.id = os.path.splitext(os.path.basename(path))[0]
         if not conv.title:

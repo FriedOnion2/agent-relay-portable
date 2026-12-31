@@ -22,6 +22,77 @@ from ..paths import iso, read_jsonl, safe_ms, atomic_write, uuid7, now_ms, valid
 from .base import BaseAdapter, SessionInfo, ToolNameMap
 
 MAX_SCAN_BYTES = 32 * 1024 * 1024
+TITLE_TYPES = ("summary", "custom-title", "ai-title")
+
+
+def _visible(entry):
+    return not any(entry.get(k) for k in ("isSidechain", "isMeta", "teamName"))
+
+
+def _response_key(entry):
+    message = entry.get("message") or {}
+    mid = message.get("id") if isinstance(message, dict) else None
+    if entry.get("type") == "assistant" and isinstance(mid, str) and mid and _visible(entry):
+        return (entry.get("agentId"), mid)
+    return None
+
+
+def _call_ids(entry, kind, key):
+    msg = entry.get("message")
+    if isinstance(msg, dict):
+        for block in _iter_content(msg):
+            value = block.get(key)
+            if block.get("type") == kind and isinstance(value, str) and value:
+                yield value
+
+
+def _parallel_tools(entries, chain, visited):
+    """Attach calls from the same response when tool results fork parentUuid."""
+    anchors = {key: r["uuid"] for r in chain if (key := _response_key(r))}
+    if not anchors:
+        return chain
+    owners, siblings, results = {}, {}, {}
+    for entry in entries:
+        key = _response_key(entry)
+        if not key:
+            continue
+        calls = list(_call_ids(entry, "tool_use", "id"))
+        for cid in calls:
+            if owners.setdefault(cid, key) != key:
+                owners[cid] = None  # an ambiguous call never joins two branches
+        if key in anchors and entry["uuid"] not in visited and calls:
+            siblings.setdefault(key, []).append(entry)
+
+    answered = {cid for r in chain for cid in _call_ids(r, "tool_result", "tool_use_id")}
+    for entry in entries:
+        if (entry["uuid"] in visited or not _visible(entry) or entry.get("type") != "user"
+                or not entry.get("parentUuid")):
+            continue
+        ids = list(_call_ids(entry, "tool_result", "tool_use_id"))
+        if not ids or any(cid in answered for cid in ids):
+            continue
+        owner = owners.get(ids[0])
+        if not owner or owner not in anchors or owner[0] != entry.get("agentId"):
+            continue
+        if any(owners.get(cid) != owner for cid in ids):
+            continue
+        # A mixed message on a different branch must never resurrect its
+        # user text. Only recover the correlated tool result blocks.
+        content = [b for b in _iter_content(entry["message"]) if b.get("type") == "tool_result"
+                   and b.get("tool_use_id") in ids]
+        results.setdefault(owner, []).append(dict(entry, message=dict(entry["message"], content=content)))
+        answered.update(ids)
+
+    if not siblings and not results:
+        return chain
+    merged = []
+    for entry in chain:
+        merged.append(entry)
+        key = _response_key(entry)
+        if key and anchors[key] == entry["uuid"]:
+            for group in (siblings, results):
+                merged.extend(sorted(group.get(key, ()), key=lambda row: str(row.get("timestamp") or "")))
+    return merged
 
 
 def active_chain(records):
@@ -40,17 +111,16 @@ def active_chain(records):
         current, visited = terminal, set()
         while current and current["uuid"] not in visited:
             visited.add(current["uuid"])
-            if current.get("type") in ("user", "assistant"):
+            if current.get("type") in ("user", "assistant") and not current.get("isMeta"):
                 leaves.append(current)
                 break
             current = indexed.get(current.get("parentUuid"))
-    visible = lambda r: not any(r.get(k) for k in ("isSidechain", "isMeta", "teamName"))
-    main_leaves = [r for r in leaves if visible(r)]
+    main_leaves = [r for r in leaves if _visible(r)]
     if not main_leaves:
         # A cycle is corrupt, not an empty conversation.
-        if not leaves and any(r.get("type") in ("user", "assistant") for r in entries):
+        if not leaves and any(r.get("type") in ("user", "assistant") and _visible(r) for r in entries):
             raise ValueError(message_text('err.claude_parentuuid_chain_contains_a_cycle_cannot_determine_the_valid_session'))
-        return [r for r in records if r.get("type") in ("summary", "custom-title")], []
+        return [r for r in records if r.get("type") in TITLE_TYPES], []
     current = max(main_leaves, key=lambda r:positions[r["uuid"]])
     chain, visited = [], set()
     while current:
@@ -64,8 +134,9 @@ def active_chain(records):
             raise ValueError(message_text('err.claude_parentuuid_chain_has_missing_records_complete_migration_is_not_possible'))
         current = indexed.get(parent)
     chain.reverse()
-    result = [r for r in records if r.get("type") in ("summary", "custom-title")]
-    result.extend(r for r in chain if visible(r))
+    chain = _parallel_tools(entries, chain, visited)
+    result = [r for r in records if r.get("type") in TITLE_TYPES]
+    result.extend(r for r in chain if _visible(r))
     omitted = len(entries) - len(chain)
     notes = [message_text('msg.claude_branch_omitted', omitted=omitted)] if omitted else []
     return result, notes
@@ -173,20 +244,19 @@ class ClaudeAdapter(BaseAdapter):
         if notes:
             conv.meta["notes"] = notes
         conv.meta["read_mode"] = "active-parent-chain"
+        for field in ("customTitle", "aiTitle", "summary"):
+            conv.title = next((r[field] for r in reversed(selected) if r.get("type") in TITLE_TYPES
+                               and isinstance(r.get(field), str) and r[field].strip()), "")
+            if conv.title:
+                break
         for rec in selected:
             rt = rec.get("type")
             ts = safe_ms(rec.get("timestamp"))
             if not conv.cwd and rec.get("cwd"):
                 conv.cwd = rec["cwd"].replace("\\", "/")
-            if rt == "summary" and not conv.title:
-                conv.title = rec.get("summary") or ""
-                continue
-            if rt == "custom-title":
-                conv.title = rec.get("customTitle") or conv.title
-                continue
             if rt not in ("user", "assistant"):
                 continue
-            if any(rec.get(k) for k in ("isSidechain", "isMeta", "teamName")):
+            if not _visible(rec):
                 continue
 
             msg = rec.get("message") or {}
@@ -245,7 +315,7 @@ class ClaudeAdapter(BaseAdapter):
                 if grouped and grouped[-1].role == block_role:
                     grouped[-1].blocks.append(block)
                 else:
-                    grouped.append(ir.Turn(role=block_role, blocks=[block], ts=iso(ts),
+                    grouped.append(ir.Turn(role=block_role, blocks=[block], ts=iso(ts) if ts is not None else None,
                                            model=model, source_type=rt,
                                            meta={k:rec[k] for k in ("uuid", "parentUuid", "isCompactSummary") if k in rec}))
             conv.turns.extend(grouped)

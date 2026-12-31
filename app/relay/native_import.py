@@ -25,7 +25,7 @@ from pathlib import Path, PureWindowsPath
 from types import SimpleNamespace
 
 from .adapters.base import _norm_cwd
-from .adapters.workbuddy import WorkBuddyAdapter
+from .adapters.codebuddy import _CodeBuddyCliWriter
 from .adapters.dsh import read_records
 from .paths import read_jsonl, atomic_write, ensure_directory, validate_session_id
 from . import oplog
@@ -57,7 +57,7 @@ def _jsonl(path):
     if not raw.endswith(b"\n"):
         raise ValueError(message_text('err.native_session_last_line_is_incomplete_close_the_source_app_and_retry'))
     try:
-        rows = [json.loads(line) for line in raw.decode("utf-8-sig").splitlines() if line.strip()]
+        rows = [json.loads(line) for line in raw.decode("utf-8-sig").split("\n") if line.strip()]
     except (ValueError, UnicodeError) as exc:
         raise ValueError(message_text('err.native_session_contains_corrupt_records_migration_stopped')) from exc
     if not rows or any(not isinstance(row, dict) for row in rows):
@@ -154,7 +154,7 @@ def _metadata(row, old_cwd, cwd, sid, old_id):
     for key in ("cwd", "workingDirectory", "projectPath", "workspaceRoot"):
         if key in row:
             row[key] = _map_path(row[key], old_cwd, cwd)
-    for key in ("workspace_roots", "writable_roots"):
+    for key in ("workspace_roots", "runtime_workspace_roots", "writable_roots"):
         if isinstance(row.get(key), list):
             row[key] = [_map_path(value, old_cwd, cwd) for value in row[key]]
     for key in ("sessionId", "session_id"):
@@ -183,7 +183,7 @@ def _native_jsonl(source, target, conv, cwd, requested_id):
         if canonical != requested_id.lower():
             raise ValueError(message_text('err.new_claude_sdk_codex_session_ids_must_be_uuids_use_generate_new_id_in_the_web_interface'))
     if native == "codebuddy":
-        writer = WorkBuddyAdapter(home=target.root)
+        writer = _CodeBuddyCliWriter(home=target.root)
         path = Path(writer.home) / writer.project_dir_for(cwd) / (sid + ".jsonl")
         # CodeBuddy exposes path-prefixed IDs, so check native file basenames.
         if any(Path(row.path).stem == sid for row in target.discover() if row.id.startswith("cli:")):
@@ -214,6 +214,13 @@ def _native_jsonl(source, target, conv, cwd, requested_id):
                 payload["cwd"] = cwd
                 if isinstance(payload.get("sandbox_policy"), dict):
                     _metadata(payload["sandbox_policy"], conv.cwd, cwd, sid, old_id)
+        elif native == "codex" and row.get("type") == "event_msg":
+            event = row.get("payload")
+            # Only rewrite references to the very thread we are copying.
+            # Fork ancestry and tool arguments can refer to other threads.
+            if (isinstance(event, dict) and event.get("type") in ("item_started", "item_completed")
+                    and event.get("thread_id") == old_id):
+                event["thread_id"] = sid
         elif native in ("claude", "claude_sdk", "workbuddy", "workbuddy_ai", "codebuddy") and "cwd" in row:
             # A record may describe an old working directory; only map matching
             # roots, retaining the history of directory changes.

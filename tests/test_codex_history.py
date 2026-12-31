@@ -26,6 +26,56 @@ def conversation():
 
 
 class CodexHistoryTests(unittest.TestCase):
+    def _replay(self, *rows):
+        with tempfile.TemporaryDirectory() as root:
+            adapter = CodexAdapter(home=root)
+            directory = Path(adapter.home)
+            directory.mkdir()
+            path = directory / 'rollout-replay.jsonl'
+            data = [{'type': 'session_meta', 'payload': {'id': 'replay'}}]
+            for row in rows:
+                if isinstance(row, str):
+                    row = {'type': 'message', 'role': 'user', 'content': [{'type': 'input_text', 'text': row}]}
+                if isinstance(row, int):
+                    row = {'payload': {'type': 'thread_rolled_back', 'num_turns': row}, 'type': 'event_msg'}
+                data.append(row if 'payload' in row else {'type': 'response_item', 'payload': row})
+            path.write_text('\n'.join(map(json.dumps, data)), encoding='utf-8')
+            listed = next(iter(adapter.discover()))
+            conv = adapter._parse(str(path))
+            self.assertEqual(listed.turns, len(conv.turns))
+            if conv.title:
+                self.assertEqual(listed.title, conv.title)
+            return conv
+
+    def test_rollbacks_remove_logical_turns_with_tools_and_not_future_messages(self):
+        answer = {'type': 'message', 'role': 'assistant', 'content': 'answer'}
+        doc = self._replay(2, 'first', answer, 'gone', {'type': 'function_call', 'name': 'shell', 'call_id': 'a'},
+                           {'type': 'function_call_output', 'call_id': 'a', 'output': 'discarded'},
+                           {'type': 'event_msg', 'payload': {'type': 'user_message', 'message': 'duplicate'}},
+                           {'type': 'reasoning', 'encrypted_content': 'opaque'}, 1, 'again', 0, answer)
+        self.assertEqual([t.text() for t in doc.turns], ['first', 'answer', 'again', 'answer'])
+        self.assertNotIn('encrypted_reasoning', doc.meta)
+        self.assertEqual(self._replay('gone', answer, 50, 'fresh').title, 'fresh')
+        self.assertTrue(self._replay('gone', 1).meta['history_cleared'])
+        self.assertEqual([t.text() for t in self._replay(answer, 'gone', 99).turns], ['answer'])
+        for invalid in (-1, True, 2**32):
+            with self.assertRaises(ValueError):
+                self._replay('gone', invalid)
+
+    def test_context_updates_do_not_consume_a_rollback_and_inter_agent_messages_do(self):
+        realtime = {'type': 'response_item', 'metadata': {'realtime_session_end_input': True},
+                    'payload': {'type': 'message', 'role': 'user', 'content': 'saved audio'}}
+        doc = self._replay('keep', 'remove', '<environment_context>ignored</environment_context>',
+                           '<skill>context</skill>', '<external_ref>hint</external_ref>',
+                           '# AGENTS.md instructions\n<INSTRUCTIONS>local</INSTRUCTIONS>', realtime, 1)
+        self.assertEqual([t.text() for t in doc.turns], ['keep'])
+        earlier = {'type': 'message', 'role': 'assistant', 'content': 'keep answer'}
+        inter = {'author': '/sender', 'recipient': '/target', 'content': 'new request', 'trigger_turn': True}
+        for item in [dict(inter, type='agent_message'), {'type': 'message', 'role': 'assistant',
+                     'content': [{'type': 'output_text', 'text': json.dumps(inter)}]}]:
+            doc = self._replay('keep', earlier, item, earlier, 1)
+            self.assertEqual([t.text() for t in doc.turns], ['keep', 'keep answer'])
+
     def test_title_index_reuses_unchanged_bytes_and_reads_same_size_renames(self):
         with tempfile.TemporaryDirectory() as root:
             adapter = CodexAdapter(home=root)
@@ -49,6 +99,19 @@ class CodexHistoryTests(unittest.TestCase):
                 self.assertEqual(parse.call_count, 2)
                 index.unlink()
                 self.assertNotEqual(next(iter(adapter.discover())).title, 'After!')
+
+    def test_partial_rollback_record_blocks_export_until_the_client_finishes_writing(self):
+        with tempfile.TemporaryDirectory() as root:
+            adapter = CodexAdapter(home=root)
+            path = Path(adapter.write(conversation(), session_id='unfinished'))
+            with path.open('a', encoding='utf-8') as log:
+                log.write('{"type":"event_msg","payload":{"type":"thread_rolled_back","num_turns":')
+            self.assertFalse(next(iter(adapter.discover())).readable)
+            with self.assertRaises(ValueError):
+                adapter.read('unfinished')
+            with path.open('a', encoding='utf-8') as log:
+                log.write('1}}\n')
+            self.assertEqual(adapter.read('unfinished').turns, [])
 
     def test_oversized_title_index_still_reads_last_title(self):
         with tempfile.TemporaryDirectory() as root:

@@ -86,7 +86,7 @@ def read_records(path):
             raise ValueError(message_text('err.dsh_compressed_file_is_corrupt_or_its_window_is_too_large')) from exc
         raw = bytes(decoded)
     try:
-        records = [json.loads(line) for line in raw.decode("utf-8-sig").splitlines() if line.strip()]
+        records = [json.loads(line) for line in raw.decode("utf-8-sig").split("\n") if line.strip()]
     except (ValueError, UnicodeError) as exc:
         raise ValueError(message_text('err.dsh_log_is_corrupt_or_its_last_line_is_incomplete')) from exc
     if not records or any(not isinstance(r, dict) for r in records):

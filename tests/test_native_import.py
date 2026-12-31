@@ -100,6 +100,9 @@ class NativeImportTests(unittest.TestCase):
             if record["type"] in ("session_meta", "turn_context"):
                 record["payload"]["cwd"] = old
                 record["payload"]["vendor-native"] = {"opaque": "keep"}
+            if record["type"] == "session_meta":
+                record["payload"].update(runtime_workspace_roots=[old, old + "\\source"],
+                                         parent_thread_id="parent", history_base={"thread_id": "parent"})
             if record["type"] == "turn_context":
                 record["payload"]["workspace_roots"] = [old]
                 record["payload"]["sandbox_policy"]["writable_roots"] = [old + "\\sub"]
@@ -112,6 +115,13 @@ class NativeImportTests(unittest.TestCase):
         imported = native_import._jsonl(result["to"]["path"])
         context = next(r["payload"] for r in imported if r["type"] == "turn_context")
         expected_cwd = str(self.cwd).replace("\\", "/")
+        meta = next(r["payload"] for r in imported if r["type"] == "session_meta")
+        self.assertEqual(meta["runtime_workspace_roots"], [expected_cwd, expected_cwd + "/source"])
+        self.assertEqual(meta["history_base"], {"thread_id": "parent"})
+        self.assertEqual(meta["parent_thread_id"], "parent")
+        completed = [r["payload"] for r in imported if r["payload"].get("type") == "item_completed"]
+        self.assertTrue(completed)
+        self.assertEqual({event["thread_id"] for event in completed}, {NEW_UUID})
         self.assertEqual(context["workspace_roots"], [expected_cwd])
         self.assertEqual(context["sandbox_policy"]["writable_roots"], [expected_cwd + "/sub"])
         self.assertEqual(context["vendor-native"], {"opaque": "keep"})
@@ -124,6 +134,18 @@ class NativeImportTests(unittest.TestCase):
         self.assertEqual(self.targets["codex"].read(NEW_UUID).title, "native title")
         self.assertIn("codex resume " + NEW_UUID, result["resume_command"])
         self.assertFalse(list(Path(self.targets["codex"].root).glob("*.publish-lock")))
+
+    def test_unicode_line_separators_remain_text_and_codebuddy_uses_the_same_cli_directory(self):
+        from relay.adapters.codebuddy import _CodeBuddyCliWriter
+        sample = self.root / 'separators.jsonl'
+        row = {'text': 'first\u2028second\u2029third'}
+        sample.write_text(json.dumps(row, ensure_ascii=False) + '\n', encoding='utf-8')
+        self.assertEqual(native_import._jsonl(sample), [row])
+        source = registry.get('windows_codebuddy')
+        cli_row = next(row for row in source.discover() if row.id.startswith('cli:'))
+        result = native_import.import_windows('codebuddy', cli_row.id, str(self.cwd))
+        expected = _CodeBuddyCliWriter(home=self.targets['codebuddy'].root).project_dir_for(str(self.cwd))
+        self.assertEqual(Path(result['to']['path']).parent.name, expected)
 
     def test_claude_keeps_native_branches_unknown_fields_and_sdk_independent_home(self):
         source = registry.get("windows_claude_sdk")

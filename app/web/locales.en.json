@@ -1273,5 +1273,6 @@
   "ui.local_service": "Local service",
   "ui.session_source_more": "Folder and format details",
   "ui.home_attention": "Check source",
-  "ui.convert_skipped": "Skipped {n} conversations with no exportable content."
+  "ui.convert_skipped": "Skipped {n} conversations with no exportable content.",
+  "err.codex_rollback": "Invalid Codex rollback count. Cannot determine the retained conversation."
 }

@@ -1273,5 +1273,6 @@
   "ui.local_service": "本地服务",
   "ui.session_source_more": "查看目录与格式说明",
   "ui.home_attention": "需要检查",
-  "ui.convert_skipped": "已跳过 {n} 条没有可导出内容的会话。"
+  "ui.convert_skipped": "已跳过 {n} 条没有可导出内容的会话。",
+  "err.codex_rollback": "Codex 撤回记录中的轮数无效，无法确定应保留的对话。"
 }

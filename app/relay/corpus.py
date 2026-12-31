@@ -73,7 +73,12 @@ def _dependencies(adapter, row):
         from .paths import validate_session_id
         paths.extend(Path(row.path).parent / 'messages' / (validate_session_id(r['id']) + '.json') for r in refs)
         paths.append(Path(row.path).parent.parent / 'index.json')
-    return _stamp(paths)
+    stamp = _stamp(paths)
+    # A file need not change when a reader learns to discard stale history.
+    # Rebuild only the affected clients' old cache entries on the next update.
+    if native.name in ('codex', 'claude', 'claude_sdk', 'gemini'):
+        return 'replay-v2:' + stamp
+    return stamp
 
 
 def _index_rows(adapter, stopped):

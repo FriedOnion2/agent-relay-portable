@@ -142,6 +142,22 @@ class CorpusTests(unittest.TestCase):
             self.assertEqual(db.execute('SELECT COUNT(*) FROM search_fts').fetchone()[0], 1)
             self.assertEqual(db.execute('SELECT thinking FROM search_fts').fetchone()[0], '')
 
+    def test_codex_rewind_removes_the_old_document_even_with_an_unreadable_neighbor(self):
+        agent = registry.get('codex', clean=True)
+        root = Path(agent.home)
+        root.mkdir(parents=True, exist_ok=True)
+        log = root / 'rollout-rewind.jsonl'
+        log.write_text('{"type":"session_meta","payload":{"id":"rewind"}}\n'
+                       '{"type":"response_item","payload":{"type":"message","role":"user","content":"removedmarker"}}\n',
+                       encoding='utf-8')
+        self.store.update(sources=['codex'], packages=False)
+        self.assertEqual(len(self.store.search('removedmarker')['results']), 1)
+        with log.open('a', encoding='utf-8') as output:
+            output.write('{"type":"event_msg","payload":{"type":"thread_rolled_back","num_turns":1}}\n')
+        (root / 'rollout-broken.jsonl.zst').write_bytes(b'invalid')
+        self.assertTrue(self.store.update(sources=['codex'], packages=False)['errors'])
+        self.assertFalse(self.store.search('removedmarker')['results'])
+
     def test_codex_only_reindexes_the_renamed_thread(self):
         agent = registry.get('codex', clean=True)
         ids = [str(uuid.uuid4()) for _ in range(3)]

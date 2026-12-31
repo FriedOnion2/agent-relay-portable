@@ -117,6 +117,42 @@ class ClaudeSdkTests(unittest.TestCase):
                 self.assertIn("共用", row["read_note"])
                 self.assertTrue(registry.list_sessions("claude_sdk")[0]["shared_store"])
 
+    def test_parallel_tools_follow_one_response_without_importing_private_sibling_text(self):
+        rows = [{"type": "user", "uuid": "q", "parentUuid": None, "message": {"content": "question"}}]
+        for i in range(3):
+            rows.append({"type": "assistant", "uuid": f"a{i}", "parentUuid": f"a{i-1}" if i else "q",
+                         "message": {"id": "parallel", "content": [
+                             {"type": "tool_use", "id": f"c{i}", "name": "Read", "input": {"i": i}}]}})
+        for i in (1, 2, 0):
+            content = [{"type": "tool_result", "tool_use_id": f"c{i}", "content": str(i)}]
+            if i == 2:
+                content.append({"type": "text", "text": "unrelated"})
+            rows.append({"type": "user", "uuid": f"r{i}", "parentUuid": f"a{i}",
+                         "message": {"content": content}})
+        rows += [
+            {"type": "assistant", "uuid": "end", "parentUuid": "r0", "message": {"content": "done"}},
+            {"type": "user", "uuid": "meta", "parentUuid": "end", "isMeta": True, "message": {"content": "hidden"}},
+            {"type": "assistant", "uuid": "other", "parentUuid": "q", "isSidechain": True,
+             "message": {"id": "parallel", "content": [{"type": "tool_use", "id": "bad", "name": "hidden"}]}},
+            {"type": "ai-title", "aiTitle": "Auto title"}]
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "projects/p/session.jsonl"
+            path.parent.mkdir(parents=True)
+            path.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+            for cls in (ClaudeAdapter, ClaudeSdkAdapter):
+                conv = cls(home=root).read("session")
+                self.assertEqual(conv.title, "Auto title")
+                self.assertEqual([b.call_id for t in conv.turns for b in t.blocks if b.kind == ir.TOOL_CALL],
+                                 ["c0", "c1", "c2"])
+                self.assertEqual([b.output for t in conv.turns for b in t.blocks if b.kind == ir.TOOL_RESULT],
+                                 ["1", "2", "0"])
+                self.assertEqual(conv.turns[-1].text(), "done")
+                self.assertNotIn("unrelated", render(conv))
+                self.assertNotIn("hidden", render(conv))
+            with path.open("a", encoding="utf-8") as output:
+                output.write('{"type":"custom-title","customTitle":"Chosen"}\n{"type":"ai-title","aiTitle":"Later"}\n')
+            self.assertEqual(ClaudeSdkAdapter(home=root).read("session").title, "Chosen")
+
     def test_active_branch_excludes_sidechains_metadata_and_previous_branches(self):
         records = [
             {"type":"user", "uuid":"u", "parentUuid":None, "message":{"content":"question"}},
