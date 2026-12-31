@@ -1206,7 +1206,7 @@
   "err.convert_limit": "文件转换上限为 32 MiB、4096 个会话、10 万条消息。请拆分文件后重试。",
   "err.convert_branch": "无法确定当前对话分支，请检查 current_node 和 parent 引用。",
   "err.convert_empty": "筛选后没有可导出的消息，请检查格式和所选内容。",
-  "err.convert_one": "Gemini CLI 会话文件每次只接受一个会话。",
+  "err.convert_one": "此格式每次只接受一个会话，请选择一条再导出。",
   "err.convert_selection": "所选会话序号无效，请重新选择。",
   "err.convert_changed": "会话已改变，请重新预览后再下载。",
   "err.convert_exists": "目标文件已存在，请换一个文件名。",
@@ -1281,5 +1281,10 @@
   "err.codex_lineage": "无法核对 Codex 分支引用、序号或字节位置。请确认父会话完整且可读取。",
   "err.codex_dependent_native": "此 Codex 会话引用父记录或包含隐藏的继承上下文，无法单独原生打包或恢复。请用格式转换导出可见对话。",
   "msg.codex_external_images": "原始记录引用 Codex 共享图片。未读取或复制共享图库。",
-  "err.codebuddy_branch": "CodeBuddy 分支包含缺失、重复或循环的消息引用。为避免导出已撤回的消息，已停止读取。"
+  "err.codebuddy_branch": "CodeBuddy 分支包含缺失、重复或循环的消息引用。为避免导出已撤回的消息，已停止读取。",
+  "ui.convert_format_opencode_session": "OpenCode 2 · 单会话文件",
+  "ui.convert_hint_opencode_session": "只保留脱敏后的问答正文。在目标项目运行 opencode session import 文件名。",
+  "ui.opencode_session_downloaded": "在目标项目运行 opencode session import agentrelay-opencode-session.json。",
+  "ui.convert_stats_one": "1 个会话 · {turns} 条消息",
+  "ui.one_session_capability": "1 条会话 · {capability}"
 }

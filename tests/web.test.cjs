@@ -1800,3 +1800,18 @@ test('a failed batch preview still offers individual sessions after a quick form
   t.response(2,conversionFixture({token:'ok',skipped:0}));await selected;
   assert.equal(t.el('#convertDownload').disabled,false);
 });
+test('OpenCode 2 exports a single redacted session with import instructions',async()=>{
+  const t=setup();t.app.bind();t.el('#homeConvert').onclick();
+  t.el('#convertFile').files=[{name:'export.json',size:28}];
+  const loading=t.el('#convertFile').onchange();
+  t.response(0,conversionFixture());await loading;
+  t.el('#convertTarget').value='opencode-session';
+  const choosing=t.el('#convertTarget').onchange();
+  assert.match(t.requests[1].url,/target=opencode-session&lang=zh&redact=1&thinking=0&number=2$/);
+  t.response(1,conversionFixture({skipped:0}));await choosing;
+  assert.equal(t.el('#convertRedact').disabled,true);
+  assert.equal(t.el('#convertThinking').disabled,true);
+  const saving=t.el('#convertDownload').onclick();
+  t.requests[2].resolve({ok:true,text:async()=>'{"content":"fixture"}'});await saving;
+  assert.match(t.el('#toast').children.at(-1).textContent,/opencode session import agentrelay-opencode-session.json/);
+});

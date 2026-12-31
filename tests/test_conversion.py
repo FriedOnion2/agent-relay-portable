@@ -126,12 +126,39 @@ class ConversionTests(unittest.TestCase):
                 for omitted in ('PRIVATE', 'internal-only', 'Abcdefghijklmnop'):
                     self.assertNotIn(omitted, output)
                 self.assertIn('visible', output)
-                if target != 'gemini-session':
+                if target not in conversion.SESSION_TARGETS:
                     self.assertIn('internal-only', conversion.render([conv], target, include_thinking=True))
         restored = conversion.parse(conversion.render([conv], 'agentrelay-json', True).encode())[0]
         self.assertEqual(restored.stats(), conv.stats())
         self.assertEqual(restored.turns[1].blocks[2].name, 'inspect')
         self.assertEqual(conv.turns[1].blocks[0].output, 'PRIVATE')
+
+    def test_opencode_transfer_is_single_redacted_text_with_fresh_ids(self):
+        batch = conversion.parse(encode({'title': 'Atlas', 'messages': [
+            {'role': 'system', 'content': 'private guidance'},
+            {'role': 'user', 'timestamp': '2026-12-30T12:00:00Z', 'content': '检查 Atlas'},
+            {'role': 'assistant', 'content': 'token=Abcdefghijklmnop', 'thinking': 'private thought'}]}))
+        self.assertTrue(conversion.preview(batch, 'opencode-session')['redacted'])
+        with self.assertRaises(ValueError):
+            conversion.render(batch * 2, 'opencode-session')
+        result = conversion.render(batch, 'opencode-session', include_thinking=True)
+        self.assertNotIn('private', result)
+        self.assertNotIn('Abcdefghijklmnop', result)
+        batch[0].turns[1].model = 'C:/private/model.gguf'
+        self.assertNotIn('private', conversion.render(batch, 'opencode-session'))
+        spaces = ir.Conversation(turns=[ir.Turn(ir.USER, [ir.Block.text_block('  ')])])
+        for target in conversion.SESSION_TARGETS:
+            with self.assertRaises(ValueError):
+                conversion.render([spaces], target)
+        data = json.loads(result)
+        self.assertNotEqual(data['info']['id'], json.loads(conversion.render(batch, 'opencode-session'))['info']['id'])
+        self.assertEqual(data['info']['location'], {'directory': '/'})
+        self.assertEqual(data['messages'][0]['time']['created'], 1798632000000)
+        restored = conversion.parse(result.encode())[0]
+        self.assertEqual(restored.source, 'opencode')
+        self.assertEqual([t.role for t in restored.turns], ['user', 'assistant'])
+        self.assertEqual(restored.first_user_text(), '检查 Atlas')
+        self.assertIn('REDACTED', restored.turns[1].text())
 
     def test_jsonl_single_multiple_and_gemini_rewind(self):
         src = [{'sessionId': '123', 'projectHash': 'abc'},
@@ -307,7 +334,7 @@ class ConversionTests(unittest.TestCase):
         for target in conversion.TARGETS:
             result = conversion.render(rows, target)
             self.assertNotIn('never-export', result)
-            if target != 'gemini-session':
+            if target not in conversion.SESSION_TARGETS:
                 self.assertIn('kept', result)
 
     def test_opencode_undo_excludes_reverted_rows_and_rejects_ambiguous_cuts(self):

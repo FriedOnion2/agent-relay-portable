@@ -55,7 +55,7 @@ function renderHome(){
     const card=document.createElement('div');card.className='source-card';
     const title=document.createElement('b');title.textContent=tm(source,'label')||AGENTS[source.name]||source.name;card.appendChild(title);
     const status=document.createElement('p');status.className=source.available?'status':'missing';
-    status.textContent=source.available?tr('ui.n_sessions_capability',{n:source.session_count||0,capability:source.can_write?tr('ui.read_and_write'):tr('ui.read_only_source')}):tr('ui.directory_missing_or_unreadable');card.appendChild(status);
+    status.textContent=source.available?tr(source.session_count===1?'ui.one_session_capability':'ui.n_sessions_capability',{n:source.session_count||0,capability:source.can_write?tr('ui.read_and_write'):tr('ui.read_only_source')}):tr('ui.directory_missing_or_unreadable');card.appendChild(status);
     const note=tm(source,'error')||tm(source,'read_note');
     if(note){const detail=document.createElement('p');detail.textContent=note;card.appendChild(detail);}
     const button=document.createElement('button');button.className='btn';button.textContent=source.available?tr('ui.browse_sessions'):tr('ui.configure_directories');

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import math
+import uuid
 from collections import Counter
 from pathlib import Path
 from typing import List
@@ -11,15 +12,16 @@ from . import archive, history_files, ir
 from .adapters.markdown import render as render_markdown
 from .history_files import invalid
 from .messages import Message, lang_text, text
-from .paths import atomic_write
+from .paths import atomic_write, now_ms, parse_iso
 from .sensitive import redact_text
 
 MAX_CONVERSATIONS = 4096
 MAX_MESSAGES = 100000
 MAX_DEPTH = 64
 SOURCES = ('auto', 'chatgpt', 'claude', 'grok', 'opencode', 'gemini', 'agentrelay', 'messages', 'jsonl')
-TARGETS = ('markdown', 'txt', 'messages-json', 'messages-jsonl', 'agentrelay-json', 'gemini-session')
-SUFFIX = dict(zip(TARGETS, ('md', 'txt', 'json', 'jsonl', 'json', 'json')))
+TARGETS = ('markdown', 'txt', 'messages-json', 'messages-jsonl', 'agentrelay-json', 'gemini-session', 'opencode-session')
+SUFFIX = dict(zip(TARGETS, ('md', 'txt', 'json', 'jsonl', 'json', 'json', 'json')))
+SESSION_TARGETS = ('gemini-session', 'opencode-session')
 
 
 def _limit():
@@ -149,12 +151,12 @@ def select(items, number=None):
 def _project(conv, target, thinking, redact):
     if conv.truncated:
         raise ValueError(text('msg.the_source_session_is_incomplete_and_cannot_be_migrated'))
-    gemini = target == 'gemini-session'
+    text_only = target in SESSION_TARGETS
 
     def safe(value):
         if not isinstance(value, str):
             return ''
-        return redact_text(value) if redact or gemini else value
+        return redact_text(value) if redact or text_only else value
 
     out = ir.Conversation(source=safe(conv.source), title=safe(conv.title), model=safe(conv.model),
                           created_at=safe(conv.created_at), updated_at=safe(conv.updated_at))
@@ -183,10 +185,10 @@ def _project(conv, target, thinking, redact):
     for turn in conv.turns:
         blocks = []
         for b in turn.blocks:
-            if gemini and (turn.role == ir.SYSTEM or b.kind != ir.TEXT):
+            if text_only and (turn.role not in (ir.USER, ir.ASSISTANT) or b.kind != ir.TEXT):
                 dropped['system' if turn.role == ir.SYSTEM else b.kind] += 1
             elif b.kind == ir.TEXT or (b.kind == ir.THINKING and thinking):
-                if b.text:
+                if b.text and (not text_only or b.text.strip()):
                     blocks.append(ir.Block(b.kind, text=safe(b.text)))
             elif b.kind == ir.TOOL_CALL:
                 blocks.append(ir.Block.tool_call(safe(b.call_id), safe(b.name), tool_text(b.arguments, blocks)))
@@ -207,7 +209,7 @@ def _prepare(items, target, include_thinking, redact_secrets):
         raise invalid()
     if not items:
         raise ValueError(text('err.convert_empty'))
-    if target == 'gemini-session' and len(items) != 1:
+    if target in SESSION_TARGETS and len(items) != 1:
         raise ValueError(text('err.convert_one'))
     omitted = Counter()
     projected, included = [], []
@@ -239,7 +241,7 @@ def preview(items, target='markdown', include_thinking=False, redact_secrets=Fal
         stats.update(conv.stats())
     return {'ok': True, 'count': len(projected), 'skipped': len(chosen) - len(projected),
             'stats': dict(stats), 'omitted': dict(omitted), 'included': [number] if number else included,
-            'redacted': redact_secrets or target == 'gemini-session',
+            'redacted': redact_secrets or target in SESSION_TARGETS,
             'items': choices(items)}
 
 
@@ -294,6 +296,35 @@ def _structured(conv):
     return doc
 
 
+def _opencode_session(conv):
+    """OpenCode 2 SessionTransfer.Data. Import resolves the destination project."""
+    # No source project, model credentials, native metadata, or pending tool
+    # requests. Unique IDs let two exports coexist when imported side by side.
+    identity = uuid.uuid4().hex
+    messages = []
+    previous = parse_iso(conv.created_at)
+    if previous is None:
+        previous = next((t for turn in conv.turns if (t := parse_iso(turn.ts)) is not None), now_ms())
+    for index, turn in enumerate(conv.turns):
+        at = parse_iso(turn.ts)
+        if at is None:
+            at = previous
+        previous = at
+        row = {'id': f'msg_{identity}{index:06d}', 'type': turn.role, 'time': {'created': at}}
+        if turn.role == ir.USER:
+            row['text'] = '\n'.join(block.text for block in turn.blocks)
+        else:
+            row.update(agent='build', model={'id': 'imported', 'providerID': 'agentrelay'},
+                       content=[{'type': 'text', 'text': block.text} for block in turn.blocks])
+            row['time']['completed'] = at
+        messages.append(row)
+    info = {'id': 'ses_' + identity, 'title': conv.title or 'AgentRelay', 'projectID': 'global',
+            'location': {'directory': '/'}, 'cost': 0,
+            'tokens': {'input': 0, 'output': 0, 'reasoning': 0, 'cache': {'read': 0, 'write': 0}},
+            'time': {'created': messages[0]['time']['created'], 'updated': previous}}
+    return {'info': info, 'messages': messages}
+
+
 def _serialize(items, target, lang):
     if target == 'markdown':
         return '\n\n'.join(render_markdown(conv, lang=lang) for conv in items)
@@ -312,6 +343,8 @@ def _serialize(items, target, lang):
     if target == 'gemini-session':
         from .registry import gemini_recording
         data = gemini_recording(items[0])
+    elif target == 'opencode-session':
+        data = _opencode_session(items[0])
     else:
         docs = [_structured(conv) if target == 'agentrelay-json' else
                 {'title': conv.title, 'messages': list(_messages(conv, lang))} for conv in items]

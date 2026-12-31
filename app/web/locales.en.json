@@ -1206,7 +1206,7 @@
   "err.convert_limit": "Split the export into files of up to 32 MiB, 4,096 conversations and 100,000 messages each.",
   "err.convert_branch": "Cannot identify the current conversation branch. Check current_node and parent references.",
   "err.convert_empty": "No messages remain after filtering. Check the format and selection.",
-  "err.convert_one": "Select one conversation for a Gemini CLI session file.",
+  "err.convert_one": "Select one conversation for this session format.",
   "err.convert_selection": "Choose a valid conversation number.",
   "err.convert_changed": "The conversation changed. Preview it again before downloading.",
   "err.convert_exists": "The destination already exists. Choose another file name.",
@@ -1281,5 +1281,10 @@
   "err.codex_lineage": "Cannot verify the Codex history reference, ordinals or byte range. Check that the parent rollout is available and complete.",
   "err.codex_dependent_native": "This Codex thread references a parent or contains hidden inherited context. Use history conversion to export the visible conversation. Standalone native backup and restore are unavailable.",
   "msg.codex_external_images": "The rollout references shared Codex images. The shared image store is neither read nor copied.",
-  "err.codebuddy_branch": "The CodeBuddy branch has missing, duplicate or circular message references. Reading stopped to avoid exporting discarded messages."
+  "err.codebuddy_branch": "The CodeBuddy branch has missing, duplicate or circular message references. Reading stopped to avoid exporting discarded messages.",
+  "ui.convert_format_opencode_session": "OpenCode 2 · Single session",
+  "ui.convert_hint_opencode_session": "Redacted user and assistant text only. Run opencode session import FILE in your project.",
+  "ui.opencode_session_downloaded": "In the destination project, run opencode session import agentrelay-opencode-session.json.",
+  "ui.convert_stats_one": "1 conversation · {turns} messages",
+  "ui.one_session_capability": "1 session · {capability}"
 }

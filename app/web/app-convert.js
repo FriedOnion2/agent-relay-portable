@@ -1,14 +1,15 @@
 // A file stays in this tab. The local service keeps no upload cache.
 const conversionState={file:null,session:null,report:null,error:null,version:0,busy:false};
 const conversionExtensions={markdown:'md',txt:'txt','messages-json':'json','messages-jsonl':'jsonl',
-  'agentrelay-json':'json','gemini-session':'json'};
+  'agentrelay-json':'json','gemini-session':'json','opencode-session':'json'};
+const isSingleSession=target=>target==='gemini-session'||target==='opencode-session';
 
 function conversionRequest(){
   const c=conversionState;
   const target=$('#convertTarget').value||'markdown';
-  const gemini=target==='gemini-session';
-  const flags=new URLSearchParams({target,lang,redact:gemini||$('#convertRedact').checked?'1':'0',
-    thinking:!gemini&&$('#convertThinking').checked?'1':'0'});
+  const single=isSingleSession(target);
+  const flags=new URLSearchParams({target,lang,redact:single||$('#convertRedact').checked?'1':'0',
+    thinking:!single&&$('#convertThinking').checked?'1':'0'});
   const number=$('#convertNumber').value;
   if(number)flags.set('number',number);
   return {url:(c.session?'/api/convert-session?':'/api/convert-file?')+flags,
@@ -24,7 +25,7 @@ function conversionRange(items){
     const option=document.createElement('option');
     option.value=value;option.textContent=label;sel.appendChild(option);
   };
-  if($('#convertTarget').value!=='gemini-session')add('',tr('ui.convert_all',{n:items.length}));
+  if(!isSingleSession($('#convertTarget').value))add('',tr('ui.convert_all',{n:items.length}));
   items.forEach((row,i)=>add(String(i+1),(i+1)+'. '+(row.title||tr('ui.convert_untitled'))+' · '+row.source));
   sel.value=before;
   $('#convertRange').hidden=items.length<2;
@@ -40,7 +41,7 @@ function renderConversion(){
   $('#convertName').textContent=name||'';
   $('#convertClear').disabled=$('#convertRefresh').disabled=!c.file&&!c.session;
   $('#convertDownload').disabled=!report||c.busy;
-  for(const id of ['#convertThinking','#convertRedact'])$(id).disabled=target==='gemini-session';
+  for(const id of ['#convertThinking','#convertRedact'])$(id).disabled=isSingleSession(target);
   if(!report){
     panel.className=c.error?'conversion-error':'conversion-empty';
     panel.textContent=c.error?tm(c.error,'error'):tr(c.busy?'ui.convert_checking':'ui.convert_wait');
@@ -54,7 +55,7 @@ function renderConversion(){
   const stats=report.stats;
   const included=report.included.map(number=>report.items[number-1]);
   const item=included[0];
-  line('strong',tr('ui.convert_stats',{n:report.count,turns:stats.turns}));
+  line('strong',tr(report.count===1?'ui.convert_stats_one':'ui.convert_stats',{n:report.count,turns:stats.turns}));
   line('p',report.count===1?[item.source,item.title].filter(Boolean).join(' · '):
     [...new Set(included.map(r=>r.source))].join(' · '));
   if(report.skipped)line('p',tr('ui.convert_skipped',{n:report.skipped}));
@@ -93,8 +94,8 @@ function setConversionInput(file=null,session=null){
   $('#convertNumber').value='';
   $('#convertThinking').checked=false;
   $('#convertRedact').checked=true;
-  // Detect the whole file before offering Gemini's single-session format.
-  if(!session&&$('#convertTarget').value==='gemini-session')$('#convertTarget').value='markdown';
+  // Detect the whole file before offering a single-session format.
+  if(!session&&isSingleSession($('#convertTarget').value))$('#convertTarget').value='markdown';
   return inspectConversion();
 }
 
@@ -114,8 +115,9 @@ async function exportConversion(){
     const content=await response.text();
     if(version!==c.version)return;
     const ext=conversionExtensions[target];
-    download('agentrelay-'+target+'.'+ext,content,'text/plain;charset=utf-8');
-    toast(tr(target==='gemini-session'?'ui.gemini_session_downloaded':'ui.convert_done'));
+    const filename=target==='gemini-session'?'session-agentrelay.json':'agentrelay-'+target+'.'+ext;
+    download(filename,content,'text/plain;charset=utf-8');
+    toast(tr(isSingleSession(target)?'ui.'+target.replace('-','_')+'_downloaded':'ui.convert_done'));
   }catch(error){
     if(version!==c.version)return;
     c.report=null;c.error={error:error.message,error_message:error.error_message};
@@ -139,8 +141,7 @@ function bindConversion(){
     if(file)return setConversionInput(file);
   };
   $('#convertTarget').onchange=()=>{
-    const gemini=$('#convertTarget').value==='gemini-session';
-    if(gemini){
+    if(isSingleSession($('#convertTarget').value)){
       $('#convertRedact').checked=true;$('#convertThinking').checked=false;
       if(!$('#convertNumber').value&&!$('#convertRange').hidden){
         $('#convertNumber').value=String(conversionState.report?.included[0]||1);
