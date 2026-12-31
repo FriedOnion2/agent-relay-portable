@@ -47,7 +47,8 @@ def main():
         print('skip: zstandard not installed')
         return 77
     modules = dsh_modules()
-    if not modules or not shutil.which('node'):
+    node = shutil.which('node.exe' if os.name == 'nt' else 'node')
+    if not modules or not node:
         print('skip: dsh / node not found (looked for @deepseek-ai/dsh-session next to the dsh binary)')
         return 77
     from relay.adapters.dsh import DshAdapter
@@ -58,8 +59,11 @@ def main():
     with tempfile.TemporaryDirectory() as home:
         adapter = DshAdapter(home=home)
         adapter.write(conversation(), session_id=SESSION_ID, remap_tools=False)
-        env = dict(os.environ, HOME=home, USERPROFILE=home, DSH_HOME=home)
-        result = subprocess.run(['node', str(ROOT / 'tests' / 'dsh_native_smoke.mjs'), str(modules), home, SESSION_ID],
+        env = {k: v for k, v in os.environ.items() if k.upper() in (
+            'PATH', 'PATHEXT', 'SYSTEMROOT', 'PROGRAMFILES', 'WINDIR', 'COMSPEC', 'PROCESSOR_ARCHITECTURE')}
+        env.update(HOME=home, USERPROFILE=home, DSH_HOME=home, APPDATA=home, LOCALAPPDATA=home,
+                   TMP=home, TEMP=home, TMPDIR=home)
+        result = subprocess.run([node, str(ROOT / 'tests' / 'dsh_native_smoke.mjs'), str(modules), home, SESSION_ID],
                                 cwd=home, env=env, capture_output=True, text=True, encoding='utf-8', timeout=120)
         sqlite_plugin = modules / '@deepseek-ai' / 'dsh-session-persistence-sqlite' / 'lib' / 'index.js'
         if not result.returncode and sqlite_plugin.is_file():
@@ -70,7 +74,7 @@ def main():
             assert restored.turns[-1].text() == '继续导入的会话'
             assert restored.stats()['tool_call'] == restored.stats()['tool_result'] == 1
             assert [b.output for t in restored.turns for b in t.blocks if b.kind == 'tool_result'] == ['你好\n第二行']
-    if result.returncode != 0:
+    if result.returncode != 0 or 'PASS:' not in result.stdout:
         print('FAIL (dsh %s):\n%s%s' % (version, result.stdout[-1500:], result.stderr[-1500:]))
         return 1
     print('ok (dsh %s): %s' % (version, result.stdout.strip().splitlines()[-1]))

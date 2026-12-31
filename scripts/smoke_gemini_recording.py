@@ -25,7 +25,7 @@ console.log(JSON.stringify(results));
 
 
 def main():
-    node = shutil.which('node')
+    node = shutil.which('node.exe' if os.name == 'nt' else 'node')
     modules = os.environ.get('RELAY_GEMINI_MODULES')
     if not node or not modules:
         print('skip: set RELAY_GEMINI_MODULES to the test node_modules directory')
@@ -53,8 +53,8 @@ def main():
         result = subprocess.run([node, '--input-type=module', '-e', READ, reader.as_uri(), str(plain), str(log)],
                                 cwd=root, env=env, timeout=60, capture_output=True, encoding='utf-8',
                                 stdin=subprocess.DEVNULL)
-        if result.returncode:
-            raise RuntimeError(result.stderr[-750:])
+        if result.returncode or not result.stdout.strip():
+            raise RuntimeError('Gemini reader returned no usable transcript. ' + result.stderr[-750:])
         chats = json.loads(result.stdout.splitlines()[-1])
         expected = [['user', '检查 Atlas'], ['gemini', 'Verified build.']]
         if chats != [expected, expected]:

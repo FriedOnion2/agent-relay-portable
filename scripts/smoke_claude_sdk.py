@@ -23,11 +23,12 @@ if (rows.map(r => r.type).join() !== 'user,assistant,user,assistant'
     || content[0].text !== '检查 Atlas' || content[1].type !== 'tool_use' || content[1].id !== 'check'
     || content[2].tool_use_id !== 'check' || content[2].content !== 'ready'
     || content[3].text !== 'Verified build.') throw new Error('SDK transcript differs');
+console.log('relay-sdk-ok');
 """
 
 
 def main():
-    node = shutil.which('node')
+    node = shutil.which('node.exe' if os.name == 'nt' else 'node')
     modules = os.environ.get('RELAY_CLAUDE_SDK_MODULES')
     if not node or not modules:
         print('skip: set RELAY_CLAUDE_SDK_MODULES to the test node_modules directory')
@@ -52,9 +53,11 @@ def main():
             project = root / name
             project.mkdir()
             path = Path(adapter.write(sample, cwd=str(project)))
-            subprocess.run([node, '--input-type=module', '-e', READ, (sdk / 'sdk.mjs').as_uri(),
-                            str(project), path.stem], cwd=project, env=env, check=True, timeout=45,
-                           stdin=subprocess.DEVNULL)
+            result = subprocess.run([node, '--input-type=module', '-e', READ, (sdk / 'sdk.mjs').as_uri(),
+                                     str(project), path.stem], cwd=project, env=env, timeout=45,
+                                    capture_output=True, encoding='utf-8', stdin=subprocess.DEVNULL)
+            if result.returncode or 'relay-sdk-ok' not in result.stdout.splitlines():
+                raise RuntimeError('Claude SDK did not verify the generated transcript. ' + result.stderr[-750:])
         print('Claude Agent SDK', version, 'listed and read two generated sessions with tools, no model call')
     return 0
 
