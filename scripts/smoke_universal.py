@@ -26,7 +26,10 @@ def smoke(asset):
         names = archive.namelist()
         assert len([name for name in names if '/runtimes/' in name]) == 4
         assert not any('/tests/' in name or '/docs/' in name or '/.git/' in name or name.endswith('.md') for name in names)
-    with tempfile.TemporaryDirectory(prefix='AgentRelay universal 中文 ') as folder:
+    # Keep the isolated launcher cache beside the Unicode media path. Nesting
+    # both can push bundled Windows extensions past the loader's path limit.
+    with tempfile.TemporaryDirectory(prefix='ar-') as profile, \
+            tempfile.TemporaryDirectory(prefix='AgentRelay universal 中文 ') as folder:
         destination = Path(folder)
         if sys.platform == 'darwin':
             subprocess.run(['/usr/bin/ditto', '-x', '-k', str(asset), folder], check=True)
@@ -34,7 +37,7 @@ def smoke(asset):
             with zipfile.ZipFile(asset) as archive:
                 archive.extractall(destination)
         root = next(path for path in destination.iterdir() if path.is_dir()).resolve()
-        env = fixture_environment(destination / 'profile', launcher=True)
+        env = fixture_environment(Path(profile), launcher=True)
         homes = {name: str(destination / 'fixtures' / name) for name in ('workbuddy', 'workbuddy_ai', 'dsh', 'codebuddy', 'claude', 'claude_sdk', 'codex', 'yuanbao', 'gemini', 'antigravity', 'gemini_apps', 'grok', 'dsh_sqlite')}
         for home in homes.values():
             Path(home).mkdir(parents=True)
@@ -98,7 +101,9 @@ def smoke(asset):
                 environment = request(actual, '/api/environment')
                 assert environment['runtime']['bundled'] and environment['runtime']['zstandard']
                 binary = environment['runtime']['executable']
-                assert request(actual, '/api/health')['healthy']
+                assert Path(binary).resolve().is_relative_to(Path(profile).resolve()), binary
+                health = request(actual, '/api/health')
+                assert health['healthy'], health
                 stored = request(actual, '/api/store-session', {'source':'workbuddy', 'id':'fixture'})
                 assert stored['ok']
                 assert Path(stored['path']).is_relative_to(root / 'storage'), stored
