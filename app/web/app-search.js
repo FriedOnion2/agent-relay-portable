@@ -31,6 +31,20 @@ function renderSearchSummary(count){
 }
 async function startCorpusJob(kind){
   if(corpusState.busy)return;
+  if(kind==='index'&&!$('#indexThinking').checked){
+    // A non-thinking rebuild invalidates the sensitive view immediately.
+    // Invalidate pending requests so a late response cannot restore it.
+    ++corpusState.request;
+    corpusState.searching=false;
+    corpusState.page=null;
+    updateCorpusPager();
+    corpusState.resultCount=null;
+    corpusState.searchingThinking=false;
+    $('#searchThinking').checked=false;
+    clearCorpusDocument();
+    restoreCorpusResultFocus(clearCorpusResults());
+    $('#searchSummary').textContent='';
+  }
   corpusBusy(true);
   if(kind==='extract'){
     corpusState.selected=null;$('#draftEditor').style.display='none';$('#draftCandidates').innerHTML='';

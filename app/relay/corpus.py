@@ -368,6 +368,15 @@ class Corpus:
                             complete = False
                             state['errors'].append(dict(source=source, id=row.id, error=error_text(exc)))
                         report()
+                    # Codex titles live in a shared index. It can change after
+                    # the last session was read, so keep the old cache intact
+                    # and ask for another scan instead of claiming success.
+                    if complete and title_index and title_stamp != _stamp(title_index):
+                        complete = False
+                        state['errors'].append(dict(
+                            source=source,
+                            error=error_text(message_text('err.source_file_is_changing_update_the_index_again')),
+                        ))
                 except Exception as exc:
                     complete = False
                     state['errors'].append(dict(source=source, error=error_text(exc)))
@@ -475,7 +484,7 @@ class Corpus:
     def search(self, query='', source='', project='', tool='', after='', before='', include_thinking=False, limit=50, offset=0):
         if any(not isinstance(v, str) for v in (query, source, project, tool, after, before)) or type(include_thinking) is not bool:
             raise ValueError(message_text('err.invalid_search_field_type'))
-        if len(query) > 256 or len(project) > 1000 or len(tool) > 200 or type(limit) is not int or not 1 <= limit <= 100 or type(offset) is not int or not 0 <= offset <= 10000:
+        if len(query) > 256 or len(project) > 1000 or len(tool) > 200 or type(limit) is not int or not 1 <= limit <= 100 or type(offset) is not int or offset < 0:
             raise ValueError(message_text('err.search_scope_is_too_large'))
         words = query_words(query)
         expressions = []

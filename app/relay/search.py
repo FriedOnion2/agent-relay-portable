@@ -12,6 +12,7 @@ from .messages import text as message_text
 
 LEXEMES = re.compile(r'[\u3400-\u9fff]+|[^\W_\u3400-\u9fff]+', re.UNICODE)
 MAX_MATCHES = 500
+WORD_TAIL = re.compile(r'[^\W_\u3400-\u9fff]+')
 
 
 def query_words(query):
@@ -37,21 +38,29 @@ def _word_char(char):
     return char.isalnum() and not '\u3400' <= char <= '\u9fff'
 
 
-def spans(text, pattern):
+def spans(text, pattern, window=None):
     if not text or not pattern:
         return
     folded = text.casefold()
     cursor = original = expanded = 0
-    while True:
-        match = pattern.search(folded, cursor)
+    stop = len(folded)
+    while cursor < stop:
+        match = pattern.search(folded, cursor, stop)
         if match is None:
             break
         start, end = match.span()
         if _word_char(folded[start]) and ((start and _word_char(folded[start - 1]))
                                           or (end < len(folded) and _word_char(folded[end]))):
-            cursor = start + 1
+            # Skip the containing token. A one-character query must not scan
+            # every character of a long identifier one position at a time.
+            tail = WORD_TAIL.match(folded, end, stop)
+            cursor = tail.end() if tail else end
             continue
         cursor = end
+        if window is not None:
+            # Casefold can expand a code point, so leave room for the last hit.
+            stop = min(stop, start + window * 3)
+            window = None
         if len(folded) == len(text):
             yield start, end
             continue
@@ -71,7 +80,7 @@ def snippet(text, pattern):
         return dict(snippet=text[:300], highlights=[])
     start = 0
     highlights = []
-    for left, right in spans(text, pattern):
+    for left, right in spans(text, pattern, window=300):
         if not highlights:
             start = max(0, left - min(80, max(0, 300 - (right - left))))
         if left >= start + 300:

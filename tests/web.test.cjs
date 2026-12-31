@@ -392,6 +392,25 @@ test('index jobs capture disabled thought option and cancellation targets the ac
   assert.equal(t.app.corpusState.busy,false);assert.equal(t.el('#cancelCorpus').disabled,true);
 });
 
+test('starting a non-thinking index immediately clears private search evidence',async()=>{
+  const t=setup();t.app.bind();t.el('#searchThinking').checked=true;
+  const search=t.app.searchCorpus();
+  t.response(0,{ok:true,indexed:true,results:[{key:'private',title:'Private',snippet:'hiddenreason'}]});await search;
+  const opening=t.app.openCorpusDocument('private');
+  t.response(1,{ok:true,title:'Private',conversation:{turns:[{role:'assistant',blocks:[{kind:'thinking',text:'hiddenreason'}]}]}});await opening;
+  assert.ok(t.el('#corpusResults').children.length);
+  assert.ok(t.el('#corpusDocument').children.length);
+  t.el('#indexThinking').checked=false;
+  const indexing=t.app.startCorpusJob('index');
+  assert.equal(t.el('#corpusResults').children.length,0);
+  assert.equal(t.el('#corpusDocument').children.length,0);
+  assert.equal(t.el('#searchThinking').checked,false);
+  t.response(2,{ok:true,id:'job',status:'completed'});
+  await new Promise(resolve=>setImmediate(resolve));
+  t.response(3,{ok:true,id:'job',kind:'index',status:'completed',result:{}});
+  await indexing;
+});
+
 test('the search page does not adopt or cancel a backup job',async()=>{
   const t=setup();
   const poll=t.app.pollCorpusJob();

@@ -168,6 +168,9 @@ class CorpusTests(unittest.TestCase):
                 with Path(agent.index_path).open('a', encoding='utf-8') as handle:
                     handle.write('{}\n')
 
+        hot = self.store.update(sources=['codex'], packages=False, progress=touch_index)
+        self.assertFalse(hot['ok'])
+        self.assertEqual(hot['unchanged'], 4)
         changed = self.store.update(sources=['codex'], packages=False, include_thinking=True, progress=touch_index)
         self.assertFalse(changed['ok'])
         self.assertEqual(changed['indexed'], 1)
@@ -372,6 +375,12 @@ class CorpusTests(unittest.TestCase):
         doc = self.store.document(row['key'], query='中')
         self.assertTrue(doc['more_matches'])
         self.assertLessEqual(len(doc['matches']), 500)
+
+    def test_long_identifier_does_not_make_one_character_search_quadratic(self):
+        from relay.search import matcher, spans
+        text = 'a' * 199950 + ' ready'
+        found = list(spans(text, matcher(['a'])))
+        self.assertEqual(found, [])
 
     def test_thinking_is_excluded_and_switch_really_purges_cached_content(self):
         self.update()

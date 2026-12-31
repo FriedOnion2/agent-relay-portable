@@ -24,10 +24,6 @@
   .reader-line{display:block;white-space:pre-wrap}
   #corpusReader mark{border-radius:3px;background:#ffecad;color:#362504}
   #corpusReader mark[aria-current="true"]{background:#ffcc54;outline:2px solid #ac6900}
-  @media(max-width:820px){
-    #corpusReader.reading{display:block}
-    #corpusReader.reading #corpusResults{display:none}
-  }
   html,body{height:100%}
   body{
     margin:0; background:var(--bg); color:var(--text);
