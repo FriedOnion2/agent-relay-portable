@@ -133,7 +133,8 @@ class BaseAdapter:
             return replace(cached[1])
         row = load()
         cache.pop(path, None)
-        if row is not None and row.readable:
+        # Shared histories can change or become ambiguous without a leaf edit.
+        if row is not None and row.readable and not row.dependencies:
             cache[path] = (stamp, replace(row))
             while len(cache) > self._summary_cache_limit:
                 cache.popitem(last=False)
@@ -239,18 +240,22 @@ class BaseAdapter:
 
     @staticmethod
     def _iter_files(root: str, pattern: str):
-        if not os.path.isdir(root):
+        from ..archive import is_link
+        if not os.path.isdir(root) or is_link(root):
             return
         def failed(exc):
             raise exc
         # An unreadable subtree is not an empty/deleted store. Indexing callers
         # must retain cached records when enumeration cannot complete.
         for dirpath, _dirnames, filenames in os.walk(root, onerror=failed):
-            _dirnames[:] = [name for name in _dirnames if not (name.startswith(".relay-") and name.endswith(".partial"))]
+            _dirnames[:] = [name for name in _dirnames
+                            if not (name.startswith(".relay-") and name.endswith(".partial"))
+                            and not is_link(os.path.join(dirpath, name))]
             for fn in filenames:
                 if fnmatch.fnmatch(fn, pattern):
                     p = os.path.join(dirpath, fn)
-                    yield p
+                    if not is_link(p) and os.path.isfile(p):
+                        yield p
 
     @staticmethod
     def _stat(path: str) -> Dict[str, Any]:

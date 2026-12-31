@@ -102,7 +102,7 @@ class NativeImportTests(unittest.TestCase):
                 record["payload"]["vendor-native"] = {"opaque": "keep"}
             if record["type"] == "session_meta":
                 record["payload"].update(runtime_workspace_roots=[old, old + "\\source"],
-                                         parent_thread_id="parent", history_base={"thread_id": "parent"})
+                                         parent_thread_id="parent", forked_from_id="parent")
             if record["type"] == "turn_context":
                 record["payload"]["workspace_roots"] = [old]
                 record["payload"]["sandbox_policy"]["writable_roots"] = [old + "\\sub"]
@@ -117,7 +117,7 @@ class NativeImportTests(unittest.TestCase):
         expected_cwd = str(self.cwd).replace("\\", "/")
         meta = next(r["payload"] for r in imported if r["type"] == "session_meta")
         self.assertEqual(meta["runtime_workspace_roots"], [expected_cwd, expected_cwd + "/source"])
-        self.assertEqual(meta["history_base"], {"thread_id": "parent"})
+        self.assertEqual(meta["forked_from_id"], "parent")
         self.assertEqual(meta["parent_thread_id"], "parent")
         completed = [r["payload"] for r in imported if r["payload"].get("type") == "item_completed"]
         self.assertTrue(completed)

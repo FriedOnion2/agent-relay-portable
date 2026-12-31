@@ -24,6 +24,7 @@ from .. import ir
 from ..clean import strip_scaffolding, looks_like_system_prompt
 from ..paths import ensure_directory, iso, parse_jsonl_lines, read_jsonl, safe_ms, atomic_write, uuid7, now_ms, validate_session_id
 from .base import BaseAdapter, SessionInfo, ToolNameMap
+from .codex_history import History, RolloutLookup
 
 NAME_CACHE_BYTES = 2 * 1024 * 1024
 MAX_INDEX_BYTES = 32 * 1024 * 1024
@@ -109,6 +110,44 @@ def _instruction(record, payload):
             and all(isinstance(item.get(key), str) for key in ("author", "recipient", "content")))
 
 
+def _same_user_event(content, event):
+    """Only an adjacent matching event describes the same user instruction."""
+    if isinstance(content, str):
+        content = [{"type": "input_text", "text": content}]
+    parts, images, file_ids, order, audio = [], [], [], [], []
+    for part in content or ():
+        if not isinstance(part, dict):
+            return False
+        kind = part.get("type")
+        if kind == "input_text":
+            parts.append(part.get("text", ""))
+        elif kind == "input_image" and "image_url" in part:
+            images.append(part["image_url"])
+            order.append("inline")
+        elif kind == "input_image" and "file_id" in part:
+            file_ids.append(part["file_id"])
+            order.append("file")
+        elif kind == "input_audio" and ("audio_url" in part or "file_id" in part):
+            key = "audio_url" if "audio_url" in part else "file_id"
+            audio.append({key: part[key]})
+        else:
+            return False
+    if (event.get("local_images") or event.get("local_audio") or "".join(parts) != event.get("message")
+            or images != (event.get("images") or []) or file_ids != (event.get("file_ids") or [])):
+        return False
+    recorded = event.get("image_order") or []
+    if len(recorded) == len(order) and order != recorded:
+        return False
+    inline, refs = event.get("audio") or [], event.get("audio_references")
+    kinds = event.get("audio_order") or []
+    if kinds and len(kinds) == len(inline) + len(refs or []):
+        urls, files = iter(inline), iter(refs or [])
+        expected = [{"audio_url": next(urls, None)} if k == "inline" else next(files, None) for k in kinds]
+    else:
+        expected = refs if refs is not None else [{"audio_url": url} for url in inline]
+    return audio == expected
+
+
 class _Replay:
     """Store small instruction checkpoints. Listing does not retain whole transcripts."""
 
@@ -119,6 +158,8 @@ class _Replay:
         self.first_user = ""
         self.checkpoints = []
         self.rewound = False
+        self.pending_user = None
+        self.pending_delivery = False
 
     def rollback(self, count):
         if type(count) is not int or not 0 <= count <= 0xffffffff:
@@ -134,10 +175,35 @@ class _Replay:
             if self.count:
                 del self.conv.turns[-1].blocks[block_count:]
 
-    def append(self, record, payload, role, blocks, ts):
-        if _instruction(record, payload):
-            last = len(self.conv.turns[-1].blocks) if self.conv is not None and self.count else 0
-            self.checkpoints.append((self.count, self.last_role, self.first_user, self.encrypted, last))
+    def _checkpoint(self):
+        last = len(self.conv.turns[-1].blocks) if self.conv is not None and self.count else 0
+        self.checkpoints.append((self.count, self.last_role, self.first_user, self.encrypted, last))
+
+    def observe(self, record, payload, ts, response_blocks):
+        kind, event = record.get("type"), payload.get("type")
+        user, delivery = self.pending_user, self.pending_delivery
+        self.pending_user, self.pending_delivery = None, False
+        if kind == "event_msg":
+            if event == "thread_rolled_back":
+                self.rollback(payload.get("num_turns"))
+            elif event == "user_message" and (user is None or not _same_user_event(user, payload)):
+                self._checkpoint()
+                value = payload.get("message")
+                if isinstance(value, str) and value:
+                    role, blocks = response_blocks({"role": "user", "type": "message", "content": value})
+                    self.append(payload, role, blocks, ts)
+        elif kind in ("inter_agent_communication", "inter_agent_communication_metadata"):
+            self._checkpoint()
+            self.pending_delivery = kind == "inter_agent_communication_metadata"
+        elif kind == "response_item":
+            if not (delivery and event == "agent_message") and _instruction(record, payload):
+                self._checkpoint()
+                if event == "message" and payload.get("role") == ir.USER:
+                    self.pending_user = payload.get("content")
+            role, blocks = response_blocks(payload)
+            self.append(payload, role, blocks, ts)
+
+    def append(self, payload, role, blocks, ts):
         if not blocks:
             if payload.get("type") == "reasoning" and payload.get("encrypted_content"):
                 self.encrypted += 1
@@ -205,8 +271,8 @@ class CodexAdapter(BaseAdapter):
             self._name_cache = (snapshot, out)
         return out
 
-    def discover(self, *, names=None) -> Iterable[SessionInfo]:
-        rows = list(self._rollouts(names))
+    def discover(self, *, names=None, lookup=None) -> Iterable[SessionInfo]:
+        rows = list(self._rollouts(names, lookup))
         counts = Counter(row.id for row in rows)
         for row in rows:
             row.native_id = row.id
@@ -215,7 +281,8 @@ class CodexAdapter(BaseAdapter):
                 row.id = self._selector(row)
             yield row
 
-    def _rollouts(self, names=None) -> Iterable[SessionInfo]:
+    def _rollouts(self, names=None, lookup=None) -> Iterable[SessionInfo]:
+        lookup = lookup or RolloutLookup(self)
         if names is None:
             names = self._name_index()
         for path in self._iter_files(self.home, "rollout-*.jsonl*"):
@@ -226,8 +293,8 @@ class CodexAdapter(BaseAdapter):
             elif not path.endswith(".jsonl"):
                 continue
             try:
-                info = self._cached_summary(path, lambda path=path: self._peek(path))
-            except (ValueError, AttributeError, TypeError) as exc:
+                info = self._cached_summary(path, lambda path=path: self._peek(path, lookup))
+            except (ValueError, AttributeError, TypeError, OSError, OverflowError, RecursionError) as exc:
                 stem = os.path.basename(path).rsplit(".jsonl", 1)[0]
                 sid = stem[-36:] if len(stem) >= 36 else stem
                 stat = self._stat(path)
@@ -256,7 +323,7 @@ class CodexAdapter(BaseAdapter):
             return matches[0] if matches else None
         return super().find_path(sid)
 
-    def _peek(self, path: str) -> Optional[SessionInfo]:
+    def _peek(self, path: str, lookup=None) -> Optional[SessionInfo]:
         st = self._stat(path)
         sid = None
         cwd = ""
@@ -264,7 +331,8 @@ class CodexAdapter(BaseAdapter):
         created_ms = None
         updated_ms = None
         replay = _Replay()
-        for rec, _trunc in read_jsonl(path, MAX_SCAN_BYTES, strict=True):
+        history = History(lookup or RolloutLookup(self), MAX_SCAN_BYTES)
+        for rec in history.records(path):
             rt = rec.get("type")
             pl = rec.get("payload") or {}
             ts = safe_ms(rec.get("timestamp"))
@@ -274,11 +342,7 @@ class CodexAdapter(BaseAdapter):
                 model = pl.get("model") or pl.get("model_provider") or ""
             elif rt == "turn_context":
                 cwd = cwd or pl.get("cwd") or ""
-            elif rt == "response_item":
-                role, blocks = self._response_blocks(pl)
-                replay.append(rec, pl, role, blocks, ts)
-            elif rt == "event_msg" and pl.get("type") == "thread_rolled_back":
-                replay.rollback(pl.get("num_turns"))
+            replay.observe(rec, pl, ts, self._response_blocks)
             if ts is not None:
                 created_ms = ts if created_ms is None else min(created_ms, ts)
                 updated_ms = ts if updated_ms is None else max(updated_ms, ts)
@@ -293,7 +357,7 @@ class CodexAdapter(BaseAdapter):
             source=self.name, id=str(sid), title=replay.first_user or message_text('ui.untitled_session'),
             cwd=cwd.replace("\\", "/"), model=model,
             created_ms=created_ms, updated_ms=updated_ms or st["updated_ms"],
-            size=st["size"], turns=replay.count, path=path,
+            size=st["size"], turns=replay.count, path=path, dependencies=tuple(history.dependencies),
         )
 
     # ---------------- 读取 ----------------
@@ -343,14 +407,14 @@ class CodexAdapter(BaseAdapter):
             raise FileNotFoundError(message_text('err.codex_session_not_found_sid', sid=sid))
         return self._parse(path)
 
-    def _parse(self, path: str, *, names=None) -> ir.Conversation:
+    def _parse(self, path: str, *, names=None, lookup=None) -> ir.Conversation:
         if names is None:
             names = self._name_index()
         conv = ir.Conversation(source=self.name, path=path,
                                truncated=os.path.getsize(path) > MAX_SCAN_BYTES)
         replay = _Replay(conv)
-        for rec, truncated in read_jsonl(path, MAX_SCAN_BYTES, strict=True):
-            conv.truncated = conv.truncated or truncated
+        history = History(lookup or RolloutLookup(self), MAX_SCAN_BYTES)
+        for rec in history.records(path):
             rt = rec.get("type")
             pl = rec.get("payload") or {}
             ts = safe_ms(rec.get("timestamp"))
@@ -375,15 +439,17 @@ class CodexAdapter(BaseAdapter):
                 if not conv.model and pl.get("model"):
                     conv.model = pl["model"]
 
-            elif rt == "response_item":
-                role, blocks = self._response_blocks(pl)
-                replay.append(rec, pl, role, blocks, ts)
-            elif rt == "event_msg" and pl.get("type") == "thread_rolled_back":
-                replay.rollback(pl.get("num_turns"))
+            replay.observe(rec, pl, ts, self._response_blocks)
 
             if ts is not None:
                 conv.updated_at = iso(ts)
 
+        if history.has_parent or history.has_hidden_prefix:
+            conv.meta["native_blocker"] = message_text('err.codex_dependent_native')
+            if not conv.turns:
+                conv.meta["history_cleared"] = True
+        if history.external_images:
+            conv.meta.setdefault("notes", []).append(message_text('msg.codex_external_images'))
         if replay.encrypted:
             conv.meta["encrypted_reasoning"] = replay.encrypted
         if replay.rewound and not conv.turns:

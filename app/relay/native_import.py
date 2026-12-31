@@ -173,6 +173,10 @@ def _find_native_id(rows, fallback):
 def _native_jsonl(source, target, conv, cwd, requested_id):
     rows = _jsonl(conv.path)
     native = source.source
+    if native == "codex" and any(
+            r.get("type") == "session_meta" and any((r.get("payload") or {}).get(k) is not None for k in
+                                                      ("history_base", "subagent_history_start_ordinal")) for r in rows):
+        raise ValueError(message_text('err.codex_dependent_native'))
     old_id = _find_native_id(rows, Path(conv.path).stem) if native in ("workbuddy", "workbuddy_ai", "codebuddy") else conv.id
     sid = validate_session_id(requested_id or old_id)
     if requested_id and native in ("claude", "claude_sdk", "codex"):
@@ -499,6 +503,8 @@ def _migrate(source, target, sid, cwd, session_id, dsh_compression, mode, target
     for root in getattr(target, "roots", [getattr(target, "root", target.home)]):
         _check_destination(root, source)
     conv = source.read(sid)
+    if conv.meta.get('native_blocker'):
+        raise ValueError(conv.meta['native_blocker'])
     if conv.truncated:
         raise ValueError(message_text('err.source_session_exceeds_the_read_limit_complete_migration_is_not_possible'))
     from . import preview

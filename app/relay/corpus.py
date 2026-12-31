@@ -95,7 +95,10 @@ def _index_rows(adapter, stopped):
 
     # Calling read(id) for every file would enumerate and parse the directory
     # once per id. Only use paths produced by this scan, never cached locators.
-    options = {'names': adapter._name_index()} if isinstance(adapter, registry.CodexAdapter) else {}
+    options = {}
+    if isinstance(adapter, registry.CodexAdapter):
+        from .adapters.codex_history import RolloutLookup
+        options = {'names': adapter._name_index(), 'lookup': RolloutLookup(adapter)}
     rows = []
     for row in adapter.discover(**options):
         if stopped():

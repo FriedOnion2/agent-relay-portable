@@ -49,9 +49,10 @@ class CodexHistoryTests(unittest.TestCase):
 
     def test_rollbacks_remove_logical_turns_with_tools_and_not_future_messages(self):
         answer = {'type': 'message', 'role': 'assistant', 'content': 'answer'}
-        doc = self._replay(2, 'first', answer, 'gone', {'type': 'function_call', 'name': 'shell', 'call_id': 'a'},
+        doc = self._replay(2, 'first', answer, 'gone',
+                           {'type': 'event_msg', 'payload': {'type': 'user_message', 'message': 'gone'}},
+                           {'type': 'function_call', 'name': 'shell', 'call_id': 'a'},
                            {'type': 'function_call_output', 'call_id': 'a', 'output': 'discarded'},
-                           {'type': 'event_msg', 'payload': {'type': 'user_message', 'message': 'duplicate'}},
                            {'type': 'reasoning', 'encrypted_content': 'opaque'}, 1, 'again', 0, answer)
         self.assertEqual([t.text() for t in doc.turns], ['first', 'answer', 'again', 'answer'])
         self.assertNotIn('encrypted_reasoning', doc.meta)
@@ -75,6 +76,26 @@ class CodexHistoryTests(unittest.TestCase):
                      'content': [{'type': 'output_text', 'text': json.dumps(inter)}]}]:
             doc = self._replay('keep', earlier, item, earlier, 1)
             self.assertEqual([t.text() for t in doc.turns], ['keep', 'keep answer'])
+
+    def test_adjacent_user_events_only_merge_when_content_and_attachments_match(self):
+        event = {'type': 'event_msg', 'payload': {'type': 'user_message', 'message': 'child'}}
+        self.assertEqual([t.text() for t in self._replay('parent', event, 1).turns], ['parent'])
+        self.assertEqual([t.text() for t in self._replay('parent', event).turns], ['parent', 'child'])
+        self.assertEqual([t.text() for t in self._replay('child', {'type': 'reasoning'}, event, 1).turns], ['child'])
+        parts = [{'type': 'input_text', 'text': 'chi'}, {'type': 'input_text', 'text': 'ld'},
+                 {'type': 'input_image', 'file_id': 'f'}, {'type': 'input_audio', 'audio_url': 'clip'}]
+        item = {'type': 'message', 'role': 'user', 'content': parts}
+        self.assertEqual(len(self._replay(item, event, 1).turns), 1)
+        event['payload'].update(file_ids=['f'], image_order=['file'], audio=['clip'])
+        self.assertFalse(self._replay(item, event, 1).turns)
+        event['payload']['local_images'] = ['unread.png']
+        self.assertEqual(len(self._replay(item, event, 1).turns), 1)
+        meta = {'type': 'inter_agent_communication_metadata', 'payload': {}}
+        message = {'type': 'agent_message', 'content': 'side request'}
+        self.assertEqual([t.text() for t in self._replay('keep', meta, message, 1).turns], ['keep'])
+        self.assertFalse(self._replay('gone', meta, message, 2).turns)
+        delivered = {'type': 'inter_agent_communication', 'payload': {}}
+        self.assertEqual([t.text() for t in self._replay('keep', delivered, 1).turns], ['keep'])
 
     def test_title_index_reuses_unchanged_bytes_and_reads_same_size_renames(self):
         with tempfile.TemporaryDirectory() as root:
@@ -146,7 +167,8 @@ class CodexHistoryTests(unittest.TestCase):
                 self.assertEqual(len(current), 519)
                 self.assertNotIn('1', current)
                 self.assertEqual(current['0'].cwd, '/updated-fixture')
-                peek.assert_called_once_with(str(day / 'rollout-0.jsonl'))
+                peek.assert_called_once()
+            self.assertEqual(peek.call_args.args[0], str(day / 'rollout-0.jsonl'))
 
     def test_completed_history_includes_reasoning_arguments_results_and_order(self):
         with tempfile.TemporaryDirectory() as root:

@@ -80,6 +80,8 @@ def report(conv, target, options, destination, native=False):
     if not conv.turns and not native:
         blockers.append(message_text('msg.the_source_session_has_nothing_to_migrate_the_file_is_empty_or_cannot_be_parsed'))
     if native:
+        if conv.meta.get('native_blocker'):
+            blockers.append(conv.meta['native_blocker'])
         counts['preserved'][message_text('msg.native_records_original_format_kept')] = len(conv.turns)
         counts['degraded'][message_text('msg.project_metadata_mapped_to_the_new_directory')] = 1
         counts['unknown'][message_text('msg.attachments_side_channel_subagents_app_databases_and_full_resume_state')] = 1

@@ -35,6 +35,8 @@ def collect_session(agent, sid, root=None):
     native = getattr(source, "source", source.name)
     adapter = getattr(source, "adapter", source)
     conv = source.read(sid)
+    if conv.meta.get('native_blocker'):
+        raise ValueError(conv.meta['native_blocker'])
     if conv.truncated:
         raise ValueError(message_text('err.source_session_is_incomplete_cannot_save_a_native_storage_package'))
     roots = [Path(value).resolve() for value in getattr(adapter, "roots", [adapter.root])]
