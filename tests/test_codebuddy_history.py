@@ -1,0 +1,130 @@
+"""CodeBuddy CLI branch markers, IDE manifest resolution and index freshness."""
+import json
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'app'))
+from relay import archive, corpus, preview
+from relay.adapters.codebuddy import CodeBuddyAdapter
+from relay.adapters.workbuddy import WorkBuddyAdapter
+
+
+def message(identity, parent, body, role='user', **flags):
+    return dict(id=identity, type='message', parentId=parent, role=role, content=[dict(type='text', text=body)],
+                providerData=flags)
+
+
+class CodeBuddyReplayTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.home = self.root / 'client'
+        self.source = CodeBuddyAdapter(str(self.home))
+        self.path = self.home / 'projects' / 'project' / 'session.jsonl'
+        self.path.parent.mkdir(parents=True)
+        self.origin = [message('a', None, 'first'), message('b', 'a', 'second', 'assistant'),
+                       message('c', 'b', 'discarded'), message('d', 'c', 'previous', 'assistant')]
+        env = patch.dict(os.environ, {'RELAY_CODEBUDDY_HOME': str(self.home)})
+        env.start()
+        self.addCleanup(env.stop)
+
+    def read(self, rows):
+        self.path.write_bytes(b''.join(json.dumps(r).encode() + b'\n' for r in rows))
+        listed = next(self.source.discover())
+        conv = self.source.read(listed.id)
+        self.assertTrue(listed.readable)
+        self.assertEqual(len(conv.turns), listed.turns)
+        return conv
+
+    def test_rewind_followed_by_metadata_and_resend(self):
+        rows = self.origin + [dict(type='resend-fork-notice', id='x', parentId='b'),
+                              dict(type='file-history-snapshot', id='meta')]
+        self.assertEqual([t.text() for t in self.read(rows).turns], ['first', 'second'])
+        rows += [message('e', 'b', 'edited'), message('f', 'e', 'latest', 'assistant')]
+        self.assertEqual([t.text() for t in self.read(rows).turns], ['first', 'second', 'edited', 'latest'])
+        rows.append(dict(type='resend-fork-notice', id='y'))
+        self.assertTrue(self.read(rows).meta['history_cleared'])
+        rows += [message('g', None, 'new root')]
+        self.assertEqual([t.text() for t in self.read(rows).turns], ['new root'])
+
+    def test_clear_and_content_filter_never_resurrect_old_turns(self):
+        for row in [message('s', 'd', 'divider', 'system', isSessionSeparator=True),
+                    message('clear-id', 'd', 'divider', 'system'),
+                    message('session-separator-id', 'd', 'divider', 'system')]:
+            rows = self.origin + [row]
+            self.assertTrue(self.read(rows).meta['history_cleared'])
+            rows.append(message('fresh', row['id'], 'fresh'))
+            self.assertEqual([t.text() for t in self.read(rows).turns], ['fresh'])
+        rows = self.origin + [message('filtered', 'b', 'notice', 'assistant', contentFilterNotice=True)]
+        self.assertNotIn('discarded', str(self.read(rows).to_dict()))
+        for role in ('user-context', 'current-context', 'additional-data'):
+            self.assertFalse(self.read(self.origin + [message('hidden', 'd', 'secret', role)]).turns[-1].text() == 'secret')
+
+    def test_no_fork_does_not_deduplicate_raw_shared_ids(self):
+        rows = self.origin + [dict(type='function_call', id='d', parentId='d', name='inspect', arguments={})]
+        self.assertEqual(self.read(rows).stats()['tool_call'], 1)
+        for parent in ('absent', 'd'):
+            with self.assertRaises(ValueError):
+                self.read(rows + [dict(type='resend-fork-notice', id='marker', parentId=parent)])
+
+    def test_title_precedence_and_missing_timestamps_are_stable(self):
+        rows = self.origin + [dict(type='topic', topic='Topic'), dict(type='ai-title', aiTitle='(No content)')]
+        self.assertEqual(self.read(rows).title, 'Topic')
+        rows.append(dict(type='ai-title', aiTitle='Generated'))
+        self.assertEqual(self.read(rows).title, 'Generated')
+        rows += [dict(type='custom-title', customTitle='Recent', timestamp=100),
+                 {'type': 'session-meta', 'meta': {'codebuddy.ai/sessionTitle': [
+                     dict(type='custom-title', customTitle='Old', timestamp=10)]}}]
+        self.assertEqual(self.read(rows).title, 'Recent')
+        with patch('relay.paths.now_ms', side_effect=AssertionError('source has no timestamps')):
+            for adapter in (self.source, WorkBuddyAdapter(str(self.home))):
+                row = next(adapter.discover())
+                conv = adapter.read(row.id)
+                self.assertTrue(all(t.ts is None for t in conv.turns))
+                self.assertEqual(preview.fingerprint(conv.to_dict()), preview.fingerprint(adapter.read(row.id).to_dict()))
+
+    def test_ignore_subagent_files_and_reject_broken_lines(self):
+        self.read(self.origin)
+        sub = self.path.parent / 'session' / 'subagents' / 'log.jsonl'
+        sub.parent.mkdir(parents=True)
+        sub.write_bytes(self.path.read_bytes())
+        self.assertEqual(len(list(self.source.discover())), 1)
+        with self.path.open('ab') as f:
+            f.write(b'{"type":"resend-fork-notice"')
+        self.assertFalse(next(self.source.discover()).readable)
+
+    def test_index_by_manifest_and_rewind_clear_remove_previously_indexed_history(self):
+        self.read(self.origin)
+        session = self.home / 'history' / 'ws' / 's'
+        messages = session / 'messages'
+        messages.mkdir(parents=True)
+        (session / 'index.json').write_text('{"messages":[{"id":"q"}]}', encoding='utf8')
+        path = messages / 'q.json'
+        path.write_text('{"role":"user","message":{"content":"manifestbody"}}', encoding='utf8')
+        db = corpus.Corpus(self.root / 'index')
+        first = db.update(sources=['codebuddy'], packages=False)
+        self.assertEqual(first['indexed'], 2, first)
+        self.assertTrue(db.search('manifestbody')['results'])
+        self.assertTrue(db.search('discarded')['results'])
+        path.write_text('{"role":"user","message":{"content":"revised"}}', encoding='utf8')
+        self.read(self.origin + [dict(type='resend-fork-notice', id='x')])
+        update = db.update(sources=['codebuddy'], packages=False)
+        self.assertTrue(update['ok'], update)
+        self.assertFalse(db.search('discarded')['results'])
+        self.assertFalse(db.search('manifestbody')['results'])
+        self.assertTrue(db.search('revised')['results'])
+        original = archive.is_link
+        with patch.object(archive, 'is_link', side_effect=lambda p: Path(p) == messages or original(p)):
+            row = next(r for r in self.source.discover() if r.id.startswith('ide:'))
+            self.assertFalse(row.readable)
+            with self.assertRaises(ValueError):
+                self.source.read(row.id)
+
+
+if __name__ == '__main__':
+    unittest.main()

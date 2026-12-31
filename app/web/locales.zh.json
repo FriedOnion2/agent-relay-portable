@@ -1280,5 +1280,6 @@
   "msg.dsh_sqlite_read_note": "读取 DSH 的 SQLite 分段历史和冷归档。备份只包含所选会话，恢复到 AgentRelay。",
   "err.codex_lineage": "无法核对 Codex 分支引用、序号或字节位置。请确认父会话完整且可读取。",
   "err.codex_dependent_native": "此 Codex 会话引用父记录或包含隐藏的继承上下文，无法单独原生打包或恢复。请用格式转换导出可见对话。",
-  "msg.codex_external_images": "原始记录引用 Codex 共享图片。未读取或复制共享图库。"
+  "msg.codex_external_images": "原始记录引用 Codex 共享图片。未读取或复制共享图库。",
+  "err.codebuddy_branch": "CodeBuddy 分支包含缺失、重复或循环的消息引用。为避免导出已撤回的消息，已停止读取。"
 }

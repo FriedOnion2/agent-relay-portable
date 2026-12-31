@@ -1280,5 +1280,6 @@
   "msg.dsh_sqlite_read_note": "Reads segmented DSH SQLite history and cold archives. Each backup contains only the selected session and restores into AgentRelay.",
   "err.codex_lineage": "Cannot verify the Codex history reference, ordinals or byte range. Check that the parent rollout is available and complete.",
   "err.codex_dependent_native": "This Codex thread references a parent or contains hidden inherited context. Use history conversion to export the visible conversation. Standalone native backup and restore are unavailable.",
-  "msg.codex_external_images": "The rollout references shared Codex images. The shared image store is neither read nor copied."
+  "msg.codex_external_images": "The rollout references shared Codex images. The shared image store is neither read nor copied.",
+  "err.codebuddy_branch": "The CodeBuddy branch has missing, duplicate or circular message references. Reading stopped to avoid exporting discarded messages."
 }

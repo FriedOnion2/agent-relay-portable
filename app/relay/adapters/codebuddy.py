@@ -5,10 +5,12 @@ from ..messages import text as message_text, error_text
 import json
 import os
 import re
-from .. import ir
+from pathlib import Path
+from .. import archive, ir
+from . import codebuddy_history
 from ..clean import strip_scaffolding
 from ..locations import resolve_home, default_home
-from ..paths import iso, safe_ms, validate_session_id
+from ..paths import iso, read_jsonl, safe_ms, validate_session_id
 from .base import SessionInfo
 from .workbuddy import WorkBuddyAdapter
 from .dsh import blocks, json_text
@@ -61,6 +63,8 @@ class CodeBuddyAdapter(WorkBuddyAdapter):
             projects = os.path.join(root, "projects")
             for path in self._iter_files(projects, "*.jsonl"):
                 rel = os.path.relpath(path, root).replace("\\", "/")
+                if "subagents" in rel.split("/")[2:-1]:
+                    continue  # Nested agent logs cannot be restored as root sessions.
                 yield f"cli:{root_index}:{rel}", path, "cli"
             for path in self._iter_files(root, "index.json"):
                 relative = os.path.relpath(path, root).replace("\\", "/")
@@ -70,8 +74,11 @@ class CodeBuddyAdapter(WorkBuddyAdapter):
                     yield f"ide:{root_index}:{relative}", path, "ide"
 
     def _json(self, path, budget=None):
-        with open(path, "rb") as f:
-            raw = f.read(MAX_SCAN_BYTES + 1)
+        file = Path(path)
+        if (archive.is_link(file.parent) or not any(
+                Path(root).resolve() in file.resolve().parents for root in self.roots)):
+            raise ValueError(message_text('err.only_regular_files_can_be_packaged_symbolic_links_are_excluded'))
+        raw = archive.read_file(file)
         if budget is not None:
             budget[0] += len(raw)
         if len(raw) > MAX_SCAN_BYTES or (budget and budget[0] > MAX_SCAN_BYTES):
@@ -83,10 +90,10 @@ class CodeBuddyAdapter(WorkBuddyAdapter):
             error, conv = "", None
             st = self._stat(path)
             try:
-                if format_name == "cli" and not self._peek(path, {}):
-                    continue
                 conv = self._parse_source(path, format_name)
-            except (ValueError, OSError, TypeError, AttributeError, KeyError) as exc:
+                if format_name == "cli" and not conv.turns and not conv.title and not conv.meta.get("history_cleared"):
+                    continue
+            except (ValueError, OSError, TypeError, AttributeError, KeyError, OverflowError, RecursionError) as exc:
                 error = error_text(exc)
             yield SessionInfo(self.name, sid, (conv.title if conv else message_text('ui.codebuddy_session_title')) or message_text('ui.untitled_session'),
                               conv.cwd if conv else "", (conv.model or "") if conv else "",
@@ -98,15 +105,25 @@ class CodeBuddyAdapter(WorkBuddyAdapter):
     def read(self, sid):
         for identity, path, format_name in self._candidates():
             if identity == sid:
-                conv = self._parse_source(path, format_name)
-                conv.id = identity
-                return conv
+                return self._read_selected(identity, path, format_name)
         raise FileNotFoundError(message_text('err.codebuddy_session_not_found_sid', sid=sid))
+
+    def _read_selected(self, identity, path, format_name):
+        conv = self._parse_source(path, format_name)
+        conv.id = identity
+        return conv
 
     def _parse_source(self, path, format_name):
         if format_name == "cli":
-            conv = WorkBuddyAdapter._parse(self, path)
+            if os.path.getsize(path) > MAX_SCAN_BYTES or archive.is_link(path):
+                raise ValueError(message_text('err.codebuddy_session_exceeds_the_32_mib_read_limit'))
+            records = [row for row, _ in read_jsonl(path, MAX_SCAN_BYTES, strict=True)]
+            rows, title, cleared = codebuddy_history.replay(records)
+            conv = self._parse_records(path, ((row, False) for row in rows))
+            conv.title = title or codebuddy_history.fallback_title(conv)
             conv.meta["source_format"] = "codebuddy-cli-jsonl"
+            if cleared:
+                conv.meta["history_cleared"] = True
             return conv
         budget = [0]
         manifest = self._json(path, budget)
@@ -123,7 +140,8 @@ class CodeBuddyAdapter(WorkBuddyAdapter):
                 if item.get("id") == conv.id:
                     conv.title = item.get("name") or ""
                     conv.model = item.get("selectedModelId")
-                    conv.created_at = iso(safe_ms(item.get("createdAt")))
+                    created = safe_ms(item.get("createdAt"))
+                    conv.created_at = iso(created) if created is not None else None
                     break
         seen_results = set()
         for ref in refs:
@@ -138,7 +156,8 @@ class CodeBuddyAdapter(WorkBuddyAdapter):
             extra = object_value(env.get("extra") or {})
             role = env.get("role") or inner.get("role")
             parsed = blocks(inner.get("content"))
-            ts = iso(safe_ms(env.get("createdAt")))
+            created = safe_ms(env.get("createdAt"))
+            ts = iso(created) if created is not None else None
             model = extra.get("modelId") or extra.get("modelName")
             if model:
                 conv.model = model

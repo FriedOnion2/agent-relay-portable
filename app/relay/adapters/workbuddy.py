@@ -119,6 +119,9 @@ class WorkBuddyAdapter(BaseAdapter):
         return self._parse(path)
 
     def _parse(self, path: str) -> ir.Conversation:
+        return self._parse_records(path, read_jsonl(path, MAX_SCAN_BYTES))
+
+    def _parse_records(self, path, records) -> ir.Conversation:
         conv = ir.Conversation(
             source=self.name,
             id=os.path.splitext(os.path.basename(path))[0],
@@ -137,16 +140,17 @@ class WorkBuddyAdapter(BaseAdapter):
         def ensure_assistant(ts_ms):
             nonlocal pending_assistant
             if pending_assistant is None:
-                pending_assistant = ir.Turn(role=ir.ASSISTANT, ts=iso(ts_ms), source_type=f"{self.name}-turn")
+                pending_assistant = ir.Turn(role=ir.ASSISTANT, ts=iso(ts_ms) if ts_ms is not None else None,
+                                            source_type=f"{self.name}-turn")
 
-        for rec, truncated in read_jsonl(path, MAX_SCAN_BYTES):
+        for rec, truncated in records:
             conv.truncated = conv.truncated or truncated
             rt = rec.get("type")
             ts = safe_ms(rec.get("timestamp"))
 
             if rt == "session-meta":
                 conv.meta.update(rec.get("meta") or {})
-                if not conv.created_at:
+                if not conv.created_at and ts is not None:
                     conv.created_at = iso(ts)
 
             elif rt == "ai-title":
@@ -162,7 +166,10 @@ class WorkBuddyAdapter(BaseAdapter):
                     conv.model = model
 
                 blocks: List[ir.Block] = []
-                for b in rec.get("content") or (rec.get("message") or {}).get("content") or []:
+                content = rec.get("content") or (rec.get("message") or {}).get("content") or []
+                if isinstance(content, str):
+                    content = [{"type": "text", "text": content}]
+                for b in content:
                     if not isinstance(b, dict):
                         continue
                     bt = b.get("type")
@@ -179,7 +186,7 @@ class WorkBuddyAdapter(BaseAdapter):
                 if role == ir.USER:
                     flush()
                     # 只有 tool_result 的用户消息也可能是工具回填，这里按纯文本处理即可
-                    conv.turns.append(ir.Turn(role=ir.USER, blocks=blocks, ts=iso(ts),
+                    conv.turns.append(ir.Turn(role=ir.USER, blocks=blocks, ts=iso(ts) if ts is not None else None,
                                               source_type="message"))
                 else:
                     ensure_assistant(ts)
@@ -234,9 +241,7 @@ class WorkBuddyAdapter(BaseAdapter):
 
             # file-history-snapshot 等直接忽略
 
-            if ts and not conv.updated_at:
-                conv.updated_at = iso(ts)
-            if ts:
+            if ts is not None:
                 conv.updated_at = iso(ts)
 
         flush()

@@ -78,7 +78,7 @@ def _dependencies(adapter, row):
     stamp = _stamp(paths)
     # A file need not change when a reader learns to discard stale history.
     # Rebuild only the affected clients' old cache entries on the next update.
-    if native.name in ('codex', 'claude', 'claude_sdk', 'gemini'):
+    if native.name in ('codex', 'claude', 'claude_sdk', 'gemini', 'codebuddy'):
         return 'replay-v2:' + stamp
     return stamp
 
@@ -87,6 +87,12 @@ def _index_rows(adapter, stopped):
     """Resolve unique file-backed sessions once, only for the native JSONL readers."""
     if isinstance(adapter, registry.GrokAdapter):
         yield from adapter.index_rows()
+        return
+    if isinstance(adapter, registry.CodeBuddyAdapter):
+        for row in adapter.discover():
+            if stopped():
+                return
+            yield row, partial(adapter._read_selected, row.id, row.path, row.id.split(':', 1)[0])
         return
     if not isinstance(adapter, (registry.WorkBuddyAdapter, registry.ClaudeAdapter, registry.CodexAdapter)):
         for row in adapter.discover():
