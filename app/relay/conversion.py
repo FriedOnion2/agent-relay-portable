@@ -170,7 +170,7 @@ def _project(conv, target, thinking, redact):
                 return safe(value)
             _bounded(obj)
             removed = []
-            clean = ir.tool_payload(obj, removed)
+            clean = ir.tool_payload(obj, removed, redact=redact_text if redact else None)
             if clean != obj:
                 value = json.dumps(clean, ensure_ascii=False)
             for part in removed:

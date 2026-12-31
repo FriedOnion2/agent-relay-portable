@@ -123,6 +123,9 @@ class ClaudeSdkTests(unittest.TestCase):
             rows.append({"type": "assistant", "uuid": f"a{i}", "parentUuid": f"a{i-1}" if i else "q",
                          "message": {"id": "parallel", "content": [
                              {"type": "tool_use", "id": f"c{i}", "name": "Read", "input": {"i": i}}]}})
+        rows.append(dict(rows[-1]))  # repeated journal UUID
+        rows.append({"type": "user", "uuid": "orphan", "parentUuid": "q", "message": {"content": [
+            {"type": "tool_result", "tool_use_id": "c2", "content": "orphaned"}]}})
         for i in (1, 2, 0):
             content = [{"type": "tool_result", "tool_use_id": f"c{i}", "content": str(i)}]
             if i == 2:
@@ -152,6 +155,14 @@ class ClaudeSdkTests(unittest.TestCase):
             with path.open("a", encoding="utf-8") as output:
                 output.write('{"type":"custom-title","customTitle":"Chosen"}\n{"type":"ai-title","aiTitle":"Later"}\n')
             self.assertEqual(ClaudeSdkAdapter(home=root).read("session").title, "Chosen")
+
+    def test_sidechain_only_leaf_still_exposes_its_main_ancestors(self):
+        from relay.adapters.claude import active_chain
+        rows = [{"type": "user", "uuid": "q", "parentUuid": None},
+                {"type": "assistant", "uuid": "a", "parentUuid": "q"},
+                {"type": "assistant", "uuid": "side", "parentUuid": "a", "isSidechain": True}]
+        chain, _ = active_chain(rows)
+        self.assertEqual([r['uuid'] for r in chain], ['q', 'a'])
 
     def test_active_branch_excludes_sidechains_metadata_and_previous_branches(self):
         records = [

@@ -338,6 +338,25 @@ class ConversionTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 conversion.parse(json.dumps(data).encode())
 
+    def test_embedded_resources_nested_redaction_and_legacy_function_results(self):
+        token = json.dumps({'nested': json.dumps({'token': 'Abcdefghijklmnop'})})
+        payload = [{'type': 'resource', 'resource': {'uri': 'file:///PRIVATE', 'blob': 'PRIVATE'}},
+                   {'type': 'resource_link', 'uri': 'file:///PRIVATE'}, {'count': 0, 'body': token}]
+        rows = conversion.parse(encode({'messages': [
+            {'role': 'user', 'content': 'visible'},
+            {'role': 'assistant', 'function_call': {'name': 'inspect', 'arguments': {'items': payload}}},
+            {'role': 'function', 'name': 'inspect', 'content': payload}]}))
+        self.assertEqual(rows[0].stats()['tool_call'], 1)
+        result = rows[0].turns[-1].blocks[-1]
+        self.assertEqual(result.call_id, 'inspect')
+        self.assertEqual(json.loads(result.output)[-1]['count'], 0)
+        self.assertIn('Abcdefghijklmnop', conversion.render(rows, 'txt'))
+        self.assertEqual(conversion.preview(rows)['omitted']['image'], 4)
+        for target in conversion.TARGETS:
+            output = conversion.render(rows, target, redact_secrets=True)
+            self.assertNotIn('Abcdefghijklmnop', output)
+            self.assertNotIn('PRIVATE', output)
+
     def test_dump_projects_each_conversation_once(self):
         rows = conversion.parse(encode([{'messages': []}, {'messages': [{'role': 'user', 'content': 'ok'}]}]))
         with tempfile.TemporaryDirectory() as root, patch.object(conversion, '_project', wraps=conversion._project) as project:

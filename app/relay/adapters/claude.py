@@ -64,7 +64,10 @@ def _parallel_tools(entries, chain, visited):
             siblings.setdefault(key, []).append(entry)
 
     answered = {cid for r in chain for cid in _call_ids(r, "tool_result", "tool_use_id")}
-    for entry in entries:
+    groups = {entry["uuid"]: _response_key(entry) for entry in entries}
+    # Direct children of the tool-producing response take precedence over
+    # out-of-order recovery rows that only carry a matching tool ID.
+    for entry in sorted(entries, key=lambda row: groups.get(row.get("parentUuid")) not in anchors):
         if (entry["uuid"] in visited or not _visible(entry) or entry.get("type") != "user"
                 or not entry.get("parentUuid")):
             continue
@@ -73,6 +76,9 @@ def _parallel_tools(entries, chain, visited):
             continue
         owner = owners.get(ids[0])
         if not owner or owner not in anchors or owner[0] != entry.get("agentId"):
+            continue
+        parent = groups.get(entry.get("parentUuid"))
+        if parent and parent != owner:
             continue
         if any(owners.get(cid) != owner for cid in ids):
             continue
@@ -103,6 +109,7 @@ def active_chain(records):
         return records, []
     indexed = {r["uuid"]:r for r in entries}
     positions = {r["uuid"]:i for i, r in enumerate(entries)}
+    entries = list(indexed.values())
     parents = {r.get("parentUuid") for r in entries if r.get("parentUuid")}
     leaves = []
     for terminal in entries:
@@ -116,12 +123,12 @@ def active_chain(records):
                 break
             current = indexed.get(current.get("parentUuid"))
     main_leaves = [r for r in leaves if _visible(r)]
-    if not main_leaves:
+    if not leaves:
         # A cycle is corrupt, not an empty conversation.
-        if not leaves and any(r.get("type") in ("user", "assistant") and _visible(r) for r in entries):
+        if any(r.get("type") in ("user", "assistant") and _visible(r) for r in entries):
             raise ValueError(message_text('err.claude_parentuuid_chain_contains_a_cycle_cannot_determine_the_valid_session'))
         return [r for r in records if r.get("type") in TITLE_TYPES], []
-    current = max(main_leaves, key=lambda r:positions[r["uuid"]])
+    current = max(main_leaves or leaves, key=lambda r:positions[r["uuid"]])
     chain, visited = [], set()
     while current:
         uid = current["uuid"]

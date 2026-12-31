@@ -174,7 +174,7 @@ def is_thought(value):
             or (isinstance(metadata, dict) and metadata.get('channel') == 'analysis'))
 
 
-def tool_payload(value, omitted, depth=0):
+def tool_payload(value, omitted, depth=0, *, redact=None):
     """Strip private fields even in JSON serialized inside a tool response."""
     if depth > 64:
         omitted.append(Block(RAW))
@@ -187,16 +187,19 @@ def tool_payload(value, omitted, depth=0):
         except (ValueError, RecursionError):
             omitted.append(Block(RAW))
             return ''
-        clean = tool_payload(decoded, omitted, depth + 1)
-        return value if clean == decoded else json.dumps(clean, ensure_ascii=False, allow_nan=False)
+        clean = tool_payload(decoded, omitted, depth + 1, redact=redact)
+        rendered = value if clean == decoded else json.dumps(clean, ensure_ascii=False, allow_nan=False)
+        return redact(rendered) if redact else rendered
     if isinstance(value, list):
-        return [tool_payload(item, omitted, depth + 1) for item in value]
+        return [tool_payload(item, omitted, depth + 1, redact=redact) for item in value]
     if not isinstance(value, dict):
         return value
     if hidden(value):
         omitted.append(Block(RAW))
         return {}
-    if value.get('type') in MEDIA_KINDS or value.get('content_type') in MEDIA_KINDS:
+    resource = (value.get('type') == 'resource' and isinstance(value.get('resource'), dict)
+                or value.get('type') == 'resource_link' and 'uri' in value)
+    if resource or value.get('type') in MEDIA_KINDS or value.get('content_type') in MEDIA_KINDS:
         omitted.append(Block(IMAGE))
         return {}
     if is_thought(value):
@@ -211,7 +214,7 @@ def tool_payload(value, omitted, depth=0):
         elif key in ('thinking', 'reasoning_content') and isinstance(part, str):
             omitted.append(Block.thinking_block(part))
         elif key not in ('thoughtSignature', 'thought_signature', 'encrypted_content', 'signature'):
-            result[key] = tool_payload(part, omitted, depth + 1)
+            result[key] = tool_payload(part, omitted, depth + 1, redact=redact)
     return result
 
 

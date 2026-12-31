@@ -47,7 +47,10 @@ def _result(value):
     # Flatten typed text parts. Preserve ordinary structured results (including
     # false and zero) as JSON after tool_payload has removed provider fields.
     if isinstance(value, list):
-        return '\n'.join(_result(p) for p in value if p not in ({}, None))
+        if all(isinstance(p, str) or (isinstance(p, dict) and
+               (not p or p.get('type') in ('text', 'output_text', 'input_text') or set(p) == {'text'})) for p in value):
+            return '\n'.join(_result(p) for p in value if p)
+        return _json(value)
     if isinstance(value, dict):
         if not value:
             return ''
@@ -111,6 +114,9 @@ def _blocks(content):
 def _turn(row):
     role = row.get('role', row.get('sender'))
     role = {'human': ir.USER, 'grok': ir.ASSISTANT, 'model': ir.ASSISTANT}.get(role, role)
+    legacy_result = role == 'function'
+    if legacy_result:
+        role = 'tool'
     if role not in (ir.USER, ir.ASSISTANT, ir.SYSTEM, 'tool'):
         raise invalid()
     content = row.get('content')
@@ -132,12 +138,15 @@ def _turn(row):
     elif role == 'tool':
         role = ir.ASSISTANT
         result = _result(ir.tool_payload(content, blocks))
-        blocks.append(ir.Block.tool_result(_string(row.get('tool_call_id')), result, _error_flag(row)))
+        blocks.append(ir.Block.tool_result(_string(row.get('name' if legacy_result else 'tool_call_id')), result, _error_flag(row)))
     else:
         thought = _string(row.get('thinking') or row.get('reasoning_content'))
         if thought:
             blocks.append(ir.Block.thinking_block(thought))
         blocks.extend(_blocks(content))
+        if row.get('function_call') is not None:
+            call = row['function_call']
+            blocks.extend(_blocks({'type': 'function_call', 'id': call.get('name'), 'function': call}))
         for call in _list(row.get('tool_calls') or []):
             if not isinstance(call, dict):
                 raise invalid()
