@@ -33,6 +33,11 @@ def _norm_cwd(cwd: str) -> str:
     return normalized.lower() if windows else normalized
 
 
+def _file_stamp(path):
+    st = os.stat(path)
+    return st.st_size, st.st_mtime_ns, st.st_ctime_ns, st.st_ino
+
+
 @dataclass
 class SessionInfo:
     """列表用的轻量会话信息（不读取全文）。"""
@@ -54,11 +59,17 @@ class SessionInfo:
     variant_count: int = 1
     dependencies: tuple = ()  # Internal files used by the index. Never expose these in list results.
     dependency_digest: str = ""  # Content already read while resolving shared histories.
+    file_stamp: tuple = ()
+
+    def check_current(self):
+        if self.file_stamp and _file_stamp(self.path) != self.file_stamp:
+            raise ValueError(message_text('err.session_changed_during_scan'))
 
     def to_dict(self) -> Dict[str, Any]:
         d = asdict(self)
         d.pop("dependencies", None)
         d.pop("dependency_digest", None)
+        d.pop("file_stamp", None)
         d["created"] = local_str(self.created_ms)
         d["updated"] = local_str(self.updated_ms)
         d["size_str"] = human_size(self.size)
@@ -124,8 +135,7 @@ class BaseAdapter:
 
     def _cached_summary(self, path, load):
         """Cache small list rows only; changed files and failed reads are retried."""
-        st = os.stat(path)
-        stamp = (st.st_size, st.st_mtime_ns, st.st_ctime_ns)
+        stamp = _file_stamp(path)
         cache = getattr(self, "_summary_cache", None)
         if cache is None:
             cache = self._summary_cache = OrderedDict()
@@ -134,6 +144,8 @@ class BaseAdapter:
             cache.move_to_end(path)
             return replace(cached[1])
         row = load()
+        if row is not None:
+            row.file_stamp = stamp
         cache.pop(path, None)
         # Shared histories can change or become ambiguous without a leaf edit.
         if row is not None and row.readable and not row.dependencies:

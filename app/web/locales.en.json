@@ -204,6 +204,7 @@
   "err.skill_package_lacks_skill_md_or_contains_non_skill_entries": "Skill package lacks SKILL.md or contains non-Skill entries",
   "err.source_codebuddy_workspace_index_lacks_this_session_complete_migration_is_not_possible": "Source CodeBuddy workspace index lacks this session; complete migration is not possible",
   "err.source_file_is_changing_update_the_index_again": "Source file is changing; update the index again",
+  "err.session_changed_during_scan": "The session changed during the scan. Wait for the client to finish writing and try again.",
   "err.source_session_exceeds_the_read_limit_complete_migration_is_not_possible": "Source session exceeds the read limit; complete migration is not possible",
   "err.source_session_exceeds_the_read_limit_migration_stopped_you_can_export_the_portion_already": "Source session exceeds the read limit; migration stopped. You can export the portion already read",
   "err.source_session_file_is_outside_the_agent_storage_directory": "Source session file is outside the Agent storage directory",

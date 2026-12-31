@@ -129,7 +129,9 @@ def store_sessions(agent, ids=None, all_sessions=False, root=None):
                 row, read = selected[sid]
                 if not row.readable:
                     raise ValueError(row.error or message_text('msg.session_unreadable'))
-                results.append(archive.write_package(*collect_session(agent, sid, root, read=read)))
+                package = collect_session(agent, sid, root, read=read)
+                row.check_current()
+                results.append(archive.write_package(*package))
             else:
                 results.append(store_session(agent, sid, root))
         except (OSError, ValueError, KeyError) as exc:

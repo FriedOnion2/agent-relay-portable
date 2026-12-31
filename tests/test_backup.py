@@ -432,6 +432,26 @@ class BackupTests(unittest.TestCase):
             self.assertEqual(result['processed'], 0)
             self.assertTrue(result['errors'])
 
+    def test_project_backup_does_not_mix_in_a_replaced_or_rewound_session(self):
+        source = self.sources['workbuddy']
+        source.write(sample(), cwd=str(self.project), session_id='second-id')
+        row = list(source.discover())[-1]
+        path = Path(row.path)
+        before = path.read_bytes()
+        self.assertNotIn('file_stamp', row.to_dict())
+        for mode in ('markdown', 'sessions'):
+            def replace_sibling(state, path=path):
+                path.write_text(json.dumps(dict(type='message', role='user', content='privateproject',
+                                                cwd=str(self.local))) + '\n', encoding='utf8')
+            with self.subTest(mode=mode):
+                path.write_bytes(before)
+                result = backup.export(mode, ['workbuddy'], project='old project', progress=replace_sibling)
+                self.assertFalse(result['ok'])
+                self.assertEqual(result['processed'], 1)
+                self.assertEqual(result['errors'][0]['id'], row.id)
+                _, files = archive.read_package(result['path'])
+                self.assertNotIn(b'privateproject', b''.join(data for data, _ in files.values()))
+
     def test_limits_fail_before_publishing_a_truncated_backup(self):
         first_size = len(Path(self.sources['workbuddy'].read('same-id').path).read_bytes())
         with patch.object(archive, 'MAX_TOTAL', first_size + 5):

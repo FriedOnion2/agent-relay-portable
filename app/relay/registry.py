@@ -166,15 +166,17 @@ def _read_discovered(adapter, row, options):
 
     if not row.readable:
         raise ValueError(row.error or message_text('msg.session_unreadable'))
+    row.check_current()
     path = Path(row.path)
     path.resolve().relative_to(Path(adapter.root).resolve())
     if archive.is_link(path):
         raise ValueError(message_text('err.only_regular_files_can_be_packaged_symbolic_links_are_excluded'))
     conv = adapter._parse(row.path, **options)
+    row.check_current()
     if isinstance(adapter, DshAdapter):
         conv.id = row.id
     elif not conv.truncated and conv.id != (row.native_id or row.id):
-        raise ValueError(message_text('err.source_file_is_changing_update_the_index_again'))
+        raise ValueError(message_text('err.session_changed_during_scan'))
     return conv
 
 

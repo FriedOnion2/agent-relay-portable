@@ -204,6 +204,7 @@
   "err.skill_package_lacks_skill_md_or_contains_non_skill_entries": "Skill 包缺少 SKILL.md 或包含非 Skill 条目",
   "err.source_codebuddy_workspace_index_lacks_this_session_complete_migration_is_not_possible": "源 CodeBuddy 工作区索引缺少此会话，无法完整迁移",
   "err.source_file_is_changing_update_the_index_again": "源文件正在变化，请重新更新索引",
+  "err.session_changed_during_scan": "扫描期间会话已变化。请等客户端完成写入后重试。",
   "err.source_session_exceeds_the_read_limit_complete_migration_is_not_possible": "源会话超过读取限制，无法完整迁移",
   "err.source_session_exceeds_the_read_limit_migration_stopped_you_can_export_the_portion_already": "源会话超过读取限制，迁移已停止；可导出已读取的部分内容",
   "err.source_session_file_is_outside_the_agent_storage_directory": "源会话文件不在 Agent 存储目录内",

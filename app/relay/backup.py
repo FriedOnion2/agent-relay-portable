@@ -131,12 +131,14 @@ def export(mode='all', agents=None, include_thinking=True, progress=None, cancel
             if redact_secrets:
                 text = sensitive.redact_text(text)
             content = {'conversations/%s/%s.md' % (agent, key): (text.encode('utf-8'), False)}
-            item = {'key': key, 'agent': agent, 'title': source.title, 'id': source.id}
+            item = {'key': key, 'agent': agent, 'title': conv.title, 'id': source.id}
             if redact_secrets:
-                item.update(title=sensitive.redact_text(source.title), id=sensitive.redact_text(source.id))
+                item.update(title=sensitive.redact_text(conv.title), id=sensitive.redact_text(source.id))
         else:
             _, manifest, native = (session_store.collect_session(agent, source.id, read=read) if kind == 'session'
                                    else skill_store.collect_skill(agent, source))
+            if kind == 'session':
+                source.check_current()
             metadata, _ = archive.prepare_manifest(manifest, native)
             origin = preview.fingerprint(str(Path(path).resolve()) if kind == 'skill' else str(registry.get(agent).home))
             entry_key, stamp = _item_fingerprint(metadata, origin)
