@@ -19,7 +19,7 @@ CLIENTS = [
     ('DSH', 'smoke_dsh_native.py'),
     ('Grok Build', 'smoke_grok_export.py'),
     ('Claude Code', '需要登录才能续聊，且无法无头驱动'),
-    ('CodeBuddy', 'AgentRelay 只读取 CodeBuddy，没有写入路径可测'),
+    ('CodeBuddy', '已覆盖 CLI 写入与回读，IDE 只读，真实续聊未验证'),
     ('WorkBuddy', '桌面应用，无法在无界面环境启动'),
     ('WorkBuddy AI (International)', '已覆盖隔离 JSONL 传输；桌面侧栏与真实续聊未验证'),
 ]
