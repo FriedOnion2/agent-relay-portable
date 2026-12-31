@@ -172,7 +172,8 @@ class DshAdapter(BaseAdapter):
                            conv.cwd if conv else "", (conv.model or "") if conv else "",
                            safe_ms(conv.created_at) if conv else None,
                            safe_ms(conv.updated_at) if conv else st["updated_ms"], st["size"],
-                           len(conv.turns) if conv else 0, path, not bool(error), error)
+                           len(conv.turns) if conv else 0, path, not bool(error), error,
+                           native_id=conv.id if conv else "")
 
     def read(self, sid):
         matches = []

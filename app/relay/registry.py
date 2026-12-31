@@ -197,6 +197,8 @@ def _read_discovered(adapter, row, options):
         conv.id = row.id
     elif not conv.truncated and conv.id != (row.native_id or row.id):
         raise ValueError(message_text('err.session_changed_during_scan'))
+    if isinstance(adapter, WorkBuddyAdapter):
+        adapter._with_project(conv, row)
     return conv
 
 
@@ -251,7 +253,7 @@ def _write_roots(adapter) -> List[str]:
 def transfer(source: str, sid: str, target: str, cwd: str | None = None,
              session_id: str | None = None, remap_tools: bool = True,
              include_thinking: bool = True, new_title: str | None = None,
-             preview_token: str | None = None, redact_secrets: bool = False) -> Dict[str, Any]:
+             preview_token: str | None = None, redact_secrets: bool = False, *, _read=None) -> Dict[str, Any]:
     """把 source 的一个会话迁移到 target，返回会话信息与新文件路径。"""
     src = get(source)
     dst = get(target)
@@ -260,7 +262,7 @@ def transfer(source: str, sid: str, target: str, cwd: str | None = None,
     if isinstance(src, WindowsSource):
         if not cwd or not os.path.isabs(cwd) or not os.path.isdir(cwd):
             raise ValueError(message_text('err.migration_from_a_cross_system_source_requires_an_existing_local_project_directory_cwd'))
-    conv = src.read(sid)
+    conv = _read() if _read is not None else src.read(sid)
     if conv.truncated:
         raise ValueError(message_text('err.source_session_exceeds_the_read_limit_migration_stopped_you_can_export_the_portion_already'))
     if not conv.turns:

@@ -1,4 +1,7 @@
+import importlib.util
+import json
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 import test_native_import
@@ -47,6 +50,40 @@ class BatchTests(unittest.TestCase):
         res = batch.run('claude', 'codex', ids=ids, cwd=str(self.cwd), on_conflict='new', dry_run=False)
         self.assertEqual(res['migrated'], 1)
         self.assertEqual(len(self.codex_ids()), 2)
+
+    @unittest.skipUnless(importlib.util.find_spec('zstandard'), 'optional DSH writer')
+    def test_dsh_conflict_uses_header_id_instead_of_project_selector(self):
+        ids = self.seed(1)
+        for policy, status in [('skip', 'migrated'), ('skip', 'skipped'), ('new', 'migrated')]:
+            result = batch.run('claude', 'dsh', ids=ids, cwd=str(self.cwd), dry_run=False, on_conflict=policy)
+            self.assertEqual(result['items'][0]['status'], status, result)
+        self.assertEqual(len(list(self.targets['dsh'].discover())), 2)
+
+    def test_dry_run_and_write_agree_when_thinking_would_be_all_that_remains(self):
+        path = Path(self.targets['claude'].home) / 'project' / 'thought.jsonl'
+        path.parent.mkdir(parents=True)
+        path.write_text(json.dumps({'type': 'assistant', 'message': {'content': [
+            {'type': 'thinking', 'thinking': 'private'}]}}) + '\n', encoding='utf-8')
+        for dry in (True, False):
+            result = batch.run('claude', 'codex', ids=['thought'], include_thinking=False,
+                               dry_run=dry, cwd=str(self.cwd))
+            self.assertEqual((result['failed'], result['would-migrate'], result['migrated']), (1, 0, 0))
+        self.assertFalse(self.codex_ids())
+
+    def test_filtered_batch_reuses_one_discovery_and_rejects_a_replaced_selection(self):
+        ids = self.seed(2)
+        source = self.targets['claude']
+        path = Path(source.read(ids[1]).path)
+        def replace_next(i, n, item):
+            if i == 1:
+                path.write_text(json.dumps({'type': 'user', 'cwd': '/unselected',
+                                            'message': {'content': 'unselected'}}) + '\n', encoding='utf-8')
+        with patch.object(source, 'discover', wraps=source.discover) as scans:
+            result = batch.run('claude', 'codex', ids=ids, keyword='会话', cwd=str(self.cwd),
+                               dry_run=False, progress=replace_next)
+        self.assertEqual(scans.call_count, 1)
+        self.assertEqual((result['migrated'], result['failed']), (1, 1))
+        self.assertEqual(self.codex_ids(), {batch.target_id('claude', ids[0], 'codex')})
 
     def test_fail_policy_stops_at_first_conflict(self):
         ids = self.seed()
@@ -97,6 +134,7 @@ class BatchTests(unittest.TestCase):
         self.targets['claude'].write(conv, session_id='leaky')
         res = batch.run('claude', 'codex', ids=['leaky'], cwd=str(self.cwd), dry_run=False, redact_secrets=True)
         self.assertNotIn(secret, Path(res['items'][0]['path']).read_text(encoding='utf-8'))
+        self.assertNotIn(secret, str(res))
 
     def test_progress_callback_reports_every_item(self):
         ids = self.seed()

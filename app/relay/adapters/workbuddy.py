@@ -62,7 +62,8 @@ class WorkBuddyAdapter(BaseAdapter):
             try:
                 with open(p, "r", encoding="utf-8") as f:
                     d = json.load(f)
-                if d.get("sessionId") and d.get("cwd"):
+                if (isinstance(d.get("sessionId"), str) and isinstance(d.get("cwd"), str)
+                        and d["sessionId"] and d["cwd"]):
                     out[d["sessionId"]] = d["cwd"]
             except Exception:
                 continue
@@ -86,7 +87,14 @@ class WorkBuddyAdapter(BaseAdapter):
         path = self.find_path(sid)
         if not path:
             raise FileNotFoundError(message_text('err.workbuddy_session_not_found_sid', sid=sid))
-        return self._parse(path)
+        return self._with_project(self._parse(path))
+
+    def _with_project(self, conv, selection=None):
+        if not conv.cwd:
+            conv.cwd = self._cwd_from_sessions_meta().get(conv.id, '').replace('\\', '/')
+            if selection and selection.cwd != conv.cwd:
+                raise ValueError(message_text('err.session_changed_during_scan'))
+        return conv
 
     def _parse(self, path: str) -> ir.Conversation:
         if archive.is_link(path):

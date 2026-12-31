@@ -452,6 +452,21 @@ class BackupTests(unittest.TestCase):
                 _, files = archive.read_package(result['path'])
                 self.assertNotIn(b'privateproject', b''.join(data for data, _ in files.values()))
 
+    def test_workbuddy_process_metadata_supplies_the_same_project_for_read_and_backup(self):
+        for agent, source in self.sources.items():
+            log = Path(source.home) / 'fixture' / 'meta-only.jsonl'
+            log.parent.mkdir(parents=True)
+            log.write_text('{"type":"message","role":"user","content":"question"}\n', encoding='utf-8')
+            info = Path(source.sessions_meta_dir) / '123.json'
+            info.parent.mkdir(parents=True, exist_ok=True)
+            info.write_text(json.dumps({'sessionId': 'meta-only', 'cwd': '/metadata'}), encoding='utf-8')
+            self.assertEqual(source.read('meta-only').cwd, '/metadata')
+            for mode in ('markdown', 'sessions'):
+                with self.subTest(source=agent, mode=mode):
+                    result = backup.export(mode, [agent], project='/metadata')
+                    self.assertTrue(result['ok'], result)
+                    self.assertEqual(result['processed'], 1)
+
     def test_codebuddy_package_rejects_replaced_messages_after_parsing(self):
         from test_sources import CodeBuddyTests
         home = self.root / 'ide'

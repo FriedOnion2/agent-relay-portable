@@ -8,7 +8,7 @@ import threading
 from pathlib import Path
 from collections import Counter, OrderedDict
 from copy import deepcopy
-from functools import partial
+from functools import lru_cache, partial
 
 from .. import archive, ir
 from ..locations import resolve_home
@@ -227,6 +227,22 @@ class YuanbaoAdapter(ReadOnlyAdapter):
                     return
                 info.dependency_digest = hashlib.sha256(encode(row)).hexdigest()
                 yield info, partial(conversation, row, path)
+
+    def deferred_readers(self):
+        """Sorted migrations can outlive discovery. Retain at most one decoded input."""
+        @lru_cache(maxsize=1)
+        def records(path):
+            return decode(archive.read_file(path))
+
+        def read(info):
+            rows = records(info.path)
+            index = int(info.id.rsplit(':', 1)[1])
+            if index >= len(rows) or hashlib.sha256(encode(rows[index])).hexdigest() != info.dependency_digest:
+                raise ValueError(text('err.session_changed_during_scan'))
+            return conversation(rows[index], info.path)
+
+        for info, _ in self.session_readers(lambda: False):
+            yield info, partial(read, info)
 
     def read(self, sid):
         if not isinstance(sid, str) or not sid.strip():
