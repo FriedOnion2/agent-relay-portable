@@ -53,6 +53,7 @@
 | [research-competitors-2026-10-09.md](research/research-competitors-2026-10-09.md) | 2026-10-09 |
 | [product-priority-2026-10-09.md](research/product-priority-2026-10-09.md) | 2026-10-09 |
 | [collaborator-review-2026-10-12.md](research/collaborator-review-2026-10-12.md) | 2026-10-12 |
+| [从查找到迁移，八个对话历史工具的设计取舍](research/agent-history-tools-2026-12-31.md) | 2026-12-31 |
 
 ## English（`en/`）
 
