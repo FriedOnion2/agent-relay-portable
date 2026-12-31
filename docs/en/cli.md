@@ -20,7 +20,15 @@ RELAY_LANG=en python3 app/cli.py doctor
 
 `--lang` wins over the environment variable, and an unknown language falls back to Chinese. The language is **not** taken from your system locale, so existing scripts keep their output. `--json` output is unaffected; the Markdown written by `export` follows the chosen language.
 
-## Conversation file conversion
+## Conversation history conversion
+
+`convert-session <source> <ID>` reads one local session into a new file. Use the full ID from `list`. Source-specific read limits apply and output is limited to 32 MiB. Use `--preview` to check what will be kept and omitted.
+
+```bash
+python3 app/cli.py --lang en list grok
+python3 app/cli.py --lang en convert-session grok SESSION_ID --to messages-jsonl --redact-secrets --preview
+python3 app/cli.py --lang en convert-session grok SESSION_ID --to messages-jsonl --redact-secrets -o grok.jsonl
+```
 
 `convert-file <file> --preview` lists conversations and export counts without writing a file. Select one with `--number N` (one-based) or omit it for all. Use `-o` to create a new file. Existing files are never overwritten.
 
@@ -32,7 +40,7 @@ python3 app/cli.py --lang en convert-file history.jsonl --to agentrelay-json -o 
 
 The reader recognizes the active ChatGPT branch, Claude and Grok web exports, OpenCode, Gemini CLI, AgentRelay and generic message JSON/JSONL. Use `--from` to constrain detection. Targets are `markdown` (default), `txt`, `messages-json`, `messages-jsonl`, `agentrelay-json`, `gemini-session` and `opencode-session`.
 
-Use `--include-thinking` for readable thinking and `--redact-secrets` for redaction. Gemini CLI and OpenCode 2 require one conversation and always keep only redacted user and assistant text. Input and output are each limited to 32 MiB, with at most 4,096 conversations, 100,000 messages and 64 levels of nesting. Conversion leaves client profiles untouched. See the [format guide and working examples](convert-history.md).
+Both commands accept `--include-thinking` for readable thinking and `--redact-secrets` for redaction. Gemini CLI and OpenCode 2 require one conversation and always keep only redacted user and assistant text. For `convert-file`, input and output are each limited to 32 MiB, with at most 4,096 conversations, 100,000 messages and 64 levels of nesting. Conversion leaves client profiles untouched. See the [format guide and working examples](convert-history.md).
 
 ## Batch backup and import
 

@@ -28,6 +28,8 @@ python app/cli.py convert-file messages.jsonl --number 2 --to agentrelay-json -o
 
 可用 `--from` 限定输入。默认 `auto` 自动识别，`jsonl` 强制按行解析。文件为 UTF-8，允许 BOM。一次处理一个文件，输入和渲染后输出各不超过 32 MiB。最多 4,096 条会话、100,000 条消息，嵌套深度上限 64。超过输出限制时，改选一条或减少导出内容。超过输入限制时，需要先按完整会话拆分。
 
+如果记录已经在本机，运行 `python app/cli.py list grok` 找到完整 ID，再用 `python app/cli.py convert-session grok SESSION_ID --to markdown --redact-secrets -o review.md` 直接导出。换成其他[来源标识](../reference/cli.md)和对应 ID 也可以。原生日志遵循各自的读取限制，输出仍限 32 MiB。此命令同样支持 `--preview` 和下列七种输出。
+
 ## 可以读哪些文件？
 
 | `--from` | 可识别的结构 | 处理规则 |

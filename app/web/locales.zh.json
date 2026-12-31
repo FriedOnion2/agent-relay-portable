@@ -1196,6 +1196,7 @@
   "ui.system_role": "系统",
   "ui.call_label": "工具调用",
   "msg.cli_h_convert_file": "转换对话历史文件",
+  "msg.cli_h_convert_session": "将一条本机会话转换为新文件",
   "msg.cli_h_convert_input": "输入 JSON/JSONL 导出文件",
   "msg.cli_h_convert_output": "创建新文件，预览时可省略",
   "msg.cli_h_convert_from": "输入格式",

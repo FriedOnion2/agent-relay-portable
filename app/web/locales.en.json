@@ -1196,6 +1196,7 @@
   "ui.system_role": "System",
   "ui.call_label": "Tool call",
   "msg.cli_h_convert_file": "Convert conversation history files",
+  "msg.cli_h_convert_session": "Convert one local session to a new file",
   "msg.cli_h_convert_input": "Input JSON/JSONL export file",
   "msg.cli_h_convert_output": "New file to create, optional for a preview",
   "msg.cli_h_convert_from": "Input format",

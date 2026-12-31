@@ -80,7 +80,7 @@ python app/cli.py transfer grok SESSION_ID --to claude --redact-secrets --dry-ru
 
 ## 转换对话历史
 
-解压导出包，拖入一个 JSON 或 JSONL 文件。选择会话和输出格式，检查右侧的工具记录与省略项，再下载。也可以从本机会话详情进入「格式转换」。
+解压导出包，拖入一个 JSON 或 JSONL 文件。选择会话和输出格式，检查右侧的工具记录与省略项，再下载。也可以从本机会话详情进入「格式转换」，或用 `python app/cli.py convert-session grok SESSION_ID --to markdown --redact-secrets -o review.md` 直接导出。
 
 ![历史转换页，左侧选择会话、格式与隐私选项，右侧核对保留和省略内容](docs/images/convert-history.jpg)
 

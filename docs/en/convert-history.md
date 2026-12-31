@@ -28,6 +28,8 @@ python app/cli.py --lang en convert-file messages.jsonl --number 2 --to agentrel
 
 Use `--from` to constrain detection. The default is `auto`. Choose `jsonl` to require line-oriented input. Use UTF-8 with or without a BOM. Convert one file at a time. Input and rendered output are each limited to 32 MiB, with up to 4,096 conversations, 100,000 messages and 64 levels of nesting. If the output is too large, select one conversation or fewer content types. Split oversized input at conversation boundaries first.
 
+For local history, run `python app/cli.py --lang en list grok` to find a full ID. Then run `python app/cli.py --lang en convert-session grok SESSION_ID --to markdown --redact-secrets -o review.md`. You can substitute another [source key](cli.md) and its ID. The native reader's limits apply to the input. Output is limited to 32 MiB. This command also accepts `--preview` and all seven targets below.
+
 ## Inputs
 
 | `--from` | Recognized shape | Interpretation |

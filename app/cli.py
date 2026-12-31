@@ -361,9 +361,12 @@ def cmd_export(args):
         print(md)
 
 
-def cmd_convert_file(args):
+def cmd_convert(args):
     from relay import conversion
-    conversations = conversion.load(args.input, args.source_format)
+    if args.cmd == 'convert-session':
+        conversations = [registry.read_conversation(args.agent, args.id)]
+    else:
+        conversations = conversion.load(args.input, args.source_format)
     if args.preview:
         _print_json(conversion.preview(conversations, args.target_format, args.include_thinking,
                                        args.redact_secrets, args.number, LANG))
@@ -643,16 +646,21 @@ def build_parser():
     from relay import conversion
     convert = sub.add_parser("convert-file", help=T('h_convert_file'))
     convert.add_argument("input", help=T('h_convert_input'))
-    convert.add_argument("-o", "--output", help=T('h_convert_output'))
     convert.add_argument("--from", dest="source_format", default="auto",
                          choices=conversion.SOURCES, help=T('h_convert_from'))
-    convert.add_argument("--to", dest="target_format", default="markdown",
-                         choices=conversion.TARGETS, help=T('h_convert_to'))
     convert.add_argument("--number", type=int, help=T('h_convert_number'))
-    convert.add_argument("--preview", action="store_true", help=T('h_convert_preview'))
-    convert.add_argument("--include-thinking", action="store_true", help=T('h_convert_thinking'))
-    convert.add_argument("--redact-secrets", action="store_true", help=T('h_redact_export'))
-    convert.set_defaults(func=cmd_convert_file)
+    session = sub.add_parser("convert-session", help=T('h_convert_session'))
+    session.add_argument("agent", choices=read_agents)
+    session.add_argument("id")
+    session.set_defaults(number=None)
+    for command in (convert, session):
+        command.add_argument("-o", "--output", help=T('h_convert_output'))
+        command.add_argument("--to", dest="target_format", default="markdown",
+                             choices=conversion.TARGETS, help=T('h_convert_to'))
+        command.add_argument("--preview", action="store_true", help=T('h_convert_preview'))
+        command.add_argument("--include-thinking", action="store_true", help=T('h_convert_thinking'))
+        command.add_argument("--redact-secrets", action="store_true", help=T('h_redact_export'))
+        command.set_defaults(func=cmd_convert)
 
     p4b = sub.add_parser("scan", help=T('h_scan'))
     p4b.add_argument("agent", choices=read_agents)

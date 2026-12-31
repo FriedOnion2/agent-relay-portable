@@ -20,7 +20,15 @@ RELAY_LANG=en python3 app/cli.py doctor
 
 `--lang` 优先于环境变量；写了不认识的语言会回退到中文。语言**不会**从系统区域设置推断，所以已有脚本的输出不会变。`--json` 输出不受影响；`export` 生成的 Markdown 跟随所选语言。
 
-## 对话历史文件转换
+## 对话历史转换
+
+`convert-session <来源> <ID>` 读取一条本机会话并生成独立文件。使用 `list` 返回的完整 ID。读取限制按来源而定，输出最大 32 MiB。可用 `--preview` 先查看保留和省略内容。
+
+```bash
+python3 app/cli.py list grok
+python3 app/cli.py convert-session grok SESSION_ID --to messages-jsonl --redact-secrets --preview
+python3 app/cli.py convert-session grok SESSION_ID --to messages-jsonl --redact-secrets -o grok.jsonl
+```
 
 `convert-file <文件> --preview` 列出文件内的会话和导出统计。可用 `--number N` 从 1 开始选一条，省略时转换全部。预览不会创建文件，实际转换用 `-o` 指定新文件，已有文件不会被覆盖。
 
@@ -32,7 +40,7 @@ python3 app/cli.py convert-file history.jsonl --to agentrelay-json -o archive.js
 
 自动识别 ChatGPT 当前分支、Claude 和 Grok 网页导出、OpenCode、Gemini CLI、AgentRelay 和通用消息 JSON/JSONL。可用 `--from` 限定输入。七种输出为 `markdown`（默认）、`txt`、`messages-json`、`messages-jsonl`、`agentrelay-json`、`gemini-session` 和 `opencode-session`。
 
-可读思考默认排除，按需加 `--include-thinking`。普通输出使用 `--redact-secrets` 开启脱敏。Gemini CLI 与 OpenCode 2 格式要求单选，强制只保留脱敏问答。输入和输出各限 32 MiB，最多 4,096 个会话、100,000 条消息、64 层嵌套。转换不回写客户端目录。见[格式清单与可运行样例](../guide/convert-history.md)。
+两个命令都默认排除可读思考，按需加 `--include-thinking`。普通输出使用 `--redact-secrets` 开启脱敏。Gemini CLI 与 OpenCode 2 格式要求单选，强制只保留脱敏问答。`convert-file` 输入和输出各限 32 MiB，最多 4,096 个会话、100,000 条消息、64 层嵌套。转换不回写客户端目录。见[格式清单与可运行样例](../guide/convert-history.md)。
 
 ## 一键搬家与阅读导出
 

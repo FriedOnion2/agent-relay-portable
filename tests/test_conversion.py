@@ -42,6 +42,45 @@ class ConversionTests(unittest.TestCase):
                 self.assertEqual(cli.main(cmd), 1)
                 self.assertIn('already exists', error.getvalue())
 
+    def test_cli_local_session_supports_every_file_target_without_rewriting_the_source(self):
+        import cli
+        import io
+        from contextlib import redirect_stdout, redirect_stderr
+        from relay import registry
+        from relay.adapters.grok import GrokAdapter
+        with tempfile.TemporaryDirectory() as folder, patch.object(cli, 'LANG', 'en'):
+            root = Path(folder)
+            session = root / 'sessions' / 'project' / 'native-marker'
+            session.mkdir(parents=True)
+            (session / 'summary.json').write_text('{"info":{"id":"native-marker"}}', encoding='utf-8')
+            events = [('user_message_chunk', 'Review'), ('agent_thought_chunk', 'private-thought'),
+                      ('agent_message_chunk', 'Done, token=Abcdefghijklmnop')]
+            source = session / 'updates.jsonl'
+            raw = b'\n'.join(encode({'update': {'sessionUpdate': tag, 'content': value}}) for tag, value in events)
+            source.write_bytes(raw)
+            adapter = GrokAdapter(home=str(root), restored_home=root / 'imports')
+            with patch.dict(registry._CACHE, {'grok': adapter}):
+                for target in conversion.TARGETS:
+                    out = root / (target + '.' + conversion.SUFFIX[target])
+                    cmd = ['--lang', 'en', 'convert-session', 'grok', session.name, '--to', target,
+                           '--redact-secrets', '-o', str(out)]
+                    with self.subTest(target=target), redirect_stdout(io.StringIO()) as log:
+                        self.assertEqual(cli.main(cmd + ['--preview']), 0)
+                        self.assertFalse(out.exists())
+                        report = json.loads(log.getvalue())
+                        self.assertEqual(report['items'], [{'source': 'grok', 'turns': 3, 'title': ''}])
+                        self.assertEqual(report['omitted']['thinking'], 1)
+                        self.assertEqual(cli.main(cmd), 0)
+                        body = out.read_text(encoding='utf-8')
+                        for marker in ('native-marker', 'private-thought', 'Abcdefghijklmnop'):
+                            self.assertNotIn(marker, body)
+                        for word in ('Review', 'Done', 'REDACTED'):
+                            self.assertIn(word, body)
+                        with redirect_stderr(io.StringIO()):
+                            self.assertEqual(cli.main(cmd + ['--include-thinking']), 1)
+                        self.assertEqual(body, out.read_text(encoding='utf-8'))
+            self.assertEqual(source.read_bytes(), raw)
+
     def test_chatgpt_follows_only_the_live_branch_and_drops_hidden_context(self):
         source = {'title': 'Atlas', 'conversation_id': 'c1', 'current_node': 'done', 'mapping': {
             'gone': chat_node('start', 'assistant', 'deleted'),

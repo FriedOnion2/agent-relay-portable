@@ -80,7 +80,7 @@ File-level regression tests cover **42 directed pairs** between the seven write 
 
 ## Convert conversation history
 
-Unzip the export and drop in one JSON or JSONL file. Choose the conversation and output format, check the retained tools and omissions, then download. You can also start from a local session using **Convert files**.
+Unzip the export and drop in one JSON or JSONL file. Choose the conversation and output format, check the retained tools and omissions, then download. From a local session, choose **Convert files** or run `python app/cli.py --lang en convert-session grok SESSION_ID --to markdown --redact-secrets -o review.md`.
 
 ![Choose a conversation, output format and privacy options alongside the export preview](docs/images/convert-history-en.jpg)
 

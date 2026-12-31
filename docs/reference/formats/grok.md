@@ -9,6 +9,7 @@
 ```sh
 python app/cli.py list grok
 python app/cli.py show grok SESSION_ID --head 4
+python app/cli.py convert-session grok SESSION_ID --to markdown --redact-secrets -o grok-review.md
 python app/cli.py transfer grok SESSION_ID --to codex --no-thinking --redact-secrets --dry-run
 python app/cli.py store-sessions grok SESSION_ID
 ```
