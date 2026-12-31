@@ -1284,6 +1284,7 @@
   "ui.convert_skipped": "已跳过 {n} 条没有可导出内容的会话。",
   "err.codex_rollback": "Codex 撤回记录中的轮数无效，无法确定应保留的对话。",
   "err.dsh_db_record": "无法完整读取 DSH 会话。请检查数据库、分段、冷归档和文件完整性。",
+  "err.dsh_db_runtime": "读取 DSH 分段库需要支持 JSON 的 SQLite 3.38 或更高版本。当前为 {version}。请使用新版便携包，或切换到内置兼容 SQLite 的 Python。",
   "err.dsh_db_schema": "仅支持 DeepSeek Harness 的 SQLite 第 3 版数据库，未修改原文件。",
   "msg.dsh_sqlite_read_note": "读取 DSH 的 SQLite 分段历史和冷归档。备份只包含所选会话，恢复到 AgentRelay。",
   "err.codex_lineage": "无法核对 Codex 分支引用、序号或字节位置。请确认父会话完整且可读取。",

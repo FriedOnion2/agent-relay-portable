@@ -29,6 +29,8 @@ python app/cli.py health --output health-output
 Release 构建还在四类设备上验证内置依赖、DSH 导入、共享存储根目录、端口重试、HTTP 与退出，再发布同一个总包。
 跨平台 CI 验证的是项目行为，厂商原生续聊、设备权限和挂载仍需在目标环境确认。
 
+Linux 便携包保留 Ubuntu 22.04 的 glibc 基线。该系统自带的 SQLite 3.37 无法解析 DSH 表结构中的 `->>`。构建与官方程序检查通过[同一个环境准备步骤](../../.github/actions/portable-python/action.yml)选用自带新版 SQLite 的独立 CPython。uv 只用于准备 Linux 构建环境。冻结程序还会单独运行格式自检，检查 JSON 运算符和 FTS5。测试进程使用临时用户目录，忽略已有的 `RELAY_*` 存储、日志和账号设置。
+
 ## 本地索引基准
 
 在仓库根目录运行[基准脚本](../../scripts/benchmark_search.py)。它会在临时目录写入 WorkBuddy 合成 JSONL，分别计时首次建库、无变化刷新、中文首页和英文翻页。每次更新都核对新增或复用数量，查询核对分页结果。生成样例的时间不计入建库。对照旧提交时，把同一脚本复制到旧版的 `scripts/` 下再运行。

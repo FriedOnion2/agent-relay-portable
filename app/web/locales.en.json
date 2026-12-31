@@ -1284,6 +1284,7 @@
   "ui.convert_skipped": "Skipped {n} conversations with no exportable content.",
   "err.codex_rollback": "Invalid Codex rollback count. Cannot determine the retained conversation.",
   "err.dsh_db_record": "Could not read the full DSH session. Check the database, segment history and cold archive.",
+  "err.dsh_db_runtime": "DSH segment stores need SQLite 3.38 or later with JSON support. This runtime uses {version}. Use a current portable build or a Python distribution with a compatible SQLite library.",
   "err.dsh_db_schema": "Expected a DeepSeek Harness schema 3 SQLite database. The original file is unchanged.",
   "msg.dsh_sqlite_read_note": "Reads segmented DSH SQLite history and cold archives. Each backup contains only the selected session and restores into AgentRelay.",
   "err.codex_lineage": "Cannot verify the Codex history reference, ordinals or byte range. Check that the parent rollout is available and complete.",

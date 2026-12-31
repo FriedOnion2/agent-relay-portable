@@ -74,6 +74,11 @@ def check(agent):
                         {'role': 'assistant', 'content': 'health fixture response', 'thinking': 'fixture thinking'}]}]}),
                     encoding='utf-8')
             elif agent == 'dsh_sqlite':
+                from .adapters.dsh_sqlite import runtime_error, supports_native_schema
+                if not supports_native_schema():
+                    row.update(status='unavailable', read='not-tested', native_file_roundtrip='unsupported',
+                               error=runtime_error())
+                    return row
                 _dsh_sqlite_fixture(adapter.database)
             elif agent == 'grok':
                 directory = home / 'sessions' / 'project' / 'health-session'

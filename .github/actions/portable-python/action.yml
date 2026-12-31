@@ -1,0 +1,28 @@
+name: Portable Python
+description: Select a build and client-test interpreter that can read DSH segment stores.
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@v7
+      with:
+        python-version: '3.12'
+    # Stay on Ubuntu 22.04 for the glibc baseline. Its system SQLite 3.37
+    # cannot parse the JSON operators in DSH's generated columns. Use the
+    # SQLite bundled with standalone CPython. uv is only a build tool.
+    - if: runner.os == 'Linux'
+      shell: bash
+      run: |
+        python -m pip install uv==0.14.0
+        uv venv --no-project --managed-python --python 3.12 --seed "$RUNNER_TEMP/relay-build"
+        echo "$RUNNER_TEMP/relay-build/bin" >> "$GITHUB_PATH"
+    - name: Check SQLite JSON and full-text support
+      shell: bash
+      run: |
+        python - <<'PY'
+        import sqlite3, sys
+        print(sys.executable, sqlite3.sqlite_version)
+        db = sqlite3.connect(':memory:')
+        db.execute('CREATE VIRTUAL TABLE probe USING fts5(body)')
+        assert db.execute("SELECT json_valid('{}'), json_type('{}'), '[1]' ->> 0").fetchone() == (1, 'object', 1)
+        db.close()
+        PY

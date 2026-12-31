@@ -46,7 +46,7 @@ AgentRelay Portable moves and converts AI conversations offline. Say you tracked
 
 The desktop browser opens a local page at `http://127.0.0.1:8745/`, trying nearby ports if needed. Click **Stop service** when done. For first-launch and permission issues, see [installation](docs/en/install.md).
 
-**Development version** — Use Python 3.8+. Basic file conversion, search and the web app use the standard library. For Zstandard-compressed history, run `python -m pip install -r requirements-optional.txt` first.
+**Development version** — Use Python 3.8+. Basic file conversion, search and the web app use the standard library. For Zstandard-compressed history, run `python -m pip install -r requirements-optional.txt` first. Reading DSH segment stores requires Python linked against SQLite 3.38+ with JSON support. Check with `python app/cli.py health`.
 
 ```sh
 python app/cli.py --lang en serve

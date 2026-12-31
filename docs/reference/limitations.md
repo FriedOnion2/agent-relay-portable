@@ -8,6 +8,7 @@
 - WorkBuddy / Claude / SDK / CodeBuddy CLI 最多读取 32 MiB，超出时可导出带标记的部分内容，迁移会停止；DSH 普通/解压数据与 CodeBuddy IDE 总读取量超过限制会拒绝读取。
 - Claude / SDK 默认读取当前 parentUuid 主链，不合并旧分支与子代理；压缩前的旧原文仍在原文件中，但不作为当前上下文重复迁移。
 - DSH 导出保留事件历史，不重放 surface replacement、compaction、seed 或 native resume 状态。
+- [DSH 分段库](formats/dsh_sqlite.md)使用 JSON 生成列。源码版与 pip 安装版需要 Python 链接支持 JSON 的 SQLite 3.38+ 才能读取该来源。可用 `python app/cli.py health` 或 `relay health` 检查，便携包在构建时验证这项能力。
 - 7 个原生目标可迁入。CodeBuddy 只写 CLI，Claude SDK 写共享存储。Grok Build、DSH SQLite、Gemini CLI、Antigravity、Gemini Apps 与元宝为只读来源。[兼容状态](compatibility.md)列出验证版本。
 - Grok Build 和 DSH SQLite 的单会话包恢复到 AgentRelay 的 `imports/`。Grok 列表的摘要计数可能与撤回后的可见消息数不同。网页 Grok JSON 依据样例解析，未使用真实账号导出包验证。
 - [独立格式转换](../guide/convert-history.md)限制输入和输出各 32 MiB，无法还原附件、私有运行状态和不可读思考。Gemini CLI / OpenCode 2 文件只携带单条脱敏问答历史。普通 CLI 转换需显式请求脱敏，分享前仍须复查。

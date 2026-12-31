@@ -6,6 +6,8 @@
 
 默认继承 DSH 根目录 `~/.dsh`，实际数据库为 `sessions/.segments/sessions.sqlite`。可设置 `agent_homes.dsh_sqlite` 或 `RELAY_DSH_SQLITE_HOME`。填写包含 `sessions` 的根目录，不填写数据库文件名。
 
+原生表的生成列使用 [SQLite 3.38 引入的 JSON 运算符](https://sqlite.org/releaselog/3_38_0.html)。便携包在构建时检查这项能力。使用源码或 pip 安装版时，执行 `python -c "import sqlite3; print(sqlite3.sqlite_version)"` 查看 Python 实际链接的版本，再运行 `python app/cli.py health`。如果报告运行环境不兼容，换用带 JSON 支持的 SQLite 3.38+ 的 Python 或新版便携包。无需改写会话库，单独升级系统的 sqlite3 命令可能不会改变 Python 使用的版本。
+
 ```sh
 python app/cli.py list dsh_sqlite
 python app/cli.py show dsh_sqlite SESSION_ID --head 4

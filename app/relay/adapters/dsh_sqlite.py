@@ -59,6 +59,20 @@ def _invalid():
     return ValueError(text('err.dsh_db_record'))
 
 
+def supports_native_schema():
+    # DSH generates virtual columns with ->>. The simple segment fixture does
+    # not need them, and SQLite can be built without JSON even on recent hosts.
+    try:
+        with closing(sqlite3.connect(':memory:')) as db:
+            return db.execute("SELECT json_valid('{}'), json_type('{}'), '[1]' ->> 0").fetchone() == (1, 'object', 1)
+    except sqlite3.Error:
+        return False
+
+
+def runtime_error():
+    return text('err.dsh_db_runtime', version=sqlite3.sqlite_version)
+
+
 def _check_header(row):
     if row is None or not isinstance(row['header'], str):
         raise _invalid()
@@ -391,6 +405,8 @@ class DshSqliteAdapter(ContextSource):
                 raise ValueError(text('err.source_file_is_changing_update_the_index_again'))
         except (OSError, sqlite3.Error, ValueError, TypeError, OverflowError, RecursionError,
                 KeyError, IndexError, AttributeError) as exc:
+            if isinstance(exc, sqlite3.Error) and not supports_native_schema():
+                raise ValueError(runtime_error()) from None
             if exc.args and isinstance(exc.args[0], Message):
                 raise
             raise _invalid() from None

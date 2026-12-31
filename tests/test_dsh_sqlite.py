@@ -182,6 +182,29 @@ class SegmentStoreTests(unittest.TestCase):
                 self.assertEqual(self.path.read_bytes(), after)
                 self.path.write_bytes(before)
 
+    def test_sqlite_json_operator_support_is_probed_and_schema_errors_explain_the_remedy(self):
+        before = self.path.read_bytes()
+        with patch.object(dsh_sqlite.sqlite3, 'connect', side_effect=sqlite3.DatabaseError('near ">>": syntax error')):
+            self.assertFalse(dsh_sqlite.supports_native_schema())
+            summary = next(self.source.discover())
+            self.assertFalse(summary.readable)
+            self.assertIn('3.38', summary.error)
+            with self.assertRaisesRegex(ValueError, 'SQLite 3.38'):
+                self.source.read(SID)
+        self.assertEqual(self.path.read_bytes(), before)
+
+    def test_sqlite_operator_check_matches_the_native_generated_column(self):
+        with closing(sqlite3.connect(':memory:')) as db:
+            try:
+                db.execute("""CREATE TABLE sessions(header TEXT, cwd TEXT GENERATED ALWAYS AS
+                    (CASE WHEN json_valid(header) AND json_type(header,'$.cwd') = 'text'
+                    THEN header ->> '$.cwd' END) VIRTUAL) STRICT""")
+            except sqlite3.Error:
+                supported = False
+            else:
+                supported = True
+        self.assertEqual(dsh_sqlite.supports_native_schema(), supported)
+
     def test_corrupt_lineage_payload_and_invalid_tool_types_are_rejected(self):
         self.branch()
         for sql, sid in [

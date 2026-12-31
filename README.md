@@ -46,7 +46,7 @@ AgentRelay Portable 是一个离线的 AI 对话迁移与历史转换工具。�
 
 桌面浏览器会打开本机页面，默认地址为 `http://127.0.0.1:8745/`，端口占用时会顺延。结束时点击「退出服务」。首次运行和系统权限问题见[安装与启动](docs/guide/install.md)。
 
-**从源码体验开发版**　使用 Python 3.8+。基础转换、搜索和网页只需标准库。要读写 Zstandard 压缩记录，先执行 `python -m pip install -r requirements-optional.txt`。
+**从源码体验开发版**　使用 Python 3.8+。基础转换、搜索和网页只需标准库。要读写 Zstandard 压缩记录，先执行 `python -m pip install -r requirements-optional.txt`。读取 DSH 分段库需 Python 自带支持 JSON 的 SQLite 3.38+。可用 `python app/cli.py health` 检查。
 
 ```sh
 python app/cli.py serve
