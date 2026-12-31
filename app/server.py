@@ -270,15 +270,21 @@ class Handler(BaseHTTPRequestHandler):
                 conv = registry.read_conversation(selected['source'], selected['id'])
                 identity = preview.fingerprint([selected['source'], selected['id'], conv.to_dict()])
                 items = [conv]
-            token = preview.fingerprint([url.path, identity, options, number])
+            language = normalize_lang(flags.get('lang'))
+            token = preview.fingerprint([url.path, identity, options, number, language])
             chosen = int(number) if number else None
             confirmation = self.headers.get('X-Relay-Preview')
             if confirmation is None:
-                report = conversion.preview(items, *options, number=chosen, lang=normalize_lang(flags.get('lang')))
+                try:
+                    report = conversion.preview(items, *options, number=chosen, lang=language)
+                except ValueError as exc:
+                    if len(items) > 1 and error_text(exc).code in ('err.convert_one', 'err.convert_empty', 'err.convert_limit'):
+                        return self._json({'ok': False, 'error': error_text(exc), 'items': conversion.choices(items)}, 400)
+                    raise
                 return self._json(dict(report, token=token))
             if confirmation != token:
                 raise ValueError(message_text('err.convert_changed'))
-            content = conversion.render(conversion.select(items, chosen), *options, lang=normalize_lang(flags.get('lang')))
+            content = conversion.render(conversion.select(items, chosen), *options, lang=language)
             return self._send(200, content.encode('utf-8'), 'text/plain; charset=utf-8')
         except (KeyError, OSError, ValueError, TypeError, RecursionError) as exc:
             return self._error(error_text(exc))

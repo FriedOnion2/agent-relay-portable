@@ -75,7 +75,8 @@ def safe_ms(v, default: int | None = None) -> int | None:
         if v < 1e11:
             v *= 1000
         return int(v)
-    return parse_iso(str(v)) or default
+    parsed = parse_iso(str(v))
+    return parsed if parsed is not None else default
 
 
 def local_str(ms: int | None) -> str:

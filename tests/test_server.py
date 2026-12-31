@@ -39,6 +39,26 @@ class HttpTests(unittest.TestCase):
         self.assertEqual(self.request('POST', endpoint, source, dict(headers, Origin='https://example.org'))[0], 403)
         self.assertEqual(self.request('POST', endpoint, b'', dict(headers, **{'Content-Length': '50000000'}))[0], 413)
 
+    def test_oversized_batch_returns_only_redacted_choices_and_language_is_bound(self):
+        from relay import conversion
+        raw = json.dumps([{'title': 'token: Abcdefghijklmnop', 'messages': [{'role': 'user', 'content': 'body1'}]},
+                          {'messages': [{'role': 'user', 'content': 'body2'}]}], separators=(',', ':')).encode()
+        url = '/api/convert-file?target=agentrelay-json&lang=zh'
+        headers = {'Content-Type': 'application/json'}
+        size = len(conversion.render(conversion.parse(raw)[1:], 'agentrelay-json').encode())
+        with patch.object(conversion.archive, 'MAX_FILE', size):
+            status, result = self.request('POST', url, raw, headers)
+            self.assertEqual(status, 400)
+            self.assertEqual(len(json.loads(result)['items']), 2)
+            for denied in (b'body1', b'body2', b'Abcdefghijklmnop'):
+                self.assertNotIn(denied, result)
+            url += '&number=2'
+            status, result = self.request('POST', url, raw, headers)
+            self.assertEqual(status, 200, result)
+            headers['X-Relay-Preview'] = json.loads(result)['token']
+            self.assertEqual(self.request('POST', url.replace('lang=zh', 'lang=en'), raw, headers)[0], 400)
+            self.assertEqual(self.request('POST', url, raw, headers)[0], 200)
+
     def test_convert_selected_history_rechecks_source(self):
         from relay import ir
         conv = ir.Conversation(source='grok', title='Atlas', turns=[ir.Turn(ir.USER, [ir.Block.text_block('hello')])])

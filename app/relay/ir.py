@@ -155,29 +155,63 @@ class Conversation:
 
 # ---------- 通用工具 ----------
 
-def tool_payload(value, omitted):
-    """Drop media bodies and provider-only fields before serializing structured tools."""
+MEDIA_KINDS = ('image', 'image_url', 'image_asset_pointer', 'file', 'document', 'attachment',
+               'input_image', 'output_image', 'input_file', 'blob', 'audio', 'input_audio', 'file_asset_pointer')
+THOUGHT_KINDS = ('analysis', 'reasoning', 'thinking', 'thought', 'reasoning_text', 'thoughts', 'reasoning_recap')
+
+
+def hidden(value):
+    metadata = value.get('metadata')
+    return (value.get('is_visually_hidden_from_conversation') is True
+            or (isinstance(metadata, dict) and metadata.get('is_visually_hidden_from_conversation') is True))
+
+
+def is_thought(value):
+    metadata = value.get('metadata')
+    return (value.get('thought') is True or value.get('is_thinking') is True or value.get('isThinking') is True
+            or value.get('channel') == 'analysis' or value.get('type') in THOUGHT_KINDS
+            or value.get('content_type') in THOUGHT_KINDS
+            or (isinstance(metadata, dict) and metadata.get('channel') == 'analysis'))
+
+
+def tool_payload(value, omitted, depth=0):
+    """Strip private fields even in JSON serialized inside a tool response."""
+    if depth > 64:
+        omitted.append(Block(RAW))
+        return None
+    if isinstance(value, str) and value.lstrip().startswith(('{', '[')):
+        try:
+            decoded = json.loads(value)
+        except json.JSONDecodeError:
+            return value  # Ordinary code / tool output often starts with a bracket.
+        except (ValueError, RecursionError):
+            omitted.append(Block(RAW))
+            return ''
+        clean = tool_payload(decoded, omitted, depth + 1)
+        return value if clean == decoded else json.dumps(clean, ensure_ascii=False, allow_nan=False)
     if isinstance(value, list):
-        return [tool_payload(item, omitted) for item in value]
+        return [tool_payload(item, omitted, depth + 1) for item in value]
     if not isinstance(value, dict):
         return value
-    if value.get('type') in ('image', 'image_url', 'image_asset_pointer', 'file', 'document', 'attachment',
-                             'input_image', 'output_image', 'input_file', 'blob', 'audio', 'input_audio'):
+    if hidden(value):
+        omitted.append(Block(RAW))
+        return {}
+    if value.get('type') in MEDIA_KINDS or value.get('content_type') in MEDIA_KINDS:
         omitted.append(Block(IMAGE))
         return {}
-    if value.get('thought') is True or value.get('type') in ('reasoning', 'thinking', 'thought', 'reasoning_text'):
+    if is_thought(value):
         thought = value.get('text') or value.get('thinking')
         omitted.append(Block.thinking_block(thought if isinstance(thought, str) else ''))
         return {}
     result = {}
     for key, part in value.items():
-        if key in ('inlineData', 'fileData', 'inline_data', 'file_data', 'attachments', 'image_url'):
+        if key in ('inlineData', 'fileData', 'inline_data', 'file_data', 'attachments', 'image_url', 'asset_pointer'):
             count = len(part) if key == 'attachments' and isinstance(part, list) else 1
             omitted.extend(Block(IMAGE) for _ in range(count))
         elif key in ('thinking', 'reasoning_content') and isinstance(part, str):
             omitted.append(Block.thinking_block(part))
         elif key not in ('thoughtSignature', 'thought_signature', 'encrypted_content', 'signature'):
-            result[key] = tool_payload(part, omitted)
+            result[key] = tool_payload(part, omitted, depth + 1)
     return result
 
 

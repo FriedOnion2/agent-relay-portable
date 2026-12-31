@@ -78,6 +78,7 @@ async function inspectConversion(){
     c.report=result;
   }catch(error){
     if(version!==c.version)return;
+    if(error.items)conversionRange(error.items);
     c.error={error:error.message,error_message:error.error_message};
   }finally{
     if(version===c.version){c.busy=false;renderConversion();}

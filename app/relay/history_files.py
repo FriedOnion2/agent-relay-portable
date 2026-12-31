@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import json
-from typing import List
 
 from . import ir
 from .adapters.context import _string
@@ -23,6 +22,17 @@ def _stamp(value):
     return iso(ms) if ms is not None else None
 
 
+def _timestamp(row, *names):
+    return _stamp(next((row[k] for k in names if row.get(k) not in (None, '')), None))
+
+
+def _error_flag(row):
+    value = row.get('is_error', False)
+    if type(value) is not bool:
+        raise invalid()
+    return value
+
+
 def _json(value):
     return value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, allow_nan=False)
 
@@ -34,13 +44,18 @@ def _list(value):
 
 
 def _result(value):
-    # Preserve text but never serialize the enclosing file / rich media objects.
+    # Flatten typed text parts. Preserve ordinary structured results (including
+    # false and zero) as JSON after tool_payload has removed provider fields.
     if isinstance(value, list):
-        return '\n'.join(p if isinstance(p, str) else _string(p.get('text')) for p in value
-                         if isinstance(p, str) or (isinstance(p, dict) and p.get('type', 'text') in ('text', 'output_text')))
+        return '\n'.join(_result(p) for p in value if p not in ({}, None))
     if isinstance(value, dict):
-        return _string(value.get('text') or value.get('message'))
-    return _string(value)
+        if not value:
+            return ''
+        if value.get('type') in ('text', 'output_text', 'input_text') or set(value) in ({'text'}, {'message'}):
+            return _string(value.get('text') or value.get('message'))
+        if 'type' in value and 'text' in value:
+            return _string(value['text'])
+    return '' if value is None else _json(value)
 
 
 def _blocks(content):
@@ -54,7 +69,9 @@ def _blocks(content):
         if not isinstance(part, dict):
             raise invalid()
         kind = part.get('type') or part.get('content_type') or 'text'
-        if kind in ('thinking', 'reasoning', 'thought', 'reasoning_text') or part.get('thought'):
+        if ir.hidden(part):
+            continue
+        if ir.is_thought(part):
             value = _string(part.get('thinking') or part.get('text'))
             if value:
                 yield ir.Block.thinking_block(value)
@@ -64,7 +81,7 @@ def _blocks(content):
                 raise invalid()
             if value:
                 yield ir.Block.text_block(value)
-        elif kind in ('tool_use', 'function', 'tool_call', 'tool'):
+        elif kind in ('tool_use', 'function', 'function_call', 'tool_call', 'tool'):
             fn = part.get('function') or part
             state = part.get('state') or {}
             cid = _string(part.get('callID') or part.get('call_id') or part.get('id'))
@@ -75,16 +92,16 @@ def _blocks(content):
             omitted = []
             yield ir.Block.tool_call(cid, name, _json(ir.tool_payload(args, omitted)))
             if state.get('status') in ('completed', 'error'):
-                result = state.get('content') or state.get('output') or state.get('error')
+                result = state.get('content', state.get('output', state.get('error')))
                 yield ir.Block.tool_result(cid, _result(ir.tool_payload(result, omitted)), state.get('status') == 'error')
             yield from omitted
         elif kind in ('tool_result', 'function_call_output'):
             cid = _string(part.get('tool_use_id') or part.get('tool_call_id') or part.get('call_id'))
             omitted = []
             result = ir.tool_payload(part.get('content', part.get('output')), omitted)
-            yield ir.Block.tool_result(cid, _result(result), bool(part.get('is_error')))
+            yield ir.Block.tool_result(cid, _result(result), _error_flag(part))
             yield from omitted
-        elif kind in ('image', 'image_url', 'image_asset_pointer', 'input_image', 'file', 'document', 'attachment'):
+        elif kind in ir.MEDIA_KINDS:
             yield ir.Block(ir.IMAGE)
         else:
             # Count unrecognized content in previews, never expose its payload.
@@ -100,10 +117,22 @@ def _turn(row):
     if not content and isinstance(row.get('text'), str):
         content = row['text']
     blocks = []
-    if role == 'tool':
+    if ir.is_thought(row):
+        # A whole analysis message can contain tool details. Only its text
+        # can be included, under the explicit thinking option.
+        for part in content if isinstance(content, list) else [content]:
+            if isinstance(part, str):
+                blocks.append(ir.Block.thinking_block(part))
+            elif isinstance(part, dict) and not ir.hidden(part):
+                value = _string(part.get('thinking') or part.get('text'))
+                if value:
+                    blocks.append(ir.Block.thinking_block(value))
+        if role == 'tool':
+            role = ir.ASSISTANT
+    elif role == 'tool':
         role = ir.ASSISTANT
         result = _result(ir.tool_payload(content, blocks))
-        blocks.append(ir.Block.tool_result(_string(row.get('tool_call_id')), result, bool(row.get('is_error'))))
+        blocks.append(ir.Block.tool_result(_string(row.get('tool_call_id')), result, _error_flag(row)))
     else:
         thought = _string(row.get('thinking') or row.get('reasoning_content'))
         if thought:
@@ -119,7 +148,7 @@ def _turn(row):
     model = row.get('model')
     if isinstance(model, dict):
         model = model.get('modelID') or model.get('id')
-    ts = _stamp(row.get('timestamp') or row.get('created_at') or row.get('create_time'))
+    ts = _timestamp(row, 'timestamp', 'created_at', 'create_time')
     return ir.Turn(role, blocks, ts=ts, model=_string(model))
 
 
@@ -127,9 +156,11 @@ def messages(data, source='messages-json'):
     rows = _list(data['messages'])
     conv = ir.Conversation(source=source, id=_string(data.get('id') or data.get('uuid')),
                            title=_string(data.get('title') or data.get('name')), model=_string(data.get('model')),
-                           created_at=_stamp(data.get('created_at') or data.get('create_time')),
-                           updated_at=_stamp(data.get('updated_at') or data.get('update_time') or data.get('modify_time')))
+                           created_at=_timestamp(data, 'created_at', 'create_time'),
+                           updated_at=_timestamp(data, 'updated_at', 'update_time', 'modify_time'))
     for row in rows:
+        if ir.hidden(row):
+            continue
         turn = _turn(row)
         if turn.blocks:
             conv.turns.append(turn)
@@ -177,7 +208,7 @@ def _chatgpt(data):
         kind = content.get('content_type', 'text')
         if kind in ('text', 'multimodal_text', 'code'):
             parts = content.get('parts', content.get('text', ''))
-            if msg.get('channel') == 'analysis' or meta.get('channel') == 'analysis':
+            if ir.is_thought(msg):
                 parts = [{'type': 'thinking', 'text': b.text} for b in _blocks(parts) if b.kind == ir.TEXT]
         elif kind in ('thoughts', 'reasoning_recap'):
             parts = [{'type': 'thinking', 'text': content.get('content', '')}]
@@ -193,7 +224,17 @@ def _chatgpt(data):
 
 def _opencode(data):
     rows = []
-    for entry in _list(data['messages']):
+    entries = _list(data['messages'])
+    revert = data['info'].get('revert')
+    if revert is not None:
+        # Export files may retain staged, still-undoable history after the
+        # visible transcript. Both v1 and v2 identify its first hidden row.
+        target = _string(revert.get('messageID'))
+        cuts = [i for i, row in enumerate(entries) if row.get('info', row).get('id') == target]
+        if not target or len(cuts) != 1:
+            raise ValueError(text('err.convert_branch'))
+        entries = entries[:cuts[0]]
+    for entry in entries:
         info = entry.get('info', entry)
         role = info.get('role') or info.get('type')
         if role == 'shell':
@@ -237,7 +278,7 @@ def _relay(data):
     for row in _list(data['turns']):
         if row['role'] not in (ir.USER, ir.ASSISTANT, ir.SYSTEM):
             raise invalid()
-        blocks: List[ir.Block] = []
+        blocks = []
         for b in _list(row['blocks']):
             kind = b['kind']
             fields = {ir.TEXT: ('text',), ir.THINKING: ('text',), ir.TOOL_CALL: ('call_id', 'name', 'arguments'),
@@ -281,7 +322,10 @@ def decode(data, kind):
         rows = []
         for entry in _list(data['responses']):
             row = entry.get('response', entry)
+            if ir.hidden(row) or ir.hidden(entry):
+                continue
             rows.append({'role': row['sender'], 'content': row['message'], 'timestamp': row.get('create_time'),
+                         'is_thinking': ir.is_thought(row) or ir.is_thought(entry),
                          'model': row.get('model'), 'attachments': row.get('file_attachments') or row.get('attachments')})
         return messages(dict(info, messages=rows), 'grok-export')
     if kind == 'opencode':

@@ -272,6 +272,72 @@ class ConversionTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     method(rows, 'agentrelay-json')
 
+    def test_explicit_hidden_analysis_and_grok_thought_markers(self):
+        for data in [
+            {'messages': [{'role': 'user', 'content': 'visible'},
+                          {'role': 'assistant', 'content': 'internalA', 'channel': 'analysis'},
+                          {'role': 'assistant', 'content': 'internalB', 'metadata': {'channel': 'analysis'}},
+                          {'role': 'assistant', 'content': 'hidden', 'metadata': {
+                              'is_visually_hidden_from_conversation': True}}]},
+            {'responses': [{'sender': 'human', 'message': 'visible'},
+                           {'response': {'sender': 'grok', 'is_thinking': True, 'message': 'internalA'}},
+                           {'sender': 'assistant', 'isThinking': True, 'message': 'internalB'},
+                           {'sender': 'assistant', 'is_visually_hidden_from_conversation': True, 'message': 'hidden'}]},
+        ]:
+            rows = conversion.parse(encode(data))
+            self.assertEqual(rows[0].stats()['thinking'], 2)
+            for target in conversion.TARGETS:
+                rendered = conversion.render(rows, target, redact_secrets=True)
+                self.assertIn('visible', rendered)
+                self.assertNotIn('internal', rendered)
+                self.assertNotIn('hidden', conversion.render(rows, target, include_thinking=True))
+            self.assertIn('internalA', conversion.render(rows, include_thinking=True))
+
+    def test_tool_json_keeps_normal_structured_answers_and_filters_nested_media(self):
+        payload = {'content_type': 'image_asset_pointer', 'asset_pointer': 'never-export'}
+        embedded = json.dumps([{'type': 'image', 'data': 'never-export'}, {'type': 'text', 'text': 'ok'}])
+        rows = conversion.parse(encode({'messages': [
+            {'role': 'user', 'content': 'visible'},
+            {'role': 'assistant', 'content': [{'type': 'function_call', 'call_id': 'a', 'name': 'lookup',
+             'arguments': {'result': payload, 'body': embedded}}]},
+            {'role': 'tool', 'tool_call_id': 'a', 'content': {'answer': 'kept', 'count': 0, 'flag': False}}]}))
+        self.assertEqual(rows[0].stats()['tool_call'], 1)
+        self.assertEqual(json.loads(rows[0].turns[-1].blocks[0].output), {'answer': 'kept', 'count': 0, 'flag': False})
+        self.assertEqual(conversion.preview(rows)['omitted']['image'], 2)
+        for target in conversion.TARGETS:
+            result = conversion.render(rows, target)
+            self.assertNotIn('never-export', result)
+            if target != 'gemini-session':
+                self.assertIn('kept', result)
+
+    def test_opencode_undo_excludes_reverted_rows_and_rejects_ambiguous_cuts(self):
+        for legacy in (False, True):
+            rows = []
+            for i, value in enumerate(('kept', 'reverted', 'discarded')):
+                identity = 'msg_' + str(i)
+                rows.append({'info': {'id': identity, 'role': 'user'}, 'parts': [{'type': 'text', 'text': value}]}
+                            if legacy else {'id': identity, 'type': 'user', 'text': value})
+            data = {'info': {'revert': {'messageID': 'msg_1'}}, 'messages': rows}
+            conv = conversion.parse(encode(data))[0]
+            self.assertEqual([t.text() for t in conv.turns], ['kept'])
+            for changes in (rows[:1], rows + [rows[1]]):
+                with self.assertRaises(ValueError):
+                    conversion.parse(encode(dict(data, messages=changes)))
+
+    def test_single_gemini_set_epoch_and_invalid_tool_flags(self):
+        raw = encode({'$set': {'sessionId': 's', 'projectHash': 'p', 'messages': [
+            {'type': 'user', 'id': 'u', 'content': 'hey'}]}})
+        for mode in ('auto', 'gemini', 'jsonl'):
+            self.assertEqual(conversion.parse(raw, mode)[0].first_user_text(), 'hey')
+        for value in (0, '1970-01-01T00:00:00Z'):
+            data = [{'role': 'user', 'content': 'epoch', 'timestamp': value}]
+            self.assertEqual(conversion.parse(encode(data))[0].turns[0].ts, '1970-01-01T00:00:00.000Z')
+        for data in ([{'role': 'tool', 'content': 'ok', 'is_error': 'false'}],
+                     [{'role': 'assistant', 'tool_calls': [{'function': {'name': 'check',
+                                                                          'arguments': {chr(0xd800): 'bad'}}}]}]):
+            with self.assertRaises(ValueError):
+                conversion.parse(json.dumps(data).encode())
+
     def test_dump_projects_each_conversation_once(self):
         rows = conversion.parse(encode([{'messages': []}, {'messages': [{'role': 'user', 'content': 'ok'}]}]))
         with tempfile.TemporaryDirectory() as root, patch.object(conversion, '_project', wraps=conversion._project) as project:

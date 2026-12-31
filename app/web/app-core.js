@@ -28,9 +28,11 @@ function tms(row,field){return (row?.[field+'_messages'] ?? row?.[field] ?? []).
 function applyStatic(){RelayI18n.apply(lang,document);}
 function setLang(next){
   if(next !== 'zh' && next !== 'en') return;
+  const changed=lang!==next;
   lang = next;
   try{globalThis.localStorage?.setItem(LANG_KEY, lang);}catch(e){}
   applyLang();
+  if(changed&&(conversionState.file||conversionState.session))return inspectConversion();
 }
 function applyLang(){
   document.title = tr('ui.agentrelay_conversation_migration');
@@ -57,6 +59,7 @@ async function api(url, options){
   const result = await response.json();
   if(!response.ok || !result.ok){
     const error=new Error(tm(result,'error') || tr('ui.request_failed_status',{status:response.status}));
+    if(Array.isArray(result.items))error.items=result.items;
     error.error_message=result.error_message;throw error;
   }
   return result;

@@ -32,6 +32,9 @@ def _bounded(value, depth=0):
     if isinstance(value, str):
         value.encode('utf-8')  # reject unpaired surrogate escapes
     elif isinstance(value, (list, dict)):
+        if isinstance(value, dict):
+            for key in value:
+                key.encode('utf-8')
         for child in value.values() if isinstance(value, dict) else value:
             _bounded(child, depth + 1)
     elif isinstance(value, float) and not math.isfinite(value):
@@ -79,7 +82,7 @@ def _parse(raw, source_format):
     records = data if isinstance(data, list) else [data]
     if not records or not all(isinstance(d, dict) for d in records):
         raise invalid()
-    if (lines and ('sessionId' in records[0] or '$set' in records[0])
+    if (('$set' in records[0] or (lines and 'sessionId' in records[0]))
             and not all('messages' in d and 'sessionId' in d for d in records)):
         from .adapters.google import gemini_conversation
         if source_format not in ('auto', 'jsonl', 'gemini'):
@@ -219,6 +222,13 @@ def _prepare(items, target, include_thinking, redact_secrets):
     return projected, omitted, included
 
 
+def choices(items):
+    # Even when the entire export would be too large, a valid single
+    # conversation can be selected without sending any transcript to the UI.
+    return [{'title': redact_text(c.title or '')[:180], 'source': redact_text(c.source)[:48],
+             'turns': len(c.turns)} for c in items]
+
+
 def preview(items, target='markdown', include_thinking=False, redact_secrets=False, number=None, lang='zh'):
     """Summary only. Do not return raw content, thought snippets or private paths."""
     chosen = select(items, number)
@@ -230,8 +240,7 @@ def preview(items, target='markdown', include_thinking=False, redact_secrets=Fal
     return {'ok': True, 'count': len(projected), 'skipped': len(chosen) - len(projected),
             'stats': dict(stats), 'omitted': dict(omitted), 'included': [number] if number else included,
             'redacted': redact_secrets or target == 'gemini-session',
-            'items': [{'title': redact_text(c.title or '')[:180], 'source': redact_text(c.source)[:48],
-                       'turns': len(c.turns)} for c in items]}
+            'items': choices(items)}
 
 
 def _messages(conv, lang):
