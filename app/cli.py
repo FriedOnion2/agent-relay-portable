@@ -505,7 +505,7 @@ def cmd_corpus(args):
                               after=args.after, before=args.before, include_thinking=args.include_thinking,
                               limit=args.limit, offset=args.offset)
     elif args.cmd == 'indexed-session':
-        result = dict(ok=True, **store.document(args.key, args.include_thinking))
+        result = dict(ok=True, **store.document(args.key, args.include_thinking, args.query))
     elif args.cmd == 'extract-skills':
         result = extract(store, lang=LANG)
     else:
@@ -577,6 +577,7 @@ def build_parser():
     search.set_defaults(func=cmd_corpus)
     document = sub.add_parser('indexed-session', help=T('h_indexed_session'))
     document.add_argument('key')
+    document.add_argument('--query', '-q', default='')
     document.add_argument('--include-thinking',action='store_true')
     document.set_defaults(func=cmd_corpus)
     extract = sub.add_parser('extract-skills', help=T('h_extract_skills'))

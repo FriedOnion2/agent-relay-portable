@@ -48,6 +48,7 @@ function applyLang(){
   if(corpusState.indexStatus)renderIndexSummary(corpusState.indexStatus);
   if(corpusState.resultCount!=null)renderSearchSummary(corpusState.resultCount);
   corpusResultButtons().forEach(translateCorpusResultButton);
+  corpusState.translateReader?.();
 }
 
 async function api(url, options){

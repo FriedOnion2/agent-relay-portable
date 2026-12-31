@@ -19,21 +19,12 @@ from pathlib import Path
 from . import archive, device, ir, registry, session_store
 from .paths import iso, parse_iso
 from .runtime import project_root
+from .search import LEXEMES, locations, matcher, query_words, snippet
 
 VERSION = 1
 MAX_TEXT = 200000
 MAX_DOCUMENTS = 10000
 MAX_SECONDS = 120
-LEXEMES = re.compile(r'[\u3400-\u9fff]+|[^\W_\u3400-\u9fff]+', re.UNICODE)
-
-
-def _original_offset(text, folded_offset):
-    """Locate the original character containing a casefolded offset."""
-    for index, character in enumerate(text):
-        folded_offset -= len(character.casefold())
-        if folded_offset < 0:
-            return index
-    return len(text)
 
 
 def terms(value):
@@ -448,7 +439,7 @@ class Corpus:
         value['offline'] = bool(row['offline'] or (row['origin'] == 'local' and row['device'] != self.owner))
         return value
 
-    def _browse_page(self, db, clauses, args, include_thinking, limit, offset):
+    def _browse_page(self, db, clauses, args, include_thinking, limit, offset, pattern):
         # Keep large transcript columns out of the sort and skipped rows. A
         # single read snapshot keeps picked keys stable across both queries.
         db.execute('BEGIN')
@@ -472,7 +463,7 @@ class Corpus:
             for key in page:
                 row = rows[key]
                 value = self._public(row)
-                value['snippet'] = self._snippet_text(row, include_thinking)[:300]
+                value.update(snippet(self._snippet_text(row, include_thinking), pattern))
                 results.append(value)
         return dict(ok=True, results=results, indexed=True, more=len(keys) > limit)
 
@@ -486,9 +477,7 @@ class Corpus:
             raise ValueError(message_text('err.invalid_search_field_type'))
         if len(query) > 256 or len(project) > 1000 or len(tool) > 200 or type(limit) is not int or not 1 <= limit <= 100 or type(offset) is not int or not 0 <= offset <= 10000:
             raise ValueError(message_text('err.search_scope_is_too_large'))
-        words = LEXEMES.findall(query.casefold())
-        if len(words) > 32:
-            raise ValueError(message_text('err.too_many_search_terms'))
+        words = query_words(query)
         expressions = []
         for word in words:
             tokens = terms(word)
@@ -499,6 +488,13 @@ class Corpus:
             fields = '{body tools thinking}' if include_thinking else '{body tools}'
             where.append('key IN (SELECT key FROM search_fts WHERE search_fts MATCH ?)')
             args.append(fields + ' : (' + ' AND '.join(expressions) + ')')
+            # FTS matches whole non-Han tokens and Han characters/pairs.
+            # Longer phrases also need an adjacency check before deduplication.
+            columns = ['title', 'cwd', 'body', 'tools'] + (['thinking'] if include_thinking else [])
+            for word in words:
+                if len(word) > 2 and '\u3400' <= word[0] <= '\u9fff':
+                    where.append('(' + ' OR '.join('instr(' + col + ',?)>0' for col in columns) + ')')
+                    args.extend([word] * len(columns))
         for column, value in (('source', source),):
             if value:
                 where.append(column + '=?'); args.append(value)
@@ -518,31 +514,12 @@ class Corpus:
             return dict(ok=True, results=[], indexed=False, more=False)
         try:
             clauses = ' FROM docs' + (' WHERE ' + ' AND '.join(where) if where else '') + " ORDER BY offline, CASE origin WHEN 'package' THEN 0 ELSE 1 END,updated_ms DESC,key"
-            if not words:
-                return self._browse_page(db, clauses, args, include_thinking, limit, offset)
-            results, seen, matched = [], set(), 0
-            for row in db.execute('SELECT *' + clauses, args):
-                original = self._snippet_text(row, include_thinking)
-                hay = original.casefold()
-                if any(w not in hay for w in words) or row['canonical'] in seen:
-                    continue
-                seen.add(row['canonical'])
-                if matched < offset:
-                    matched += 1; continue
-                if len(results) == limit:
-                    return dict(ok=True, results=results, indexed=True, more=True)
-                hit = min((hay.find(w) for w in words), default=0)
-                if hit and len(original) != len(hay):
-                    hit = _original_offset(original, hit)
-                start = max(0, hit - 80)
-                value = self._public(row)
-                value['snippet'] = original[start:start + 300]
-                results.append(value)
-            return dict(ok=True, results=results, indexed=True, more=False)
+            return self._browse_page(db, clauses, args, include_thinking, limit, offset, matcher(words))
         finally:
             db.close()
 
-    def document(self, key, include_thinking=False):
+    def document(self, key, include_thinking=False, query=''):
+        pattern = matcher(query_words(query))
         db = self._connect()
         try:
             row = db.execute('SELECT * FROM docs WHERE key=?', (key,)).fetchone() if db else None
@@ -565,6 +542,8 @@ class Corpus:
             if not include_thinking:
                 for t in payload['turns']:
                     t['blocks'] = [b for b in t['blocks'] if b['kind'] != ir.THINKING]
+            if pattern:
+                value.update(locations(payload, pattern))
             value.update(conversation=payload, locator=row['locator'], canonical=row['canonical'])
             return value
         finally:

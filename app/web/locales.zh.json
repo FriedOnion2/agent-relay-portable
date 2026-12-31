@@ -1188,5 +1188,10 @@
   "ui.skill_exists_warning": "目标位置已存在同名目录（不会覆盖）。请核对下方差异，或填写新目录名另存。",
   "ui.skill_ready_to_restore": "目标位置无同名冲突，可直接恢复。",
   "msg.skill_cross_os_windows_hints": "检测到 Windows 脚本或盘符路径（.bat/.ps1 或 C:\\...），在当前系统使用前请核对。",
-  "msg.skill_cross_os_posix_hints": "检测到 POSIX 脚本或路径（#!/... / .sh / /home/ / /Users/），在 Windows 使用前请核对。"
+  "msg.skill_cross_os_posix_hints": "检测到 POSIX 脚本或路径（#!/... / .sh / /home/ / /Users/），在 Windows 使用前请核对。",
+  "ui.back_to_results": "返回结果",
+  "ui.prev_match": "上一处",
+  "ui.next_match": "下一处",
+  "ui.system_role": "系统",
+  "ui.call_label": "工具调用"
 }

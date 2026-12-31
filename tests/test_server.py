@@ -37,6 +37,16 @@ class HttpTests(unittest.TestCase):
         finally:
             connection.close()
 
+    def test_local_document_query_is_forwarded_but_never_logged(self):
+        from io import StringIO
+        from relay.corpus import Corpus
+        with patch.object(Corpus, 'document', return_value={}) as read, patch('sys.stderr', new_callable=StringIO) as logs:
+            status, _ = self.request('GET', '/api/document?key=privateid&q=privatequery')
+            self.assertEqual(status, 200)
+            read.assert_called_once_with('privateid', False, query='privatequery')
+            self.assertIn('/api/document', logs.getvalue())
+            self.assertNotIn('private', logs.getvalue())
+
     def pagination_fixture(self, adapter):
         rows = [
             SimpleNamespace(id=str(i), title="match", cwd="", updated_ms=i, readable=True,

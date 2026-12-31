@@ -70,6 +70,11 @@ class Handler(BaseHTTPRequestHandler):
             return False
         return True
 
+    def log_request(self, code="-", size="-"):
+        # Never put queries, session IDs, paths or download tokens in logs.
+        path = getattr(self, "path", "").partition("?")[0]
+        self.log_message("%s %s %s %s", self.command, path, code, size)
+
     def log_message(self, fmt, *args):
         if "--quiet" not in sys.argv:
             sys.stderr.write("%s - %s\n" % (self.address_string(), fmt % args))
@@ -144,7 +149,8 @@ class Handler(BaseHTTPRequestHandler):
                     return self._json(store.status())
                 if path == '/api/document':
                     return self._json(dict(ok=True, **store.document((q.get('key') or [''])[0],
-                                                (q.get('include_thinking') or ['false'])[0] == 'true')))
+                                                (q.get('include_thinking') or ['false'])[0] == 'true',
+                                                query=(q.get('q') or [''])[0])))
                 options = {name:(q.get(name) or [''])[0] for name in ('source','project','tool','after','before')}
                 return self._json(store.search((q.get('q') or [''])[0], **options,
                                   include_thinking=(q.get('include_thinking') or ['false'])[0] == 'true',

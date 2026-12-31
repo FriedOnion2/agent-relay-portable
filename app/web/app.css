@@ -9,7 +9,25 @@
   }
   *{box-sizing:border-box}
   #corpusPanel .session{padding:12px;margin:8px 0;background:var(--panel);border:1px solid var(--line);border-radius:8px}
-  #corpusDocument pre{max-height:420px;overflow:auto;background:var(--panel);padding:12px}
+  #corpusReader{overflow-wrap:anywhere}
+  #corpusReader.reading{display:grid;grid-template-columns:minmax(230px,2fr) minmax(0,3fr);gap:16px;align-items:start}
+  #corpusReader.reading #corpusResults{max-height:65vh;overflow:auto;padding:0 4px}
+  #corpusDocument:empty{display:none}
+  #corpusDocument{border:1px solid var(--line);padding:16px;border-radius:var(--radius);background:var(--panel);scroll-margin-top:8px}
+  #corpusDocument h3{margin:0 0 8px}
+  .reader-actions{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+  .match-count{margin-left:auto;font-variant-numeric:tabular-nums}
+  .reader-scroll{overflow:auto;max-height:48vh}
+  .reader-turn{border-top:1px solid var(--line);padding:12px 0}
+  .reader-turn strong{color:var(--accent)}
+  .reader-turn small{display:block;color:var(--text-2);margin-top:6px}
+  .reader-line{display:block;white-space:pre-wrap}
+  #corpusReader mark{border-radius:3px;background:#ffecad;color:#362504}
+  #corpusReader mark[aria-current="true"]{background:#ffcc54;outline:2px solid #ac6900}
+  @media(max-width:820px){
+    #corpusReader.reading{display:block}
+    #corpusReader.reading #corpusResults{display:none}
+  }
   html,body{height:100%}
   body{
     margin:0; background:var(--bg); color:var(--text);

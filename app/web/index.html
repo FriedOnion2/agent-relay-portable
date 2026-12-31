@@ -265,8 +265,10 @@
   </div>
   <p id="corpusKeyboardHelp" class="muted" data-i18n="ui.search_keyboard_help">按 ↓ 进入搜索结果，↑ / ↓ 切换，Esc 返回搜索框。</p>
   <p id="searchSummary" class="muted" aria-live="polite"></p>
-  <div id="corpusResults"></div>
-  <div id="corpusDocument"></div>
+  <div id="corpusReader">
+    <div id="corpusResults"></div>
+    <article id="corpusDocument"></article>
+  </div>
   <div class="section-heading"><h2><span data-i18n="ui.turn_repeated_experience_into_skill_drafts">从重复经验生成 Skill 草稿</span></h2><button class="btn" id="showDistill"><span data-i18n="ui.go_to_skill_candidates">查看提炼区</span></button></div>
   <p><span data-i18n="ui.a_skill_candidate_needs_evidence_from_at_least_three_independent_sessions_the_ra">Skill 候选需要至少三条独立会话证据。排序分不是成功概率，非空工具返回也不证明任务成功。没有重复流程时返回空列表。</span></p>
   <div id="draftCandidates"></div>

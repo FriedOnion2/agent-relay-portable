@@ -1188,5 +1188,10 @@
   "ui.skill_exists_warning": "Target directory already exists (will not be overwritten). Review the diff below or enter a new directory name.",
   "ui.skill_ready_to_restore": "No naming conflict at destination; ready to restore.",
   "msg.skill_cross_os_windows_hints": "Detected Windows scripts or drive paths (.bat/.ps1 or C:\\...); review before running on this OS.",
-  "msg.skill_cross_os_posix_hints": "Detected POSIX scripts or paths (#!/... / .sh / /home/ / /Users/); review before running on Windows."
+  "msg.skill_cross_os_posix_hints": "Detected POSIX scripts or paths (#!/... / .sh / /home/ / /Users/); review before running on Windows.",
+  "ui.back_to_results": "Back to results",
+  "ui.prev_match": "Previous hit",
+  "ui.next_match": "Next hit",
+  "ui.system_role": "System",
+  "ui.call_label": "Tool call"
 }

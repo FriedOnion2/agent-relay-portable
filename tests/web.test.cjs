@@ -1642,3 +1642,30 @@ test('copy handoff button copies generated text and skill preview renders diff s
   assert.equal(t.el('#previewSkill').disabled,false);
   assert.match(t.el('#toast').children[0].textContent,/bad skill zip/);
 });
+test('search marks original Unicode text, follows the submitted query and returns to the result',async()=>{
+  const t=setup();t.app.bind();t.app.showPage('corpus');
+  t.el('#corpusQuery').value='tree';
+  const waiting=t.app.searchCorpus();
+  t.response(0,{ok:true,indexed:true,results:[{key:'r',title:'Tree',snippet:'🙂Tree <tag>',highlights:[[1,5]]}]});
+  await waiting;
+  assert.equal(t.el('#corpusResults').querySelectorAll('mark')[0].textContent,'Tree');
+  t.el('#corpusQuery').value='edited';
+  const button=t.el('#corpusResults').querySelectorAll('button')[0];
+  const pending=button.onclick();
+  assert.match(t.requests[1].url,/q=tree/);
+  t.response(1,{ok:true,title:'Tree',matches:[{field:'title',start:0,end:4},
+    {turn:0,block:0,field:'text',start:1,end:5}],conversation:{turns:[{
+    role:'user',blocks:[{kind:'text',text:'🙂tree <script>x</script>'}]}]}});
+  await pending;
+  const panel=t.el('#corpusDocument');
+  const [back,prev,next]=panel.querySelectorAll('button');
+  const marks=panel.querySelectorAll('mark');
+  assert.deepEqual(marks.map(m=>m.textContent),['Tree','tree']);
+  assert.equal(marks[0]['aria-current'],'true');
+  next.onclick();assert.equal(marks[1]['aria-current'],'true');
+  prev.onclick();assert.equal(marks[0]['aria-current'],'true');
+  t.app.setLang('en');assert.match(back.textContent,/results/i);
+  back.onclick();
+  assert.equal(t.document.activeElement,button);
+  assert.equal(panel.children.length,0);
+});

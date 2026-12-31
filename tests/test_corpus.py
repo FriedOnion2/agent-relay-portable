@@ -330,6 +330,49 @@ class CorpusTests(unittest.TestCase):
         row = self.store.search('hiddenreason', include_thinking=True)['results'][0]
         self.assertIn('hiddenreason', row['snippet'])
 
+    def test_query_pages_sort_keys_and_verify_contiguous_phrases_before_paging(self):
+        with closing(self.store._connect(write=True)) as db:
+            for key, text in [('a', '甲乙 乙丙'), ('b', '甲乙丙'), ('c', '甲乙丙')]:
+                conv = workflow(text)
+                conv.id = key
+                self.store._put(db, key, '', 'workbuddy', key, 'local', '', '', '', conv, False)
+        statements = []
+        reader = self.store._connect()
+        reader.set_trace_callback(statements.append)
+        with patch.object(self.store, '_connect', return_value=reader):
+            result = self.store.search('甲乙丙', offset=1, limit=1)
+        self.assertEqual([r['key'] for r in result['results']], ['c'])
+        self.assertFalse(result['more'])
+        self.assertTrue(any(s.startswith('SELECT key,canonical ') for s in statements))
+        self.assertFalse(any(s.startswith('SELECT *') and 'ORDER BY' in s for s in statements))
+
+    def test_highlight_and_document_use_original_offsets_and_whole_words(self):
+        prompt = 'redeployment ' + 'x ' * 200 + '🙂 ß Straße deploy发布'
+        self.source.write(workflow(prompt), session_id='offset')
+        self.update(include_thinking=True)
+        row = self.store.search('deploy')['results'][0]
+        self.assertIn('deploy发布', row['snippet'])
+        self.assertEqual([row['snippet'][a:b] for a,b in row['highlights']], ['deploy'])
+        doc = self.store.document(row['key'], query='STRASSE deploy Read hiddenreason')
+        hits = doc['matches']
+        self.assertNotIn('hiddenreason', json.dumps(doc))
+        self.assertEqual([h['field'] for h in hits], ['text', 'text', 'name'])
+        for h, word in zip(hits, ['Straße', 'deploy', 'Read']):
+            block = doc['conversation']['turns'][h['turn']]['blocks'][h['block']]
+            self.assertEqual(block[h['field']][h['start']:h['end']], word)
+        self.assertEqual(self.store.document(row['key'], True, 'hiddenreason')['matches'][0]['field'], 'text')
+        self.assertEqual(self.store.document(row['key'], query='fixture')['matches'][0]['field'], 'cwd')
+        with self.assertRaises(ValueError):
+            self.store.document(row['key'], query='a' * 257)
+
+    def test_document_matches_are_bounded(self):
+        self.source.write(workflow('中' * 10000), session_id='dense')
+        self.update()
+        row = self.store.search('中')['results'][0]
+        doc = self.store.document(row['key'], query='中')
+        self.assertTrue(doc['more_matches'])
+        self.assertLessEqual(len(doc['matches']), 500)
+
     def test_thinking_is_excluded_and_switch_really_purges_cached_content(self):
         self.update()
         self.assertEqual(self.store.search('hiddenreason',include_thinking=True)['results'],[])
