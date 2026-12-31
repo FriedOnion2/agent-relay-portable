@@ -34,7 +34,7 @@ from .windows import WindowsSource
 MAX_BYTES = 32 * 1024 * 1024
 
 
-def _jsonl(path):
+def _jsonl(path, *, allow_final_record=False):
     if str(path).endswith('.jsonl.zst') or (Path(path).name.startswith('rollout-') and Path(path).stat().st_size > MAX_BYTES):
         from .adapters.codex import MAX_SCAN_BYTES
         if not str(path).endswith('.zst'):
@@ -54,7 +54,7 @@ def _jsonl(path):
         raw = stream.read(MAX_BYTES + 1)
     if not raw or len(raw) > MAX_BYTES:
         raise ValueError(message_text('err.native_session_is_empty_or_exceeds_32_mib_complete_migration_is_not_possible'))
-    if not raw.endswith(b"\n"):
+    if not raw.endswith(b"\n") and not allow_final_record:
         raise ValueError(message_text('err.native_session_last_line_is_incomplete_close_the_source_app_and_retry'))
     try:
         rows = [json.loads(line) for line in raw.decode("utf-8-sig").split("\n") if line.strip()]
@@ -170,8 +170,10 @@ def _find_native_id(rows, fallback):
 
 
 def _native_jsonl(source, target, conv, cwd, requested_id):
-    rows = _jsonl(conv.path)
     native = source.source
+    # Tencent clients can close a complete JSON object without a final LF.
+    # Parse all rows strictly before publishing canonical newline-delimited JSON.
+    rows = _jsonl(conv.path, allow_final_record=native in ('workbuddy', 'workbuddy_ai', 'codebuddy'))
     if native == "codex" and any(
             r.get("type") == "session_meta" and any((r.get("payload") or {}).get(k) is not None for k in
                                                       ("history_base", "subagent_history_start_ordinal")) for r in rows):

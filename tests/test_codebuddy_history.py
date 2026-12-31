@@ -8,9 +8,10 @@ from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'app'))
-from relay import archive, corpus, preview
+from relay import archive, conversion, corpus, preview
 from relay.adapters.codebuddy import CodeBuddyAdapter
 from relay.adapters.workbuddy import WorkBuddyAdapter
+from relay.adapters.workbuddy_ai import WorkBuddyAIAdapter
 
 
 def message(identity, parent, body, role='user', **flags):
@@ -40,6 +41,40 @@ class CodeBuddyReplayTests(unittest.TestCase):
         self.assertTrue(listed.readable)
         self.assertEqual(len(conv.turns), listed.turns)
         return conv
+
+    def test_shared_replay_respects_system_roles_hidden_context_and_snapshot_collisions(self):
+        for cls in (WorkBuddyAdapter, WorkBuddyAIAdapter, CodeBuddyAdapter):
+            with self.subTest(cls=cls):
+                self.source = cls(str(self.home))
+                rows = self.origin + [dict(type='file-history-snapshot', id='a'),
+                                      dict(type='resend-fork-notice', id='n', parentId='b')]
+                self.assertEqual([t.text() for t in self.read(rows).turns], ['first', 'second'])
+                for role in ('developer', 'system', 'current-context', 'user-context'):
+                    conv = self.read(self.origin + [message('x', 'd', 'INTERNAL', role)])
+                    for target in conversion.SESSION_TARGETS:
+                        self.assertNotIn('INTERNAL', conversion.render([conv], target))
+                nested = {'type': 'message', 'message': {'role': 'assistant', 'content': 'reply'}}
+                self.assertEqual(self.read([nested]).turns[0].role, 'assistant')
+                clear = message('clear-id', 'd', 'divider', 'system', isSessionSeparator=True)
+                self.assertEqual(self.read(self.origin + [clear, message('e', 'clear-id', 'fresh')]).title, 'fresh')
+
+    def test_written_and_legacy_linear_transcripts_rewind_to_the_full_prefix(self):
+        sample = self.read(self.origin)
+        for cls in (WorkBuddyAdapter, WorkBuddyAIAdapter, CodeBuddyAdapter):
+            with self.subTest(cls=cls):
+                target = cls(str(self.root / cls.name))
+                path = Path(target.write(sample, cwd=str(self.home)))
+                rows = [json.loads(line) for line in path.read_text(encoding='utf-8').splitlines()]
+                items = [row for row in rows if row['type'] == 'message']
+                self.assertEqual(items[1]['parentId'], items[0]['id'])
+                rows.append(dict(type='resend-fork-notice', parentId=items[1]['id']))
+                for legacy in (False, True):
+                    if legacy:
+                        for row in items:
+                            row.pop('parentId', None)
+                    path.write_text('\n'.join(map(json.dumps, rows)), encoding='utf-8')
+                    conv = target.read(next(target.discover()).id)
+                    self.assertEqual([t.text() for t in conv.turns], ['first', 'second'])
 
     def test_rewind_followed_by_metadata_and_resend(self):
         rows = self.origin + [dict(type='resend-fork-notice', id='x', parentId='b'),

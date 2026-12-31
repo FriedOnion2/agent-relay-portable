@@ -7,10 +7,9 @@ import os
 import re
 from pathlib import Path
 from .. import archive, ir
-from . import codebuddy_history
 from ..clean import strip_scaffolding
 from ..locations import resolve_home, default_home
-from ..paths import iso, read_jsonl, safe_ms, validate_session_id
+from ..paths import iso, safe_ms, validate_session_id
 from .base import SessionInfo
 from .workbuddy import WorkBuddyAdapter
 from .dsh import blocks, json_text
@@ -117,13 +116,8 @@ class CodeBuddyAdapter(WorkBuddyAdapter):
         if format_name == "cli":
             if os.path.getsize(path) > MAX_SCAN_BYTES or archive.is_link(path):
                 raise ValueError(message_text('err.codebuddy_session_exceeds_the_32_mib_read_limit'))
-            records = [row for row, _ in read_jsonl(path, MAX_SCAN_BYTES, strict=True)]
-            rows, title, cleared = codebuddy_history.replay(records)
-            conv = self._parse_records(path, ((row, False) for row in rows))
-            conv.title = title or codebuddy_history.fallback_title(conv)
+            conv = self._parse(path)
             conv.meta["source_format"] = "codebuddy-cli-jsonl"
-            if cleared:
-                conv.meta["history_cleared"] = True
             return conv
         budget = [0]
         manifest = self._json(path, budget)
@@ -155,6 +149,10 @@ class CodeBuddyAdapter(WorkBuddyAdapter):
             inner = object_value(env.get("message") or {})
             extra = object_value(env.get("extra") or {})
             role = env.get("role") or inner.get("role")
+            if role in ('current-context', 'user-context', 'additional-data'):
+                continue
+            if role not in (ir.USER, ir.ASSISTANT, 'tool'):
+                role = ir.SYSTEM
             parsed = blocks(inner.get("content"))
             created = safe_ms(env.get("createdAt"))
             ts = iso(created) if created is not None else None

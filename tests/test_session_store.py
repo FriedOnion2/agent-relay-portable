@@ -22,6 +22,25 @@ class SessionStoreTests(unittest.TestCase):
     snapshot = test_native_import.NativeImportTests.snapshot
     make_ide_workspace = test_native_import.NativeImportTests.make_ide_workspace
 
+    def test_buddy_closed_json_without_final_lf_can_restore_but_torn_records_cannot(self):
+        for key in ('workbuddy', 'workbuddy_ai', 'codebuddy'):
+            with self.subTest(agent=key):
+                source = registry.get(key, home=str(self.root / 'source' / key))
+                path = Path(source.write(conversation(), cwd=str(self.cwd)))
+                path.write_bytes(path.read_bytes().rstrip(b'\r\n'))
+                original = path.read_bytes()
+                with patch.dict(registry._CACHE, {key: source}, clear=True):
+                    sid = next(source.discover()).id
+                    package = session_store.store_session(key, sid, self.root / 'storage')
+                    expected = content(source.read(sid))
+                with patch.dict(registry._CACHE, self.targets, clear=True):
+                    result = session_store.restore_session(package['path'], str(self.cwd), session_id=str(uuid.uuid4()))
+                    self.assertEqual(content(registry.get(key).read(result['to']['id'])), expected)
+                self.assertEqual(path.read_bytes(), original)
+                path.write_bytes(original[:-1])
+                with patch.dict(registry._CACHE, {key: source}, clear=True), self.assertRaises(ValueError):
+                    session_store.store_session(key, sid, self.root / 'storage')
+
     def test_every_agent_and_codebuddy_format_restore_from_only_a_moved_package(self):
         self.make_ide_workspace()
         before = self.snapshot(self.profile)

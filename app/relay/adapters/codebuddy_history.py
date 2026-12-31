@@ -1,4 +1,4 @@
-"""CodeBuddy CLI journal replay. Keep the current branch and its title facts."""
+"""Shared Tencent journal replay for CodeBuddy CLI and both WorkBuddy clients."""
 from __future__ import annotations
 
 from .. import ir
@@ -10,9 +10,13 @@ ITEMS = ('message', 'reasoning', 'function_call', 'function_call_result')
 MARKER = 'resend-fork-notice'
 
 
+def role(row):
+    return row.get('role') or (row.get('message') or {}).get('role')
+
+
 def _separator(row):
     return ((row.get('providerData') or {}).get('isSessionSeparator') is True
-            or (row.get('role') == 'system' and str(row.get('id')).startswith(('clear-', 'session-separator-'))))
+            or (role(row) == 'system' and str(row.get('id')).startswith(('clear-', 'session-separator-'))))
 
 
 def _generated(value):
@@ -58,9 +62,17 @@ def _branch(rows, last_marker, separator_id):
             raise ValueError(text('err.codebuddy_branch'))
     lookup = {}
     for index, row in enumerate(rows):
+        if row.get('type') in (*TITLES, 'file-history-snapshot', 'session-meta'):
+            continue  # Snapshot facts can reuse an actual message's ID.
         identity = row.get('id')
         if isinstance(identity, str) and identity:
             lookup.setdefault(identity, []).append((index, row))
+    # Older Relay exports are strictly linear before the first rewind.
+    # A missing parent in a mixed tree is not evidence of adjacency.
+    if head and last_marker is not None and items and items[-1][0] < last_marker:
+        if (all('parentId' not in r for _, r in items) and not any(r.get('type') == MARKER for r in rows[:last_marker])
+                and isinstance(head, str) and len(lookup.get(head, ())) == 1 and lookup[head][0][0] < last_marker):
+            return [r for i, r in items if i <= lookup[head][0][0]]
     selected = []
     end = len(rows)
     while head is not None and head != separator_id:
@@ -82,10 +94,15 @@ def replay(records):
     rows = records[cut + 1:] if cut is not None else records
     marker = next((i for i in reversed(range(len(rows))) if rows[i].get('type') == MARKER), None)
     selected = _branch(rows, marker, records[cut].get('id') if cut is not None else None)
-    visible = [r for r in selected if r.get('role') not in ('user-context', 'current-context', 'additional-data')]
+    visible = [r for r in selected if role(r) not in ('user-context', 'current-context', 'additional-data')]
     metadata = [r for r in rows if r.get('type') == 'session-meta']
     cleared = (marker is not None or cut is not None) and not visible
-    return metadata + visible, _titles(rows) if not cleared else '', cleared
+    title_rows = rows
+    if marker is not None:
+        # An automatically generated title for a discarded root can disclose
+        # text that is no longer in the active branch.
+        title_rows = [r for r in rows[:marker] if r.get('type') == 'custom-title'] + rows[marker + 1:]
+    return metadata + visible, _titles(title_rows) if not cleared else '', cleared
 
 
 def fallback_title(conv):
