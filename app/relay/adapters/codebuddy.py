@@ -89,9 +89,13 @@ class CodeBuddyAdapter(WorkBuddyAdapter):
             error, conv = "", None
             st = self._stat(path)
             try:
-                conv = self._parse_source(path, format_name)
-                if format_name == "cli" and not conv.turns and not conv.title and not conv.meta.get("history_cleared"):
+                if format_name == "cli":
+                    row = self._cached_summary(path, lambda path=path: self._peek(path), verify_content=True)
+                    if row is not None:
+                        row.native_id, row.id = row.id, sid
+                        yield row
                     continue
+                conv = self._parse_source(path, format_name)
             except (ValueError, OSError, TypeError, AttributeError, KeyError, OverflowError, RecursionError) as exc:
                 error = error_text(exc)
             yield SessionInfo(self.name, sid, (conv.title if conv else message_text('ui.codebuddy_session_title')) or message_text('ui.untitled_session'),

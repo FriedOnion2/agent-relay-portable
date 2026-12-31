@@ -231,6 +231,30 @@ class CodeBuddyReplayTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.source.read(row.id)
 
+    def test_same_length_rewind_with_preserved_mtime_updates_index_and_cached_title(self):
+        rows = [message('u', None, 'question'), message('a', 'u', 'removedanswer', 'assistant'),
+                message('b', 'u', 'updatedanswer', 'assistant')]
+        for cls in (WorkBuddyAdapter, WorkBuddyAIAdapter, CodeBuddyAdapter):
+            adapter = cls(str(self.home))
+            db = corpus.Corpus(self.root / ('index-' + adapter.name))
+            with self.subTest(agent=adapter.name), patch('relay.registry.get', return_value=adapter):
+                def write(parent, rows=rows):
+                    data = rows + [dict(type='resend-fork-notice', parentId=parent)]
+                    self.path.write_bytes(b''.join(json.dumps(row).encode() + b'\n' for row in data))
+                write('a')
+                stamp = self.path.stat()
+                self.assertTrue(db.update(sources=[adapter.name], packages=False)['ok'])
+                self.assertTrue(db.search('removedanswer')['results'])
+                write('b')
+                os.utime(self.path, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+                self.assertEqual(stamp.st_size, self.path.stat().st_size)
+                self.assertEqual(db.update(sources=[adapter.name], packages=False)['indexed'], 1)
+                self.assertFalse(db.search('removedanswer')['results'])
+                self.assertTrue(db.search('updatedanswer')['results'])
+                self.path.write_bytes(self.path.read_bytes().replace(b'question', b'newtitle'))
+                os.utime(self.path, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+                self.assertEqual(next(adapter.discover()).title, 'newtitle')
+
 
 if __name__ == '__main__':
     unittest.main()

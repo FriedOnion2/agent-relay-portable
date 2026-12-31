@@ -45,7 +45,7 @@ class WorkBuddyAdapter(BaseAdapter):
             if 'subagents' in os.path.relpath(path, self.home).replace('\\', '/').split('/')[1:-1]:
                 continue
             try:
-                info = self._cached_summary(path, lambda path=path: self._peek(path))
+                info = self._cached_summary(path, lambda path=path: self._peek(path), verify_content=True)
             except (ValueError, OSError, TypeError, KeyError, AttributeError, RecursionError, OverflowError) as exc:
                 st = self._stat(path)
                 sid = os.path.splitext(os.path.basename(path))[0]

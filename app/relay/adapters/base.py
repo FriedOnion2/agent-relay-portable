@@ -9,6 +9,7 @@ from __future__ import annotations
 from ..messages import text as message_text
 
 import fnmatch
+import hashlib
 import os
 import ntpath
 import posixpath
@@ -33,9 +34,25 @@ def _norm_cwd(cwd: str) -> str:
     return normalized.lower() if windows else normalized
 
 
-def _file_stamp(path):
+def _file_stamp(path, verify_content=False):
     st = os.stat(path)
-    return st.st_size, st.st_mtime_ns, st.st_ctime_ns, st.st_ino
+    digest = ''
+    if verify_content:
+        # A synced Tencent journal may change just one branch pointer while
+        # retaining its original size, creation time and modification time.
+        from .. import archive
+        if st.st_size <= archive.MAX_FILE and not archive.is_link(path):
+            hasher = hashlib.sha256()
+            with open(path, 'rb') as stream:
+                remaining = st.st_size
+                while remaining:
+                    chunk = stream.read(min(1024 * 1024, remaining))
+                    if not chunk:
+                        raise ValueError(message_text('err.session_changed_during_scan'))
+                    hasher.update(chunk)
+                    remaining -= len(chunk)
+            digest = hasher.hexdigest()
+    return st.st_size, st.st_mtime_ns, st.st_ctime_ns, st.st_ino, digest
 
 
 @dataclass
@@ -62,7 +79,7 @@ class SessionInfo:
     file_stamp: tuple = ()
 
     def check_current(self):
-        if self.file_stamp and _file_stamp(self.path) != self.file_stamp:
+        if self.file_stamp and _file_stamp(self.path, bool(self.file_stamp[-1])) != self.file_stamp:
             raise ValueError(message_text('err.session_changed_during_scan'))
 
     def to_dict(self) -> Dict[str, Any]:
@@ -133,9 +150,9 @@ class BaseAdapter:
         """本机的这个 agent 是否有数据目录。"""
         return bool(self.home and os.path.isdir(self.home))
 
-    def _cached_summary(self, path, load):
+    def _cached_summary(self, path, load, *, verify_content=False):
         """Cache small list rows only; changed files and failed reads are retried."""
-        stamp = _file_stamp(path)
+        stamp = _file_stamp(path, verify_content)
         cache = getattr(self, "_summary_cache", None)
         if cache is None:
             cache = self._summary_cache = OrderedDict()
@@ -146,6 +163,8 @@ class BaseAdapter:
         row = load()
         if row is not None:
             row.file_stamp = stamp
+            if verify_content:
+                row.dependency_digest = stamp[-1]
         cache.pop(path, None)
         # Shared histories can change or become ambiguous without a leaf edit.
         if row is not None and row.readable and not row.dependencies:
