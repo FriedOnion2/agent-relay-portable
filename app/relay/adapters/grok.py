@@ -30,7 +30,7 @@ class _Hidden(ValueError):
     """Do not list background sessions, even as unreadable records."""
 
 
-_CONTEXT_TAG = re.compile(r'<(/?)(fork-context|resume-context)>')
+_CONTEXT_TAG = re.compile(r'<(/?)(fork-context|resume-context|skill_information|user_info)>')
 
 
 def _visible_prompt(value, stack):
@@ -99,8 +99,18 @@ def _chat(items):
             blocks = _blocks(item.get('content'))
             prefix = first_user and item.get('prompt_index') is None
             first_user = False
+            # The cache may store model-facing context instead of display
+            # text, including injected skill files and continuation prompts.
             if prefix and any(b.text.lstrip().startswith('<user_info>') for b in blocks):
                 continue
+            if any('<user_query>' in b.text for b in blocks):
+                framed = _visible_prompt(''.join(b.text for b in blocks if b.kind == ir.TEXT), [])
+                before, tag, rest = framed.partition('<user_query>')
+                query, end, _ = rest.rpartition('</user_query>')
+                if tag and end and (not before.strip() or item.get('synthetic_reason') == 'interjection'):
+                    blocks = _blocks(query.strip())
+                elif item.get('synthetic_reason') == 'interjection':
+                    continue
         elif kind == 'assistant':
             blocks = _blocks(item.get('content'))
             for call in item.get('tool_calls') or []:
@@ -163,7 +173,7 @@ def _live_updates(items):
 
 
 def _replay(items):
-    turns, pending = [], {}
+    turns, pending, completed = [], {}, set()
     # Collect fragments in lists. Concatenating each delta into a growing
     # Python string is quadratic for long streamed answers.
     fragments = []
@@ -181,14 +191,15 @@ def _replay(items):
         if tag in ('user_message_chunk', 'agent_message_chunk', 'agent_thought_chunk'):
             role = ir.USER if tag == 'user_message_chunk' else ir.ASSISTANT
             content = event.get('content')
-            if role == ir.USER and (event.get('_meta') or {}).get('interjection') is True:
-                if isinstance(content, dict) and content.get('type') == 'text':
-                    start = True
-                    content = _string(content.get('displayText') or event.get('_meta', {}).get('displayText'))
+            interjection = role == ir.USER and (event.get('_meta') or {}).get('interjection') is True
+            if interjection and isinstance(content, dict) and content.get('type') == 'text':
+                start = True
+                content = _string((content.get('_meta') or {}).get('displayText') or
+                                  content.get('displayText') or event.get('_meta', {}).get('displayText'))
             blocks = _blocks(content)
             if not blocks:
                 continue
-            if start or last != tag:
+            if start or last != (tag, interjection):
                 flush()
                 turns.append(ir.Turn(role, [], ts=ts, source_type=tag))
             for block in blocks:
@@ -199,32 +210,36 @@ def _replay(items):
                     if not fragments:
                         turns[-1].blocks.append(ir.Block(ir.THINKING if tag == 'agent_thought_chunk' else ir.TEXT))
                     fragments.append(block.text)
-            last = tag
+            last = (tag, interjection)
         elif tag in ('tool_call', 'tool_call_update', 'tool_result'):
             flush()
             last = None
             cid = _string(event.get('toolCallId'))
             if not cid:
                 raise invalid()
+            if cid in completed:
+                continue
             if tag == 'tool_call' and cid not in pending:
                 call = ir.Block.tool_call(cid, _string(event.get('title')) or _string(event.get('kind')) or 'tool')
                 pending[cid] = (call, {})
                 turns.append(ir.Turn(ir.ASSISTANT, [call], ts=ts, source_type=tag))
             status = event.get('status')
             done = status in ('completed', 'failed', 'error') or tag == 'tool_result'
-            if tag == 'tool_call_update' and status is not None and not done:
-                continue
             fields = event
             if cid in pending:
                 call, fields = pending[cid]
-                fields.update((k, v) for k, v in event.items() if v is not None)
-                call.name = _string(fields.get('title')) or call.name
-                if event.get('rawInput') is not None:
+                if event.get('rawInput') is not None and 'rawInput' not in fields:
                     call.arguments = _json(event['rawInput'])
+                    fields['rawInput'] = event['rawInput']
+                if tag == 'tool_call_update' and status is not None and not done:
+                    continue
+                fields.update((k, v) for k, v in event.items() if v is not None and k != 'rawInput')
+                call.name = _string(fields.get('title')) or call.name
             if done:
-                output = fields.get('rawOutput')
-                if output is None:
-                    output = '\n'.join(b.text for b in _blocks(fields.get('content')) if b.kind == ir.TEXT)
+                completed.add(cid)
+                output = '\n'.join(b.text for b in _blocks(fields.get('content')) if b.kind == ir.TEXT)
+                if not output:
+                    output = fields.get('rawOutput', '')
                 block = ir.Block.tool_result(cid, _json(output), status in ('failed', 'error'))
                 turns.append(ir.Turn(ir.ASSISTANT, [block], ts=ts, source_type=tag))
                 pending.pop(cid, None)

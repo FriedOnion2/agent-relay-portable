@@ -1815,3 +1815,14 @@ test('OpenCode 2 exports a single redacted session with import instructions',asy
   t.requests[2].resolve({ok:true,text:async()=>'{"content":"fixture"}'});await saving;
   assert.match(t.el('#toast').children.at(-1).textContent,/opencode session import agentrelay-opencode-session.json/);
 });
+test('choosing a file keeps the requested single-session export and its privacy settings',async()=>{
+  const t=setup();t.app.bind();t.el('#homeConvert').onclick();
+  t.el('#convertTarget').value='opencode-session';
+  await t.el('#convertTarget').onchange();
+  t.el('#convertFile').files=[{name:'history.json',size:28}];
+  const loading=t.el('#convertFile').onchange();
+  assert.match(t.requests[0].url,/target=opencode-session&lang=zh&redact=1&thinking=0$/);
+  t.response(0,conversionFixture({skipped:0}));await loading;
+  assert.equal(t.el('#convertTarget').value,'opencode-session');
+  assert.equal(t.el('#convertThinking').disabled,true);
+});

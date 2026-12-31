@@ -125,6 +125,47 @@ class GrokTests(unittest.TestCase):
             summary.write_text(json.dumps(dict(doc, hidden=False, session_kind='subagent-review')))
             self.assertTrue(next(adapter.discover()).readable)
 
+    def test_interjection_meta_and_cached_model_frame_keep_only_the_displayed_prompt(self):
+        with tempfile.TemporaryDirectory() as root:
+            folder = self.write_session(root)
+            source = GrokAdapter(home=root, restored_home=Path(root) / 'relay')
+            frame = 'Internal instruction\n<user_query>Correction</user_query>\nContinue.\n<skill_information>PRIVATE</skill_information>'
+            rows = [{'sessionUpdate': 'user_message_chunk', 'content': {'type': 'text', 'text': frame,
+                     '_meta': {'displayText': 'Correction'}}, '_meta': {'interjection': True}},
+                    {'sessionUpdate': 'user_message_chunk', 'content': 'Next prompt'}]
+            replay = folder / 'updates.jsonl'
+            replay.write_text('\n'.join(json.dumps({'update': row}) for row in rows))
+            self.assertEqual([t.text() for t in source.read(folder.name).turns], ['Correction', 'Next prompt'])
+            replay.unlink()
+            cache = folder / 'chat_history.jsonl'
+            cache.write_text('\n'.join(map(json.dumps, [
+                {'type': 'user', 'prompt_index': 0, 'content': '<user_info>PRIVATE</user_info><user_query>Ask</user_query>'},
+                {'type': 'user', 'synthetic_reason': 'interjection', 'content': frame},
+                {'type': 'user', 'content': 'Follow up<skill_information>PRIVATE</skill_information>'}])))
+            self.assertEqual([t.text() for t in source.read(folder.name).turns], ['Ask', 'Correction', 'Follow up'])
+
+    def test_cache_filters_nested_instructions_before_selecting_the_user_question(self):
+        from relay.adapters.grok import read_log
+        rows = [
+            {'type': 'user', 'content': '<user_info><user_query>PRIVATE</user_query></user_info>instructions'},
+            {'type': 'user', 'prompt_index': 0, 'content':
+                '<skill_information><user_query>PRIVATE</user_query></skill_information><user_query>Ask</user_query>'},
+            {'type': 'user', 'content': 'How to escape <user_query> tags?'}]
+        turns = read_log('\n'.join(map(json.dumps, rows)).encode(), False)
+        self.assertEqual([t.text() for t in turns], ['Ask', 'How to escape <user_query> tags?'])
+
+    def test_tool_output_uses_display_text_and_only_one_completion(self):
+        from relay.adapters.grok import read_log
+        events = [{'sessionUpdate': 'tool_call', 'title': 'Read'},
+                  {'status': 'in_progress', 'rawInput': {'page': 2}},
+                  {'status': 'completed', 'content': [{'type': 'content',
+                    'content': {'type': 'text', 'text': 'visible'}}], 'rawOutput': {'raw': 'private'}},
+                  {'status': 'completed', 'rawOutput': 'duplicate'}]
+        rows = [json.dumps({'update': {'sessionUpdate': 'tool_call_update', 'toolCallId': 'c', **ev}}) for ev in events]
+        call, result = read_log('\n'.join(rows).encode(), True)
+        self.assertEqual(json.loads(call.blocks[0].arguments), {'page': 2})
+        self.assertEqual(result.blocks[0].output, 'visible')
+
     def test_new_duplicate_cannot_bypass_cached_resolution(self):
         import shutil
         with tempfile.TemporaryDirectory() as root:

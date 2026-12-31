@@ -94,8 +94,6 @@ function setConversionInput(file=null,session=null){
   $('#convertNumber').value='';
   $('#convertThinking').checked=false;
   $('#convertRedact').checked=true;
-  // Detect the whole file before offering a single-session format.
-  if(!session&&isSingleSession($('#convertTarget').value))$('#convertTarget').value='markdown';
   return inspectConversion();
 }
 
