@@ -5,8 +5,12 @@ Only an explicit update reads agent data; queries never create a database.
 """
 
 from .messages import text as message_text, error_text, Message
+from collections import Counter
+from dataclasses import replace
+from functools import partial
 import hashlib
 import json
+import os
 import re
 import sqlite3
 import time
@@ -63,7 +67,9 @@ def _stamp(paths):
 def _dependencies(adapter, row):
     native = getattr(adapter, 'adapter', adapter)
     paths = [row.path]
-    if hasattr(native, 'index_path'):
+    # Codex discovery has already resolved this thread's title. The shared
+    # file is checked for concurrent edits, not hashed into every rollout.
+    if hasattr(native, 'index_path') and not isinstance(native, registry.CodexAdapter):
         paths.append(native.index_path)
     if native.name == 'codebuddy' and Path(row.path).name == 'index.json':
         manifest = native._json(row.path)
@@ -74,6 +80,94 @@ def _dependencies(adapter, row):
         paths.extend(Path(row.path).parent / 'messages' / (validate_session_id(r['id']) + '.json') for r in refs)
         paths.append(Path(row.path).parent.parent / 'index.json')
     return _stamp(paths)
+
+
+def _index_rows(adapter, stopped):
+    """Resolve unique file-backed sessions once, only for the native JSONL readers."""
+    if not isinstance(adapter, (registry.WorkBuddyAdapter, registry.ClaudeAdapter, registry.CodexAdapter)):
+        for row in adapter.discover():
+            yield row, partial(adapter.read, row.id)
+        return
+
+    # Calling read(id) for every file would enumerate and parse the directory
+    # once per id. Only use paths produced by this scan, never cached locators.
+    options = {'names': adapter._name_index()} if isinstance(adapter, registry.CodexAdapter) else {}
+    rows = []
+    for row in adapter.discover(**options):
+        if stopped():
+            return
+        rows.append(row)
+    counts = Counter(row.id for row in rows)
+    for row in rows:
+        if counts[row.id] > 1:
+            row = replace(row, readable=False, error=message_text(
+                'msg.several_records_share_this_session_id_use_a_distinct_selection_id_from_the_list'))
+        yield row, partial(adapter._parse, row.path, **options)
+
+
+def _package_paths(directory):
+    # Path.glob suppresses directory access errors on several Python versions.
+    # A partially enumerated backup drive must not authorize cache deletion.
+    with os.scandir(directory) as agents:
+        for agent in agents:
+            if agent.is_dir():
+                with os.scandir(agent.path) as files:
+                    for entry in files:
+                        path = Path(entry.path)
+                        if path.match('*.zip'):
+                            yield path
+
+
+class _FtsRows:
+    """Resolve v1's unindexed key column at most once per writer snapshot."""
+
+    def __init__(self, db):
+        self.db = db
+        self.version = None
+        self.ids = {}
+
+    def get(self, key):
+        # Called after acquiring the write lock on docs. Other processes can
+        # commit between documents. The two tables have independent rowids.
+        version = self.db.execute('PRAGMA data_version').fetchone()[0]
+        if version != self.version:
+            self.ids = dict(self.db.execute('SELECT key,rowid FROM search_fts'))
+            self.version = version
+        return self.ids.get(key)
+
+
+def _finish_scan(db, fts, online, complete, scope, source=None, owner=None, roots=None):
+    """Reconcile availability once, leaving a completely unchanged source untouched."""
+    if source is None:
+        where, args = "origin='package'", ()
+    else:
+        where, args = "origin='local' AND device=? AND source=?", (owner, source)
+    changes, missing = [], []
+    for row in db.execute('SELECT key,scope,offline,locator FROM docs WHERE ' + where, args):
+        key = row['key']
+        offline = key not in online
+        if offline and complete and row['scope'] == scope:
+            accessible = roots is None
+            for root in roots or ():
+                if root and Path(root).is_dir():
+                    try:
+                        Path(row['locator']).resolve().relative_to(Path(root).resolve())
+                        accessible = True
+                        break
+                    except ValueError:
+                        continue
+            if accessible:
+                missing.append(key)
+                continue
+        if offline != row['offline']:
+            changes.append((int(offline), key))
+    with db:
+        if changes:
+            db.executemany('UPDATE docs SET offline=? WHERE key=?', changes)
+        for key in missing:
+            db.execute('DELETE FROM docs WHERE key=?', (key,))
+            db.execute('DELETE FROM search_fts WHERE rowid=? AND key=?', (fts.get(key), key))
+            fts.ids.pop(key, None)
 
 
 def _snapshot(conv, include_thinking):
@@ -177,7 +271,7 @@ class Corpus:
         finally:
             db.close()
 
-    def _put(self, db, key, scope, source, sid, origin, owner, locator, stamp, conv, include_thinking):
+    def _put(self, db, key, scope, source, sid, origin, owner, locator, stamp, conv, include_thinking, fts=None):
         payload, body, tools, thinking, partial = _snapshot(conv, include_thinking)
         native = source.removeprefix('windows_').removeprefix('ubuntu_') if hasattr(str, 'removeprefix') else re.sub(r'^(windows_|ubuntu_)', '', source)
         if native == 'claude_sdk':
@@ -187,12 +281,14 @@ class Corpus:
         values = (key, scope, source, sid, origin, owner, locator, stamp, payload['title'], payload['cwd'],
                   parse_iso(conv.updated_at or conv.created_at), body, tools, thinking,
                   json.dumps(payload, ensure_ascii=False), evidence, int(partial), 0, int(include_thinking))
+        fts = fts or _FtsRows(db)
+        tokens = (' '.join(terms(payload['title'] + '\n' + payload['cwd'] + '\n' + body)),
+                  ' '.join(terms(tools)), ' '.join(terms(thinking)))
         with db:
-            db.execute('DELETE FROM search_fts WHERE key=?', (key,))
             db.execute('INSERT OR REPLACE INTO docs VALUES (' + ','.join('?' * 19) + ')', values)
-            db.execute('INSERT INTO search_fts VALUES (?,?,?,?)',
-                       (key, ' '.join(terms(payload['title'] + '\n' + payload['cwd'] + '\n' + body)),
-                        ' '.join(terms(tools)), ' '.join(terms(thinking))))
+            inserted = db.execute('INSERT OR REPLACE INTO search_fts(rowid,key,body,tools,thinking) VALUES (?,?,?,?,?)',
+                                  (fts.get(key), key, *tokens))
+        fts.ids[key] = inserted.lastrowid
 
     def update(self, sources=None, include_thinking=False, packages=True, progress=None, cancel=None,
                max_documents=MAX_DOCUMENTS, max_seconds=MAX_SECONDS):
@@ -214,44 +310,29 @@ class Corpus:
         def report():
             if progress:
                 progress(dict(state, errors=list(state['errors']), warnings=list(state['warnings'])))
-        def clean(scope, seen, roots=None):
-            with db:
-                for row in db.execute('SELECT key,locator FROM docs WHERE scope=?', (scope,)).fetchall():
-                    if row['key'] not in seen:
-                        if roots is not None:
-                            accessible = False
-                            for root in roots:
-                                if not root or not Path(root).is_dir():
-                                    continue
-                                try:
-                                    Path(row['locator']).resolve().relative_to(Path(root).resolve())
-                                    accessible = True
-                                except ValueError:
-                                    continue
-                            if not accessible:
-                                continue
-                        db.execute('DELETE FROM search_fts WHERE key=?', (row['key'],))
-                        db.execute('DELETE FROM docs WHERE key=?', (row['key'],))
+
         db = self._connect(write=True)
+        fts = _FtsRows(db)
         try:
             # Explicitly switching the option off removes previously retained thought content,
             # including offline records; no later search can reveal it.
             with db:
                 if not include_thinking:
-                    for row in db.execute('SELECT key,payload FROM docs WHERE thinking_enabled=1').fetchall():
-                        payload = json.loads(row['payload'])
+                    keys = [row[0] for row in db.execute('SELECT key FROM docs WHERE thinking_enabled=1')]
+                    for key in keys:
+                        payload = json.loads(db.execute('SELECT payload FROM docs WHERE key=?', (key,)).fetchone()[0])
                         for turn in payload['turns']:
                             turn['blocks'] = [b for b in turn['blocks'] if b['kind'] != ir.THINKING]
-                        db.execute("UPDATE docs SET thinking='',payload=?,thinking_enabled=0,stamp='' WHERE key=?", (json.dumps(payload, ensure_ascii=False), row['key']))
-                        db.execute("UPDATE search_fts SET thinking='' WHERE key=?", (row['key'],))
+                        db.execute("UPDATE docs SET thinking='',payload=?,thinking_enabled=0,stamp='' WHERE key=?",
+                                   (json.dumps(payload, ensure_ascii=False), key))
+                        db.execute("UPDATE search_fts SET thinking='' WHERE rowid=? AND key=?", (fts.get(key), key))
             for source in dict.fromkeys(sources):
                 if stopped():
                     break
                 state['source'] = source
-                seen, complete = set(), True
+                online, complete = set(), False
+                scope = roots = None
                 try:
-                    with db:
-                        db.execute("UPDATE docs SET offline=1 WHERE origin='local' AND device=? AND source=?", (owner,source))
                     from . import plugins
                     adapter = registry.get(source) if source in plugins.entries else registry.get(source, clean=True)
                     if not adapter.available():
@@ -260,13 +341,15 @@ class Corpus:
                     native = getattr(adapter, 'adapter', adapter)
                     roots = getattr(native, 'roots', [getattr(native, 'root', native.home)])
                     scope = digest([owner, source, [str(Path(p).resolve()) for p in roots if p]])
-                    for row in adapter.discover():
+                    title_index = [native.index_path] if isinstance(native, registry.CodexAdapter) else []
+                    title_stamp = _stamp(title_index) if title_index else None
+                    complete = True
+                    for row, read in _index_rows(adapter, stopped):
                         if stopped():
                             complete = False
                             break
                         state['processed'] += 1
                         key = digest([scope, row.id])
-                        seen.add(key)
                         try:
                             if not row.readable:
                                 raise ValueError(message_text('err.unreadable_session', detail=error_text(row.error) if row.error else message_text('msg.session_unreadable')))
@@ -274,8 +357,6 @@ class Corpus:
                             stamp = digest([dependency_stamp, row.title, row.cwd, include_thinking])
                             old = db.execute('SELECT stamp FROM docs WHERE key=?', (key,)).fetchone()
                             if old and old['stamp'] == stamp and source not in plugins.entries:
-                                with db:
-                                    db.execute('UPDATE docs SET offline=0 WHERE key=?', (key,))
                                 state['unchanged'] += 1
                             else:
                                 if attempts >= max_documents:
@@ -283,18 +364,24 @@ class Corpus:
                                     complete = False
                                     break
                                 attempts += 1
-                                conv = adapter.read(row.id)
-                                if dependency_stamp != _dependencies(adapter, row):
+                                conv = read()
+                                if (dependency_stamp != _dependencies(adapter, row)
+                                        or (title_index and title_stamp != _stamp(title_index))
+                                        or (isinstance(adapter, registry.CodexAdapter) and conv.id != row.native_id)):
                                     raise ValueError(message_text('err.source_file_is_changing_update_the_index_again'))
-                                self._put(db, key, scope, source, row.id, 'local', owner, row.path, stamp, conv, include_thinking)
+                                self._put(db, key, scope, source, row.id, 'local', owner, str(row.path), stamp, conv,
+                                          include_thinking, fts)
                                 state['indexed'] += 1
+                            online.add(key)
                         except Exception as exc:
+                            complete = False
                             state['errors'].append(dict(source=source, id=row.id, error=error_text(exc)))
                         report()
-                    if complete:
-                        clean(scope, seen, roots)
                 except Exception as exc:
+                    complete = False
                     state['errors'].append(dict(source=source, error=error_text(exc)))
+                finally:
+                    _finish_scan(db, fts, online, not stopped() and complete, scope, source, owner, roots)
                 report()
             if packages and not stopped():
                 state['source'] = 'packages'
@@ -304,28 +391,26 @@ class Corpus:
                 except ValueError:
                     locator = str(storage)
                 scope = digest(['packages', locator])
-                seen, complete = set(), True
-                with db:
-                    db.execute("UPDATE docs SET offline=1 WHERE origin='package'")
-                if not storage.is_dir():
+                online, complete = set(), True
+                directory = storage / 'conversations'
+                if not directory.is_dir():
                     state['warnings'].append(message_text('msg.packages_offline_cache_kept'))
                     complete = False
-                else:
-                    for path in (storage / 'conversations').glob('*/*.zip'):
+                try:
+                    for path in _package_paths(directory) if complete else ():
                         if stopped():
                             complete = False
                             break
                         state['processed'] += 1
                         relative = path.relative_to(storage).as_posix()
                         key = digest([scope, relative])
-                        seen.add(key)
                         try:
                             stamp = digest([_stamp([path]), include_thinking])
                             old = db.execute('SELECT stamp FROM docs WHERE key=?', (key,)).fetchone()
                             if old and old['stamp'] == stamp:
-                                with db:
-                                    db.execute('UPDATE docs SET offline=0 WHERE key=?', (key,))
                                 state['unchanged'] += 1
+                                online.add(key)
+                                report()
                                 continue
                             if attempts >= max_documents:
                                 state['limited'] = True
@@ -335,14 +420,20 @@ class Corpus:
                             data = session_store.SessionPackage.read(path)
                             with data.open_source() as source:
                                 conv = source.read(data.session['id'])
+                                if stamp != digest([_stamp([path]), include_thinking]):
+                                    raise ValueError(message_text('err.source_file_is_changing_update_the_index_again'))
                                 self._put(db, key, scope, data.agent, data.session['id'], 'package', '', locator + '/' + relative,
-                                          stamp, conv, include_thinking)
+                                          stamp, conv, include_thinking, fts)
+                            online.add(key)
                             state['indexed'] += 1
                         except Exception as exc:
+                            complete = False
                             state['errors'].append(dict(source='package', id=relative, error=error_text(exc)))
                         report()
-                    if complete:
-                        clean(scope, seen)
+                except OSError as exc:
+                    complete = False
+                    state['errors'].append(dict(source='package', error=error_text(exc)))
+                _finish_scan(db, fts, online, not stopped() and complete, scope)
             state['ok'] = not state['errors']
             report()
             return state

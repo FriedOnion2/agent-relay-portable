@@ -104,8 +104,8 @@ class CodexAdapter(BaseAdapter):
             self._name_cache = (snapshot, out)
         return out
 
-    def discover(self) -> Iterable[SessionInfo]:
-        rows = list(self._rollouts())
+    def discover(self, *, names=None) -> Iterable[SessionInfo]:
+        rows = list(self._rollouts(names))
         counts = Counter(row.id for row in rows)
         for row in rows:
             row.native_id = row.id
@@ -114,8 +114,9 @@ class CodexAdapter(BaseAdapter):
                 row.id = self._selector(row)
             yield row
 
-    def _rollouts(self) -> Iterable[SessionInfo]:
-        names = self._name_index()
+    def _rollouts(self, names=None) -> Iterable[SessionInfo]:
+        if names is None:
+            names = self._name_index()
         for path in self._iter_files(self.home, "rollout-*.jsonl*"):
             if path.endswith(".jsonl.zst"):
                 # Codex prefers the plain sibling while materializing a rollout.
@@ -246,8 +247,9 @@ class CodexAdapter(BaseAdapter):
             raise FileNotFoundError(message_text('err.codex_session_not_found_sid', sid=sid))
         return self._parse(path)
 
-    def _parse(self, path: str) -> ir.Conversation:
-        names = self._name_index()
+    def _parse(self, path: str, *, names=None) -> ir.Conversation:
+        if names is None:
+            names = self._name_index()
         conv = ir.Conversation(source=self.name, path=path,
                                truncated=os.path.getsize(path) > MAX_SCAN_BYTES)
         pending_assistant: Optional[ir.Turn] = None
