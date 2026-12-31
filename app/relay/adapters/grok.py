@@ -374,11 +374,13 @@ class GrokAdapter(ContextSource):
             if not hidden:
                 yield row
 
-    def index_rows(self):
+    def index_rows(self, *, include_hidden=True):
         """Reuse only paths from this scan. Explicit hides invalidate old hits."""
         from functools import partial
         for row, hidden in self._sessions():
             if hidden:
+                if not include_hidden:
+                    continue
                 row.dependency_digest = 'hidden'
                 yield row, partial(ir.Conversation, source=self.name, id=row.id, meta={'history_cleared': True})
             else:

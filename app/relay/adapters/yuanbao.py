@@ -8,6 +8,7 @@ import threading
 from pathlib import Path
 from collections import Counter, OrderedDict
 from copy import deepcopy
+from functools import partial
 
 from .. import archive, ir
 from ..locations import resolve_home
@@ -186,12 +187,7 @@ class YuanbaoAdapter(ReadOnlyAdapter):
                 self._list_cache.move_to_end(path)
                 return deepcopy(list(cached[1]))
             self._list_cache.pop(path, None)
-        prefix = self._prefix(path)
-        rows = [SessionInfo(self.name, prefix + str(index), _title(row), row.get('cwd', ''),
-                            row.get('model', ''), safe_ms(row.get('created_at')),
-                            safe_ms(row.get('updated_at')) or stamp[3] // 1000000, stamp[2],
-                            len(row['messages']), path, native_id=row['id'], dependency_digest=checksum)
-                for index, row in enumerate(decode(raw))]
+        rows = [info for info, _ in self._summaries(path, stamp, decode(raw))]
         characters = sum(len(value) for row in rows for value in vars(row).values() if isinstance(value, str))
         if len(rows) <= MAX_CACHE_ROWS and characters <= MAX_CACHE_TEXT and self._list_stamp(path) == stamp:
             with self._list_lock:
@@ -202,6 +198,35 @@ class YuanbaoAdapter(ReadOnlyAdapter):
                        or sum(entry[2] for entry in self._list_cache.values()) > MAX_CACHE_TEXT):
                     self._list_cache.popitem(last=False)
         return rows
+
+    def _summaries(self, path, stamp, records):
+        prefix = self._prefix(path)
+        for index, row in enumerate(records):
+            yield SessionInfo(self.name, prefix + str(index), _title(row), row.get('cwd', ''),
+                              row.get('model', ''), safe_ms(row.get('created_at')),
+                              safe_ms(row.get('updated_at')) or stamp[3] // 1000000, stamp[2],
+                              len(row['messages']), path, native_id=row['id']), row
+
+    def session_readers(self, stopped):
+        """Bind every selection to one decoded export for this scan only."""
+        for path in self._files():
+            if stopped():
+                return
+            try:
+                stamp = self._list_stamp(path)
+                records = decode(archive.read_file(path))
+                if self._list_stamp(path) != stamp:
+                    raise ValueError(text('err.session_changed_during_scan'))
+            except (OSError, ValueError) as exc:
+                info = SessionInfo(self.name, self._prefix(path) + 'error', Path(path).name, '', '',
+                                   None, None, 0, 0, path, False, error_text(exc))
+                yield info, partial(self.read, info.id)
+                continue
+            for info, row in self._summaries(path, stamp, records):
+                if stopped():
+                    return
+                info.dependency_digest = hashlib.sha256(encode(row)).hexdigest()
+                yield info, partial(conversation, row, path)
 
     def read(self, sid):
         if not isinstance(sid, str) or not sid.strip():

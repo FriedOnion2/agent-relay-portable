@@ -100,6 +100,8 @@ class Conversation:
     meta: Dict[str, Any] = field(default_factory=dict)
     path: str = ""
     truncated: bool = False     # 源文件过大、只读取了部分时为真
+    # Internal snapshot of multi-file sources. Never emit this in to_dict or exports.
+    source_digest: str = field(default="", repr=False, compare=False)
 
     # ---- 统计 ----
     def stats(self) -> Dict[str, int]:

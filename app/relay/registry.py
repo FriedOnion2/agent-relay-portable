@@ -24,6 +24,7 @@ from .adapters.codebuddy import CodeBuddyAdapter
 from .adapters.yuanbao import YuanbaoAdapter
 from .adapters.google import AntigravityAdapter, GeminiAdapter, GeminiAppsAdapter
 from .adapters.grok import GrokAdapter
+from .adapters.context import ContextSource
 from .adapters.markdown import render as render_markdown
 from .adapters.base import BaseAdapter
 from .windows import WindowsSource, selected_profile
@@ -126,9 +127,19 @@ def sources_info() -> List[Dict[str, Any]]:
 
 
 def session_readers(adapter, stopped=lambda: False, *, indexing=False):
-    """Resolve unique file-backed sessions once, only for the native JSONL readers."""
-    if indexing and isinstance(adapter, GrokAdapter):
-        yield from adapter.index_rows()
+    """Use the sessions selected by this scan, with bounded, source-specific readers."""
+    if isinstance(adapter, YuanbaoAdapter):
+        yield from adapter.session_readers(stopped)
+        return
+    if isinstance(adapter, ContextSource):
+        if isinstance(adapter, GrokAdapter):
+            readers = adapter.index_rows(include_hidden=indexing)
+        else:
+            readers = ((row, partial(adapter.read, row.id)) for row in adapter.discover())
+        for row, read in readers:
+            if stopped():
+                return
+            yield row, partial(_read_context, row, read)
         return
     if isinstance(adapter, CodeBuddyAdapter):
         for row in adapter.discover():
@@ -148,7 +159,8 @@ def session_readers(adapter, stopped=lambda: False, *, indexing=False):
         from .adapters.codex_history import RolloutLookup
         options = {'names': adapter._name_index(), 'lookup': RolloutLookup(adapter)}
     rows = []
-    for row in adapter.discover(**options):
+    discovery = adapter.discover(stopped=stopped, **options) if isinstance(adapter, CodexAdapter) else adapter.discover()
+    for row in discovery:
         if stopped():
             return
         rows.append(row)
@@ -158,6 +170,14 @@ def session_readers(adapter, stopped=lambda: False, *, indexing=False):
             row = replace(row, readable=False, error=message_text(
                 'msg.several_records_share_this_session_id_use_a_distinct_selection_id_from_the_list'))
         yield row, partial(_read_discovered, adapter, row, options)
+
+
+def _read_context(row, read):
+    conv = read()
+    row.check_current()
+    if conv.id != row.id or (conv.cwd or '') != (row.cwd or ''):
+        raise ValueError(message_text('err.session_changed_during_scan'))
+    return conv
 
 
 def _read_discovered(adapter, row, options):

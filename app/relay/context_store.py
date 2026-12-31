@@ -12,8 +12,8 @@ from .session_store import KIND, project_directory
 ENTRY = 'root0/context.json'
 
 
-def collect(adapter, sid, root):
-    conv = adapter.read(sid)
+def collect(adapter, sid, root, *, read=None):
+    conv = read() if read is not None else adapter.read(sid)
     raw = encode_context(conv)
     manifest = {'kind': KIND, 'agent': adapter.name, 'source': adapter.name, 'created_at': iso(),
                 'root_count': 1, 'entry': ENTRY,

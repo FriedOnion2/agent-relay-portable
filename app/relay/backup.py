@@ -121,6 +121,8 @@ def export(mode='all', agents=None, include_thinking=True, progress=None, cancel
         key = uuid.uuid4().hex
         if mode == 'markdown':
             conv = read()
+            if scope and scope not in (conv.cwd or '').replace('\\', '/').casefold():
+                raise ValueError(message_text('err.session_changed_during_scan'))
             if conv.truncated:
                 _fail('incomplete')
             if redact_secrets:
@@ -139,6 +141,8 @@ def export(mode='all', agents=None, include_thinking=True, progress=None, cancel
                                    else skill_store.collect_skill(agent, source))
             if kind == 'session':
                 source.check_current()
+                if scope and scope not in (manifest['session'].get('cwd') or '').replace('\\', '/').casefold():
+                    raise ValueError(message_text('err.session_changed_during_scan'))
             metadata, _ = archive.prepare_manifest(manifest, native)
             origin = preview.fingerprint(str(Path(path).resolve()) if kind == 'skill' else str(registry.get(agent).home))
             entry_key, stamp = _item_fingerprint(metadata, origin)

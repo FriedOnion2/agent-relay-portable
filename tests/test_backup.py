@@ -452,6 +452,67 @@ class BackupTests(unittest.TestCase):
                 _, files = archive.read_package(result['path'])
                 self.assertNotIn(b'privateproject', b''.join(data for data, _ in files.values()))
 
+    def test_codebuddy_package_rejects_replaced_messages_after_parsing(self):
+        from test_sources import CodeBuddyTests
+        home = self.root / 'ide'
+        folder = CodeBuddyTests().fixture(str(home))
+        agent = registry.get('codebuddy', home=str(home))
+        path = folder / 'messages' / 'z.json'
+        original = path.read_bytes()
+        registry._CACHE['codebuddy'] = agent
+        read = agent._read_selected
+
+        def replace_after_parse(*args, **kwargs):
+            conv = read(*args, **kwargs)
+            self.assertNotIn('source_digest', conv.to_dict())
+            path.write_bytes(original.replace(b'real query', b'other text'))
+            return conv
+
+        with patch.object(agent, '_read_selected', side_effect=replace_after_parse):
+            for mode in ('sessions', 'individual'):
+                with self.subTest(mode=mode):
+                    path.write_bytes(original)
+                    result = (session_store.store_sessions('codebuddy', all_sessions=True) if mode == 'individual'
+                              else backup.export(mode, ['codebuddy']))
+                    self.assertFalse(result['ok'], result)
+                    self.assertFalse(result.get('path') or result.get('stored'))
+                    self.assertEqual(len(result['errors']), 1)
+
+    def test_yuanbao_batch_uses_one_snapshot_and_only_reindexes_modified_rows(self):
+        from relay.adapters.yuanbao import decode
+        from relay.corpus import Corpus
+        home = self.root / 'yuanbao'
+        home.mkdir()
+        path = home / 'batch.json'
+        rows = [dict(id=str(i), cwd='/original', messages=[dict(role='user', content='initial%d' % i)])
+                for i in range(3)]
+        original = json.dumps(dict(exportTime='fixture', conversations=rows)).encode()
+        registry._CACHE['yuanbao'] = registry.get('yuanbao', home=str(home))
+
+        def edit(state):
+            if state['processed'] == 1:
+                path.write_bytes(original.replace(b'original', b'unlisted').replace(b'initial', b'changed'))
+
+        for mode in ('markdown', 'sessions'):
+            with self.subTest(mode=mode), patch('relay.adapters.yuanbao.decode', wraps=decode) as parses:
+                path.write_bytes(original)
+                result = backup.export(mode, ['yuanbao'], project='/original', progress=edit)
+                self.assertTrue(result['ok'], result)
+                self.assertEqual((parses.call_count, result['processed']), (1, 3))
+                _, files = archive.read_package(result['path'])
+                payload = b''.join(data for data, _ in files.values())
+                self.assertNotIn(b'changed', payload)
+                self.assertIn(b'initial2', payload)
+        store = Corpus(self.root)
+        with patch.dict(os.environ, {'RELAY_YUANBAO_HOME': str(home)}):
+            path.write_bytes(original)
+            self.assertEqual(store.update(sources=['yuanbao'], packages=False, progress=edit)['indexed'], 3)
+            self.assertFalse(store.search('changed2')['results'])
+            path.write_bytes(original.replace(b'initial2', b'changed2'))
+            result = store.update(sources=['yuanbao'], packages=False)
+            self.assertEqual((result['indexed'], result['unchanged']), (1, 2))
+            self.assertTrue(store.search('changed2')['results'])
+
     def test_limits_fail_before_publishing_a_truncated_backup(self):
         first_size = len(Path(self.sources['workbuddy'].read('same-id').path).read_bytes())
         with patch.object(archive, 'MAX_TOTAL', first_size + 5):

@@ -158,6 +158,21 @@ class CorpusTests(unittest.TestCase):
         self.assertTrue(self.store.update(sources=['codex'], packages=False)['errors'])
         self.assertFalse(self.store.search('removedmarker')['results'])
 
+    def test_cancellation_stops_codex_discovery_before_parsing_the_next_file(self):
+        agent = registry.get('codex', clean=True)
+        for _ in range(4):
+            agent.write(workflow(), session_id=str(uuid.uuid4()))
+        cancel = threading.Event()
+        peek = agent._peek
+        def stop_after_first(*args):
+            cancel.set()
+            return peek(*args)
+        with patch.object(registry, 'get', return_value=agent), \
+                patch.object(agent, '_peek', side_effect=stop_after_first) as reads:
+            result = self.store.update(sources=['codex'], packages=False, cancel=cancel)
+        self.assertTrue(result['canceled'])
+        self.assertEqual(reads.call_count, 1)
+
     def test_codex_only_reindexes_the_renamed_thread(self):
         agent = registry.get('codex', clean=True)
         ids = [str(uuid.uuid4()) for _ in range(3)]

@@ -14,7 +14,6 @@ import time
 from pathlib import Path
 
 from . import archive, device, ir, registry, session_store
-from .adapters.context import ContextSource
 from .paths import iso, parse_iso
 from .runtime import project_root
 from .search import LEXEMES, locations, matcher, query_words, snippet
@@ -56,6 +55,9 @@ def _stamp(paths):
 
 def _dependencies(adapter, row):
     native = getattr(adapter, 'adapter', adapter)
+    if isinstance(native, registry.YuanbaoAdapter) and row.dependency_digest:
+        # One export can contain thousands of independently selected records.
+        return digest([REPLAY_VERSION, row.id, row.dependency_digest])
     paths = [row.path, *getattr(row, 'dependencies', ())]
     if native.name == 'grok' and Path(row.path).suffix == '.jsonl':
         folder = Path(row.path).parent
@@ -357,8 +359,6 @@ class Corpus:
                                     break
                                 attempts += 1
                                 conv = read()
-                                if isinstance(adapter, ContextSource):
-                                    row.check_current()
                                 if (dependency_stamp != _dependencies(adapter, row)
                                         or (title_index and title_stamp != _stamp(title_index))
                                         or (isinstance(adapter, registry.CodexAdapter) and conv.id != row.native_id)):

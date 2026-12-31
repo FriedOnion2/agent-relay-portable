@@ -271,8 +271,12 @@ class CodexAdapter(BaseAdapter):
             self._name_cache = (snapshot, out)
         return out
 
-    def discover(self, *, names=None, lookup=None) -> Iterable[SessionInfo]:
-        rows = list(self._rollouts(names, lookup))
+    def discover(self, *, names=None, lookup=None, stopped=None) -> Iterable[SessionInfo]:
+        rows = []
+        for row in self._rollouts(names, lookup):
+            if stopped and stopped():
+                return
+            rows.append(row)
         counts = Counter(row.id for row in rows)
         for row in rows:
             row.native_id = row.id

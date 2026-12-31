@@ -18,6 +18,11 @@ from .dsh import blocks, json_text
 MAX_SCAN_BYTES = 32 * 1024 * 1024
 
 
+def update_digest(digest, raw):
+    digest.update(len(raw).to_bytes(8, 'big'))
+    digest.update(raw)
+
+
 def object_value(value):
     if isinstance(value, str):
         value = json.loads(value)
@@ -84,8 +89,7 @@ class CodeBuddyAdapter(WorkBuddyAdapter):
         if len(raw) > MAX_SCAN_BYTES or (budget and budget[0] > MAX_SCAN_BYTES):
             raise ValueError(message_text('err.codebuddy_session_exceeds_the_32_mib_read_limit'))
         if digest is not None:
-            digest.update(len(raw).to_bytes(8, 'big'))
-            digest.update(raw)
+            update_digest(digest, raw)
         return object_value(json.loads(raw.decode("utf-8-sig")))
 
     def discover(self):
@@ -119,12 +123,14 @@ class CodeBuddyAdapter(WorkBuddyAdapter):
         raise FileNotFoundError(message_text('err.codebuddy_session_not_found_sid', sid=sid))
 
     def _read_selected(self, identity, path, format_name, selection=None):
-        digest = hashlib.sha256() if selection and format_name == 'ide' else None
+        digest = hashlib.sha256() if format_name == 'ide' else None
         if selection:
             selection.check_current()
         conv = self._parse_source(path, format_name, digest)
-        if digest is not None and digest.hexdigest() != selection.dependency_digest:
-            raise ValueError(message_text('err.session_changed_during_scan'))
+        if digest is not None:
+            conv.source_digest = digest.hexdigest()
+            if selection and conv.source_digest != selection.dependency_digest:
+                raise ValueError(message_text('err.session_changed_during_scan'))
         if selection:
             selection.check_current()
         conv.id = identity
