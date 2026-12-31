@@ -246,6 +246,22 @@ class GrokTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 adapter.read(folder.name)
 
+    def test_split_tool_json_is_reassembled_before_filtering_private_fields(self):
+        from relay import conversion
+        with tempfile.TemporaryDirectory() as root:
+            folder = self.write_session(root)
+            events = [{'sessionUpdate': 'user_message_chunk', 'content': {'type': 'text', 'text': 'Inspect'}},
+                      {'sessionUpdate': 'tool_call', 'title': 'Read', 'toolCallId': 'a'},
+                      {'sessionUpdate': 'tool_call_update', 'toolCallId': 'a', 'status': 'completed',
+                       'content': [{'type': 'content', 'content': {'type': 'text', 'text': part}}
+                                   for part in ('{"value":"one', 'two","thoughtSignature":"PRIVATE"}')]}]
+            (folder / 'updates.jsonl').write_text(
+                '\n'.join(json.dumps({'update': event}) for event in events), encoding='utf-8')
+            conv = GrokAdapter(home=root).read(folder.name)
+            self.assertEqual(json.loads(conv.turns[-1].blocks[-1].output), {'value': 'onetwo'})
+            for target in conversion.TARGETS:
+                self.assertNotIn('PRIVATE', conversion.render([conv], target, include_thinking=True))
+
     def test_tool_patches_and_legacy_session_prefix(self):
         from relay.adapters.grok import read_log
         chat = [{'type': 'user', 'content': '<user_info>PRIVATE</user_info>rules'},

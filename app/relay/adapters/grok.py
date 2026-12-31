@@ -296,7 +296,8 @@ def _replay(items):
                 call.name = _string(fields.get('title')) or call.name
             if done:
                 completed.add(cid)
-                output = '\n'.join(b.text for b in _blocks(fields.get('content')) if b.kind == ir.TEXT)
+                # Grok streams fragments of a single value, including JSON strings.
+                output = ''.join(b.text for b in _blocks(fields.get('content')) if b.kind == ir.TEXT)
                 if not output:
                     output = fields.get('rawOutput', '')
                 block = ir.Block.tool_result(cid, _json(output), status in ('failed', 'error'))
