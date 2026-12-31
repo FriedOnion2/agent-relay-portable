@@ -85,6 +85,14 @@ def _dependencies(adapter, row):
     return stamp
 
 
+def _package_stamp(path, include_thinking):
+    # A valid replacement ZIP may keep its old size and times. Every payload
+    # is pinned by the manifest so unchanged packages need no decompression
+    # beyond manifest.json.
+    manifest, _ = archive.read_package(path, session_store.KIND, full=False)
+    return digest([REPLAY_VERSION, _stamp([path]), manifest, include_thinking])
+
+
 def _package_paths(directory):
     # Path.glob suppresses directory access errors on several Python versions.
     # A partially enumerated backup drive must not authorize cache deletion.
@@ -406,7 +414,7 @@ class Corpus:
                         relative = path.relative_to(storage).as_posix()
                         key = digest([scope, relative])
                         try:
-                            stamp = digest([REPLAY_VERSION, _stamp([path]), include_thinking])
+                            stamp = _package_stamp(path, include_thinking)
                             old = db.execute('SELECT stamp FROM docs WHERE key=?', (key,)).fetchone()
                             if old and old['stamp'] == stamp:
                                 state['unchanged'] += 1
@@ -421,7 +429,7 @@ class Corpus:
                             data = session_store.SessionPackage.read(path)
                             with data.open_source() as source:
                                 conv = source.read(data.session['id'])
-                                if stamp != digest([REPLAY_VERSION, _stamp([path]), include_thinking]):
+                                if stamp != _package_stamp(path, include_thinking):
                                     raise ValueError(message_text('err.source_file_is_changing_update_the_index_again'))
                                 if not conv.turns and conv.meta.get('history_cleared'):
                                     with db:

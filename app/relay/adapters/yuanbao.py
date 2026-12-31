@@ -100,7 +100,7 @@ def _title(row):
         return row['title']
     for message in row['messages']:
         if message['role'] == ir.USER:
-            value = '\n'.join(part for part in (message['thinking'], message['content']) if part).strip()
+            value = message['content'].strip()
             if value:
                 return ir.summarize_line(value, 60)
     return text('ui.session')
@@ -177,9 +177,12 @@ class YuanbaoAdapter(ReadOnlyAdapter):
     def _list_file(self, path):
         """Bounded LRU of detached summaries; details always read the original file."""
         stamp = self._list_stamp(path)
+        raw = archive.read_file(path)
+        checksum = hashlib.sha256(raw).hexdigest()
+        cache_key = (stamp, checksum)
         with self._list_lock:
             cached = self._list_cache.get(path)
-            if cached and cached[0] == stamp:
+            if cached and cached[0] == cache_key:
                 self._list_cache.move_to_end(path)
                 return deepcopy(list(cached[1]))
             self._list_cache.pop(path, None)
@@ -187,12 +190,12 @@ class YuanbaoAdapter(ReadOnlyAdapter):
         rows = [SessionInfo(self.name, prefix + str(index), _title(row), row.get('cwd', ''),
                             row.get('model', ''), safe_ms(row.get('created_at')),
                             safe_ms(row.get('updated_at')) or stamp[3] // 1000000, stamp[2],
-                            len(row['messages']), path, native_id=row['id'])
-                for index, row in enumerate(decode(archive.read_file(path)))]
+                            len(row['messages']), path, native_id=row['id'], dependency_digest=checksum)
+                for index, row in enumerate(decode(raw))]
         characters = sum(len(value) for row in rows for value in vars(row).values() if isinstance(value, str))
         if len(rows) <= MAX_CACHE_ROWS and characters <= MAX_CACHE_TEXT and self._list_stamp(path) == stamp:
             with self._list_lock:
-                self._list_cache[path] = (stamp, tuple(deepcopy(rows)), characters)
+                self._list_cache[path] = (cache_key, tuple(deepcopy(rows)), characters)
                 self._list_cache.move_to_end(path)
                 while (len(self._list_cache) > MAX_CACHE_FILES
                        or sum(len(entry[1]) for entry in self._list_cache.values()) > MAX_CACHE_ROWS

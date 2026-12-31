@@ -35,17 +35,17 @@ def _norm_cwd(cwd: str) -> str:
     return normalized.lower() if windows else normalized
 
 
-def _file_stamp(path, content_limit=0):
+def _file_stamp(path, content_limit=0, *, prefix=False):
     st = os.stat(path)
     digest = ''
     if content_limit:
         # A synced journal may change just one branch pointer while
         # retaining its original size, creation time and modification time.
         from .. import archive
-        if st.st_size <= content_limit and stat.S_ISREG(st.st_mode) and not archive.is_link(path):
+        if (prefix or st.st_size <= content_limit) and stat.S_ISREG(st.st_mode) and not archive.is_link(path):
             hasher = hashlib.sha256()
             with open(path, 'rb') as stream:
-                remaining = st.st_size
+                remaining = min(st.st_size, content_limit)
                 while remaining:
                     chunk = stream.read(min(1024 * 1024, remaining))
                     if not chunk:
@@ -53,7 +53,7 @@ def _file_stamp(path, content_limit=0):
                     hasher.update(chunk)
                     remaining -= len(chunk)
             digest = hasher.hexdigest()
-    return st.st_size, st.st_mtime_ns, st.st_ctime_ns, st.st_ino, digest
+    return st.st_size, st.st_mtime_ns, st.st_ctime_ns, st.st_ino, min(st.st_size, content_limit), digest
 
 
 @dataclass
@@ -82,8 +82,8 @@ class SessionInfo:
     def check_current(self):
         if not self.file_stamp:
             return
-        limit = max(1, self.file_stamp[0]) if self.file_stamp[-1] else 0
-        if _file_stamp(self.path, limit) != self.file_stamp:
+        limit = max(1, self.file_stamp[-2]) if self.file_stamp[-1] else 0
+        if _file_stamp(self.path, limit, prefix=True) != self.file_stamp:
             raise ValueError(message_text('err.session_changed_during_scan'))
 
     def to_dict(self) -> Dict[str, Any]:
@@ -154,9 +154,9 @@ class BaseAdapter:
         """本机的这个 agent 是否有数据目录。"""
         return bool(self.home and os.path.isdir(self.home))
 
-    def _cached_summary(self, path, load, *, content_limit=0):
+    def _cached_summary(self, path, load, *, content_limit=0, prefix=False):
         """Cache small list rows only; changed files and failed reads are retried."""
-        stamp = _file_stamp(path, content_limit)
+        stamp = _file_stamp(path, content_limit, prefix=prefix)
         cache = getattr(self, "_summary_cache", None)
         if cache is None:
             cache = self._summary_cache = OrderedDict()

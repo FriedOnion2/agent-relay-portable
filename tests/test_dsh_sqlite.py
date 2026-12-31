@@ -221,6 +221,24 @@ class SegmentStoreTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.source.read(SID)
 
+    def test_closed_db_commit_with_unchanged_size_and_mtime_invalidates_index(self):
+        index = corpus.Corpus(self.root / 'index')
+        def answer(body):
+            with self.edit() as db:
+                db.execute("UPDATE events SET data=?, type='assistant/message' WHERE seq=2",
+                           (json.dumps({'message': {'content': body}}),))
+        with patch.object(corpus, '_stamp', return_value='stable'):
+            answer('removedmarker')
+            before = self.path.stat()
+            self.assertEqual(index.update(sources=[SOURCE], packages=False)['indexed'], 1)
+            self.assertTrue(index.search('removedmarker')['results'])
+            answer('updatedmarker')
+            os.utime(self.path, ns=(before.st_atime_ns, before.st_mtime_ns))
+            self.assertEqual(self.path.stat().st_size, before.st_size)
+            self.assertEqual(index.update(sources=[SOURCE], packages=False)['indexed'], 1)
+            self.assertFalse(index.search('removedmarker')['results'])
+            self.assertTrue(index.search('updatedmarker')['results'])
+
     def test_wal_only_changes_invalidate_index_without_checkpoint(self):
         index = corpus.Corpus(self.root / 'index')
         with self.edit() as writer:

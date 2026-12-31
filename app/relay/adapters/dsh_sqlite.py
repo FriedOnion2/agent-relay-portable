@@ -319,9 +319,30 @@ def _events(db, database, row, header):
 def _stat(path):
     try:
         info = path.stat()
+        # Content changes on a closed DB advance SQLite's change counter.
+        # WAL resets replace its header salts. The live index header also
+        # records commits that reuse an already allocated WAL.
+        limit = 32 if path.name.endswith('-wal') else 100
+        with path.open('rb') as stream:
+            header = stream.read(limit)
     except FileNotFoundError:
         return None
-    return info.st_size, info.st_mtime_ns, info.st_ino
+    return info.st_size, info.st_mtime_ns, info.st_ino, header
+
+
+def _store_stamp(path, wal):
+    database = _stat(path)
+    change = _stat(wal)
+    live = None
+    if change and change[0]:
+        # Refuse orphaned WALs instead of letting SQLite create sidecars
+        # inside the client's store.
+        shm = Path(str(path) + '-shm')
+        if not shm.is_file():
+            raise _invalid()
+        with shm.open('rb') as stream:
+            live = stream.read(96)  # both copies of the wal-index header, excluding reader marks
+    return database, change, live
 
 
 class DshSqliteAdapter(ContextSource):
@@ -345,14 +366,10 @@ class DshSqliteAdapter(ContextSource):
                 if os.path.lexists(candidate) and archive.is_link(candidate):
                     raise _invalid()
             path.resolve().relative_to(Path(self.home).resolve())
-            stamp = _stat(path), _stat(wal)
+            stamp = _store_stamp(path, wal)
             # Never ignore an existing WAL. On a closed database immutable
             # mode avoids the SQLite sidecar files even on a read-only disk.
             live = stamp[1] and stamp[1][0]
-            if live and not Path(str(path) + '-shm').is_file():
-                # An orphaned WAL cannot be consulted safely without creating
-                # a shared-memory file in the client's store.
-                raise _invalid()
             uri = path.resolve().as_uri() + '?mode=ro' + ('' if live else '&immutable=1')
             with closing(sqlite3.connect(uri, uri=True, timeout=1)) as db:
                 db.row_factory = sqlite3.Row
@@ -370,7 +387,7 @@ class DshSqliteAdapter(ContextSource):
                 if not TABLES.issubset(tables):
                     raise ValueError(text('err.dsh_db_schema'))
                 yield db
-            if stamp != (_stat(path), _stat(wal)):
+            if stamp != _store_stamp(path, wal):
                 raise ValueError(text('err.source_file_is_changing_update_the_index_again'))
         except (OSError, sqlite3.Error, ValueError, TypeError, OverflowError, RecursionError,
                 KeyError, IndexError, AttributeError) as exc:
@@ -384,6 +401,8 @@ class DshSqliteAdapter(ContextSource):
             try:
                 with self._snapshot() as db:
                     rows = []
+                    stamp = _store_stamp(self.database, Path(str(self.database) + '-wal'))
+                    change = hashlib.sha256(repr(stamp).encode('ascii')).hexdigest()
                     summaries = _Summaries(db, self.database)
                     for row in db.execute(SUMMARY):
                         sid = row['session_id']
@@ -399,7 +418,7 @@ class DshSqliteAdapter(ContextSource):
                             title = summaries.title(row, header)
                             rows.append(SessionInfo(self.name, sid, title, header.get('cwd', ''), '',
                                 header['createdAt'], updated, 0, None, str(self.database),
-                                native_id=sid, dependencies=paths))
+                                native_id=sid, dependencies=paths, dependency_digest=change))
                         except (KeyError, TypeError, ValueError, AttributeError, RecursionError, OverflowError):
                             rows.append(SessionInfo(self.name, str(sid), str(sid), '', '', None, None, 0, None,
                                                     str(self.database), False, text('err.dsh_db_record')))

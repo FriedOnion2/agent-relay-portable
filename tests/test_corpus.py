@@ -563,10 +563,17 @@ class CorpusTests(unittest.TestCase):
                 path.parent.mkdir(parents=True)
                 path.write_text('\n'.join(map(json.dumps, rows)), encoding='utf-8')
                 return path, b'removedmarker'
+            if name == 'yuanbao':
+                path = home / 'client.json'
+                path.parent.mkdir(parents=True)
+                path.write_text(json.dumps({'source': 'yuanbao', 'id': 'fixture', 'messages': [
+                    {'role': 'user', 'content': 'question', 'thinking': 'privatemarker'},
+                    {'role': 'assistant', 'content': 'removedmarker'}]}), encoding='utf-8')
+                return path, b'removedmarker'
             agent.write(workflow(result='removedmarker'), session_id=str(uuid.uuid4()))
             return Path(next(agent.discover()).path), b'removedmarker'
 
-        for name in ('gemini', 'grok', 'codex', 'claude', 'claude_sdk', 'codebuddy', 'dsh'):
+        for name in ('gemini', 'grok', 'codex', 'claude', 'claude_sdk', 'codebuddy', 'dsh', 'yuanbao'):
             with self.subTest(source=name):
                 agent = registry.get(name, clean=True)
                 path, token = fixture(agent)
@@ -578,6 +585,7 @@ class CorpusTests(unittest.TestCase):
                 with patch.object(registry, 'get', return_value=agent), patch.object(corpus, '_stamp', return_value='same'):
                     self.assertEqual(store.update(sources=[name], packages=False)['indexed'], 1)
                     self.assertTrue(store.search('removedmarker')['results'])
+                    self.assertFalse(store.search('privatemarker')['results'])
                     self.assertEqual(store.update(sources=[name], packages=False)['unchanged'], 1)
                     row, read = next(registry.session_readers(agent, indexing=True))
                     self.assertNotIn('dependency_digest', row.to_dict())
@@ -592,6 +600,39 @@ class CorpusTests(unittest.TestCase):
                     self.assertEqual(changed['indexed'], 1, changed)
                     self.assertFalse(store.search('removedmarker')['results'])
                     self.assertTrue(store.search('updatedmarker')['results'])
+
+    def test_partial_claude_session_tracks_content_only_in_the_readable_prefix(self):
+        agent = registry.get('claude', clean=True)
+        path = Path(agent.home) / 'fixture' / 'a.jsonl'
+        path.parent.mkdir(parents=True)
+        body = b'{"type":"user","message":{"content":"question"}}\n' \
+               b'{"type":"assistant","message":{"content":"removedmarker"}}\n'
+        path.write_bytes(body + b' ' * 30)
+        with patch('relay.adapters.claude.MAX_SCAN_BYTES', len(body)), \
+                patch.object(corpus, '_stamp', return_value='stable'):
+            self.assertEqual(self.store.update(sources=['claude'], packages=False)['indexed'], 1)
+            self.assertTrue(self.store.search('removedmarker')['results'][0]['partial'])
+            path.write_bytes(body.replace(b'removedmarker', b'updatedmarker') + b' ' * 30)
+            self.assertEqual(self.store.update(sources=['claude'], packages=False)['indexed'], 1)
+            self.assertFalse(self.store.search('removedmarker')['results'])
+            self.assertTrue(self.store.search('updatedmarker')['results'])
+
+    def test_replaced_package_manifest_invalidates_unchanged_file_metadata(self):
+        from relay import archive
+        with patch.dict(registry._CACHE, {'workbuddy': self.source}, clear=True):
+            path, manifest, files = session_store.collect_session('workbuddy', 'one', self.root / 'storage')
+        with patch.object(corpus, '_stamp', return_value='same'):
+            archive.write_package(path, manifest, files)
+            self.assertEqual(self.store.update(sources=[])['indexed'], 1)
+            self.assertTrue(self.store.search('portable')['results'])
+            with patch.object(session_store.SessionPackage, 'read', side_effect=AssertionError('unneeded full read')):
+                self.assertEqual(self.store.update(sources=[])['unchanged'], 1)
+            path.unlink()
+            files = {key: (data.replace(b'portable', b'upgraded'), mode) for key, (data, mode) in files.items()}
+            archive.write_package(path, manifest, files)
+            self.assertEqual(self.store.update(sources=[])['indexed'], 1)
+            self.assertFalse(self.store.search('portable')['results'])
+            self.assertTrue(self.store.search('upgraded')['results'])
 
     def test_dsh_new_unknown_generation_keeps_old_cache_offline(self):
         from test_sources import write_log, log
