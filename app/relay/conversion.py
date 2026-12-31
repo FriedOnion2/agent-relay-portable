@@ -100,7 +100,10 @@ def _parse(raw, source_format):
                 raise invalid()
             if embedded > MAX_MESSAGES:
                 raise _limit()
-        return [gemini_conversation(raw, 'session.jsonl', 'gemini-export')]
+        conv = gemini_conversation(raw, 'session.jsonl', 'gemini-export')
+        if not conv.turns:
+            raise ValueError(text('err.convert_empty'))
+        return [conv]
     if 'role' in records[0]:
         if len(records) > MAX_MESSAGES:
             raise _limit()

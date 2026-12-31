@@ -7,7 +7,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'app'))
-from relay import archive, preview, registry, session_store
+from relay import archive, conversion, preview, registry, session_store
 from relay.adapters.google import AntigravityAdapter, GeminiAdapter
 from relay.adapters.workbuddy import WorkBuddyAdapter
 from relay.corpus import Corpus
@@ -111,6 +111,45 @@ class GoogleTests(unittest.TestCase):
                                    preview_token=plan['token'], session_id='gemini-transfer')
         self.assertTrue(result['ok'])
         self.assertIn('修改后的答复', registry.export_markdown('workbuddy', 'gemini-transfer'))
+
+    def test_gemini_empty_display_never_reveals_model_only_input(self):
+        for display in ([], ''):
+            data = {'sessionId': 'fixture', 'projectHash': 'demo', 'messages': [
+                {'id': 'q', 'type': 'user', 'displayContent': display, 'content': 'PRIVATE'},
+                {'id': 'a', 'type': 'gemini', 'displayContent': None, 'content': 'visible'}]}
+            rows = conversion.parse(json.dumps(data).encode())
+            self.assertEqual([t.text() for t in rows[0].turns], ['visible'])
+            for target in conversion.TARGETS:
+                self.assertNotIn('PRIVATE', conversion.render(rows, target))
+
+    def test_gemini_explicit_replay_clear_retires_index_without_accepting_malformed_logs(self):
+        path = self.file('gemini/demo/chats/session-test.jsonl', '')
+        adapter = GeminiAdapter(str(self.root / 'gemini'), restored_home=self.root / 'imports')
+        guard = patch.object(registry, 'get', return_value=adapter)
+        guard.start()
+        self.addCleanup(guard.stop)
+        db = Corpus(self.root / 'index')
+        initial = [{'sessionId': 'fixture', 'projectHash': 'project', 'summary': 'oldtitle'},
+                   {'id': 'a', 'type': 'user', 'content': 'discardedprivate'},
+                   {'id': 'b', 'type': 'gemini', 'content': 'reply'}]
+        for change in ({'$rewindTo': 'a'}, {'$rewindTo': 'absent'}, {'$patch': {'removeIds': ['a', 'b']}},
+                       {'$set': {'messages': []}}):
+            with self.subTest(change=change):
+                path.write_text('\n'.join(map(json.dumps, initial)), encoding='utf8')
+                self.assertTrue(db.update(sources=['gemini'], packages=False)['ok'])
+                self.assertTrue(db.search('discardedprivate')['results'])
+                path.write_text('\n'.join(map(json.dumps, initial + [change])), encoding='utf8')
+                self.assertTrue(db.update(sources=['gemini'], packages=False)['ok'])
+                self.assertFalse(db.search('discardedprivate')['results'])
+                row = next(adapter.discover())
+                self.assertNotIn('oldtitle', row.title)
+                self.assertTrue(adapter.read(row.id).meta['history_cleared'])
+                with self.assertRaises(ValueError):
+                    conversion.parse(path.read_bytes())
+        for bad in ([], [initial[0]], initial + [{'$rewindTo': None}],
+                    initial + [{'$set': {'messages': ''}}], initial + [{'$patch': {'removeIds': 'ab'}}]):
+            path.write_text('\n'.join(map(json.dumps, bad)), encoding='utf8')
+            self.assertFalse(next(adapter.discover()).readable)
 
     def test_antigravity_artifacts_export_store_restore_index_and_undo(self):
         artifact = self.file('antigravity/brain/run-test/walkthrough.md', '# Demo artifact\n\n反重力验收文本')

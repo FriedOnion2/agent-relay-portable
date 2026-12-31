@@ -16,8 +16,9 @@ def _records(raw, suffix):
         document = json.loads(data)
         if not isinstance(document, dict) or not isinstance(document.get('messages'), list):
             raise _invalid()
-        return document, document['messages']
+        return document, document['messages'], False
     metadata, messages = {}, {}
+    cleared = False
 
     def add(record):
         if not isinstance(record, dict) or not _string(record.get('id')) or 'type' not in record:
@@ -45,6 +46,11 @@ def _records(raw, suffix):
             raise _invalid()
         if '$rewindTo' in record:
             target = record['$rewindTo']
+            if not isinstance(target, str):
+                raise _invalid()
+            if messages:
+                metadata.pop('summary', None)
+                cleared = True
             found = False
             for key in list(messages):
                 found |= key == target
@@ -54,13 +60,16 @@ def _records(raw, suffix):
                 messages.clear()
         elif '$patch' in record:
             changes = record['$patch']
-            if not isinstance(changes, dict):
+            if not isinstance(changes, dict) or any(not isinstance(changes.get(k, []), list)
+                                                    for k in ('updates', 'removeIds', 'orderIds')):
                 raise _invalid()
             patch(changes)
             for update in changes.get('updates', []):
                 patch(update)
             for key in changes.get('removeIds', []):
-                messages.pop(key, None)
+                if messages.pop(key, None) is not None:
+                    metadata.pop('summary', None)
+                    cleared = True
             for key in changes.get('orderIds', []):
                 if key in messages:
                     messages[key] = messages.pop(key)
@@ -69,14 +78,18 @@ def _records(raw, suffix):
             if not isinstance(fields, dict):
                 raise _invalid()
             if 'messages' in fields:
+                if not isinstance(fields['messages'], list):
+                    raise _invalid()
                 if '$set' in record:
+                    metadata.pop('summary', None)
+                    cleared = True
                     messages.clear()
                 for msg in fields['messages']:
                     add(msg)
             metadata.update((key, value) for key, value in fields.items() if key != 'messages')
         else:
             add(record)
-    return metadata, list(messages.values())
+    return metadata, list(messages.values()), cleared and not messages
 
 
 def _parts(content):
@@ -95,7 +108,7 @@ def _parts(content):
 
 
 def gemini_conversation(raw, path, identity, *, allow_empty=False):
-    doc, messages = _records(raw, Path(path).suffix)
+    doc, messages, cleared = _records(raw, Path(path).suffix)
     if not _string(doc.get('sessionId')) or not _string(doc.get('projectHash')):
         raise _invalid()
     conv = ir.Conversation(source='gemini', id=identity, path=str(path),
@@ -108,8 +121,12 @@ def gemini_conversation(raw, path, identity, *, allow_empty=False):
                 'warning': ir.SYSTEM, 'error': ir.SYSTEM}.get(_string(message.get('type')))
         if role is None:
             raise _invalid()
-        content = message.get('displayContent') or message.get('content')
-        blocks = list(_parts(content))
+        # Empty display content is intentional. Falling back on a falsy
+        # display value would expose the expanded model prompt.
+        content = message.get('displayContent')
+        if content is None:
+            content = message.get('content')
+        blocks = [b for b in _parts(content) if b.kind != ir.TEXT or b.text]
         for thought in message.get('thoughts') or []:
             if isinstance(thought, dict):
                 summary = '\n'.join(filter(None, map(_string, (thought.get('subject'), thought.get('description')))))
@@ -128,7 +145,10 @@ def gemini_conversation(raw, path, identity, *, allow_empty=False):
             conv.turns.append(ir.Turn(role, blocks, ts=_string(message.get('timestamp')), model=model))
             conv.model = model or conv.model
     conv.title = conv.title or conv.first_user_text() or str(doc['sessionId'])
-    if not conv.turns and not allow_empty:
+    if cleared or (not conv.turns and messages and all(m.get('displayContent') in ([], '') for m in messages)):
+        conv.meta['history_cleared'] = True
+        conv.title = str(doc['sessionId'])
+    elif not conv.turns and not allow_empty:
         raise _invalid()
     return conv
 
