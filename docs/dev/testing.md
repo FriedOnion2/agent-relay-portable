@@ -45,8 +45,9 @@ python scripts/smoke_all.py --json smoke-results.json
 | `smoke_gemini_recording.py` | Node、`RELAY_GEMINI_MODULES` | 官方 Gemini CLI core 读取 JSON、补丁和回退 |
 | `smoke_opencode_session.py` | OpenCode 2 或 `RELAY_OPENCODE_BIN` | 导入会话文件，重新导出并核对问答 |
 | `smoke_claude_sdk.py` | Node、`RELAY_CLAUDE_SDK_MODULES` | 官方 SDK 列出和读取两个项目下的迁入记录 |
+| `smoke_codebuddy_resume.py` | Node、`RELAY_CODEBUDDY_MODULES` | 临时项目下对同一 ID 执行两次空输入 `--resume`，对照写入前后的错误事件，核对文件不变 |
 
-`*_MODULES` 指向测试安装的 `node_modules` 目录。可分别安装 `@deepseek-ai/dsh`、`@google/gemini-cli-core` 与 `@anthropic-ai/claude-agent-sdk`。不同客户端版本依赖可能不同，建议分目录安装。工作流 [Real client compatibility](../../.github/workflows/real-clients.yml) 在三系统安装 Codex 和 DSH，其余检查按实际可用环境运行。Claude Code 登录续聊、CodeBuddy 账号续聊和两版 WorkBuddy 桌面侧栏另行人工验证。
+`*_MODULES` 指向测试安装的 `node_modules` 目录。可分别安装 `@deepseek-ai/dsh`、`@google/gemini-cli-core`、`@anthropic-ai/claude-agent-sdk` 与 `@tencent-ai/codebuddy-code`。不同客户端版本依赖可能不同，建议分目录安装。工作流 [Real client compatibility](../../.github/workflows/real-clients.yml) 在三系统安装 Codex 和 DSH，其余检查按实际可用环境运行。Claude Code 登录续聊、CodeBuddy 账号续聊和两版 WorkBuddy 桌面侧栏另行人工验证。
 
 实际每个系统的通过情况以最近一次工作流运行摘要为准。
 
