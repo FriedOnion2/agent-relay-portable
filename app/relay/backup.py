@@ -110,7 +110,7 @@ def export(mode='all', agents=None, include_thinking=True, progress=None, cancel
         except (zstd.ZstdError, ValueError):
             return '', True
 
-    def add(agent, kind, source):
+    def add(agent, kind, source, read=None):
         nonlocal total, unchanged, finding_unscanned
         path = source.path if kind == 'session' else source
         # One physical JSON export or SQLite database may hold many sessions.
@@ -120,7 +120,7 @@ def export(mode='all', agents=None, include_thinking=True, progress=None, cancel
             return
         key = uuid.uuid4().hex
         if mode == 'markdown':
-            conv = registry.get(agent).read(source.id)
+            conv = read()
             if conv.truncated:
                 _fail('incomplete')
             if redact_secrets:
@@ -135,7 +135,7 @@ def export(mode='all', agents=None, include_thinking=True, progress=None, cancel
             if redact_secrets:
                 item.update(title=sensitive.redact_text(source.title), id=sensitive.redact_text(source.id))
         else:
-            _, manifest, native = (session_store.collect_session(agent, source.id) if kind == 'session'
+            _, manifest, native = (session_store.collect_session(agent, source.id, read=read) if kind == 'session'
                                    else skill_store.collect_skill(agent, source))
             metadata, _ = archive.prepare_manifest(manifest, native)
             origin = preview.fingerprint(str(Path(path).resolve()) if kind == 'skill' else str(registry.get(agent).home))
@@ -181,7 +181,7 @@ def export(mode='all', agents=None, include_thinking=True, progress=None, cancel
             return {'ok': False, 'canceled': True, 'processed': len(items), 'errors': errors}
         try:
             source = registry.get(agent)
-            for row in source.discover():
+            for row, read in registry.session_readers(source, lambda: cancel and cancel.is_set()):
                 if cancel and cancel.is_set():
                     return {'ok': False, 'canceled': True, 'processed': len(items), 'errors': errors}
                 project_path = (row.cwd or '').replace('\\', '/').casefold()
@@ -191,13 +191,17 @@ def export(mode='all', agents=None, include_thinking=True, progress=None, cancel
                 if cutoff is not None and stamp is not None and stamp < cutoff:
                     continue
                 try:
-                    add(agent, 'session', row)
+                    if not row.readable:
+                        raise ValueError(row.error or message_text('msg.session_unreadable'))
+                    add(agent, 'session', row, read)
                 except (OSError, ValueError, KeyError) as exc:
                     # Capacity errors abort instead of labelling a truncated
                     # archive as a complete backup.
                     if exc.args and getattr(exc.args[0], 'code', '') == 'msg.backup_limit':
                         raise
                     errors.append({'agent': agent, 'id': row.id, 'error': error_text(exc)})
+            if cancel and cancel.is_set():
+                return {'ok': False, 'canceled': True, 'processed': len(items), 'errors': errors}
             if mode == 'all' and 'skill_store' in source.info().get('capabilities', []):
                 discovered = skill_store.discover_skills(agent)
                 errors.extend(dict(row, agent=agent) for row in discovered['errors'])

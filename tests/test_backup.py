@@ -395,7 +395,7 @@ class BackupTests(unittest.TestCase):
         self.assertTrue(backup.restore(package, self.options, report['token'])['ok'])
 
     def test_export_errors_are_embedded_and_cancellation_publishes_nothing(self):
-        with patch.object(self.sources['workbuddy'], 'read', side_effect=ValueError('fixture unreadable')):
+        with patch.object(self.sources['workbuddy'], '_parse', side_effect=ValueError('fixture unreadable')):
             result = backup.export('sessions', self.agents)
         self.assertFalse(result['ok'])
         self.assertEqual(result['processed'], 1)
@@ -406,6 +406,31 @@ class BackupTests(unittest.TestCase):
         self.assertTrue(canceled['canceled'])
         self.assertNotIn('path', canceled)
         self.assertEqual(len(list((self.root / 'storage' / 'backups').glob('*.zip'))), count)
+
+    def test_batch_uses_a_single_scan_even_when_the_listing_cache_is_too_small(self):
+        for agent, source in self.sources.items():
+            for i in range(5):
+                source.write(sample(), cwd=str(self.project), session_id='batch-%d' % i)
+            for mode in ('markdown', 'sessions', 'individual'):
+                with self.subTest(agent=agent, mode=mode), patch.object(source, '_summary_cache_limit', 2), \
+                        patch.object(source, 'discover', wraps=source.discover) as scans:
+                    if mode == 'individual':
+                        result = session_store.store_sessions(agent, all_sessions=True)
+                        self.assertEqual(len(result['stored']), 6)
+                    else:
+                        result = backup.export(mode, [agent])
+                        self.assertEqual(result['processed'], 6)
+                    self.assertTrue(result['ok'], result)
+                    self.assertEqual(scans.call_count, 1)
+
+    def test_batch_rejects_duplicate_ids_even_if_only_one_matches_a_project_filter(self):
+        source = self.sources['workbuddy']
+        source.write(sample(), cwd=str(self.local), session_id='same-id')
+        for mode in ('markdown', 'sessions'):
+            result = backup.export(mode, ['workbuddy'], project='old project')
+            self.assertFalse(result['ok'])
+            self.assertEqual(result['processed'], 0)
+            self.assertTrue(result['errors'])
 
     def test_limits_fail_before_publishing_a_truncated_backup(self):
         first_size = len(Path(self.sources['workbuddy'].read('same-id').path).read_bytes())

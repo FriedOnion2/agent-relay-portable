@@ -22,7 +22,7 @@ def store_session(agent, sid, root=None):
     return archive.write_package(path, manifest, files)
 
 
-def collect_session(agent, sid, root=None):
+def collect_session(agent, sid, root=None, *, read=None):
     source = registry.get(agent)
     if getattr(source, 'portable_context', False):
         from . import context_store
@@ -34,7 +34,7 @@ def collect_session(agent, sid, root=None):
         raise ValueError(message_text('err.community_plugins_only_support_reading_and_conversion_native_session_packaging_is_not_avai'))
     native = getattr(source, "source", source.name)
     adapter = getattr(source, "adapter", source)
-    conv = source.read(sid)
+    conv = read() if read is not None else source.read(sid)
     if conv.meta.get('native_blocker'):
         raise ValueError(conv.meta['native_blocker'])
     if conv.truncated:
@@ -116,14 +116,22 @@ def store_sessions(agent, ids=None, all_sessions=False, root=None):
     ids = list(ids or [])
     if all_sessions and ids:
         raise ValueError(message_text('err.all_cannot_be_used_together_with_specific_session_ids'))
+    selected = {}
     if all_sessions:
-        ids = [row.id for row in registry.get(agent).discover()]
+        selected = {row.id: (row, read) for row, read in registry.session_readers(registry.get(agent))}
+        ids = list(selected)
     if not ids:
         raise ValueError(message_text('err.select_session_ids_or_all_no_readable_sessions_found'))
     results, errors = [], []
     for sid in dict.fromkeys(ids):
         try:
-            results.append(store_session(agent, sid, root))
+            if sid in selected:
+                row, read = selected[sid]
+                if not row.readable:
+                    raise ValueError(row.error or message_text('msg.session_unreadable'))
+                results.append(archive.write_package(*collect_session(agent, sid, root, read=read)))
+            else:
+                results.append(store_session(agent, sid, root))
         except (OSError, ValueError, KeyError) as exc:
             errors.append({"id":sid, "error":error_text(exc)})
     return {"ok":not errors, "stored":results, "errors":errors}

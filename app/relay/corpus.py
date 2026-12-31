@@ -5,9 +5,6 @@ Only an explicit update reads agent data; queries never create a database.
 """
 
 from .messages import text as message_text, error_text, Message
-from collections import Counter
-from dataclasses import replace
-from functools import partial
 import hashlib
 import json
 import os
@@ -83,41 +80,6 @@ def _dependencies(adapter, row):
     if native.name in ('codex', 'claude', 'claude_sdk', 'gemini', 'codebuddy', 'grok', 'workbuddy', 'workbuddy_ai', 'dsh_sqlite'):
         return 'replay-v2:' + stamp
     return stamp
-
-
-def _index_rows(adapter, stopped):
-    """Resolve unique file-backed sessions once, only for the native JSONL readers."""
-    if isinstance(adapter, registry.GrokAdapter):
-        yield from adapter.index_rows()
-        return
-    if isinstance(adapter, registry.CodeBuddyAdapter):
-        for row in adapter.discover():
-            if stopped():
-                return
-            yield row, partial(adapter._read_selected, row.id, row.path, row.id.split(':', 1)[0])
-        return
-    if not isinstance(adapter, (registry.WorkBuddyAdapter, registry.ClaudeAdapter, registry.CodexAdapter)):
-        for row in adapter.discover():
-            yield row, partial(adapter.read, row.id)
-        return
-
-    # Calling read(id) for every file would enumerate and parse the directory
-    # once per id. Only use paths produced by this scan, never cached locators.
-    options = {}
-    if isinstance(adapter, registry.CodexAdapter):
-        from .adapters.codex_history import RolloutLookup
-        options = {'names': adapter._name_index(), 'lookup': RolloutLookup(adapter)}
-    rows = []
-    for row in adapter.discover(**options):
-        if stopped():
-            return
-        rows.append(row)
-    counts = Counter(row.id for row in rows)
-    for row in rows:
-        if counts[row.id] > 1:
-            row = replace(row, readable=False, error=message_text(
-                'msg.several_records_share_this_session_id_use_a_distinct_selection_id_from_the_list'))
-        yield row, partial(adapter._parse, row.path, **options)
 
 
 def _package_paths(directory):
@@ -363,7 +325,7 @@ class Corpus:
                     title_index = [native.index_path] if isinstance(native, registry.CodexAdapter) else []
                     title_stamp = _stamp(title_index) if title_index else None
                     complete = True
-                    for row, read in _index_rows(adapter, stopped):
+                    for row, read in registry.session_readers(adapter, stopped, indexing=True):
                         if stopped():
                             complete = False
                             break

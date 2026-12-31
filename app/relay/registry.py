@@ -4,6 +4,9 @@ from __future__ import annotations
 
 from .messages import text as message_text, join_text, error_text
 
+from collections import Counter
+from dataclasses import replace
+from functools import partial
 import hashlib
 import json
 import os
@@ -120,6 +123,59 @@ def sources_info() -> List[Dict[str, Any]]:
             out.append({"name": k, "available": False, "error": error_text(e), "session_count": 0,
                         "community":k in plugins.entries, "can_write":k in writable_keys()})
     return out
+
+
+def session_readers(adapter, stopped=lambda: False, *, indexing=False):
+    """Resolve unique file-backed sessions once, only for the native JSONL readers."""
+    if indexing and isinstance(adapter, GrokAdapter):
+        yield from adapter.index_rows()
+        return
+    if isinstance(adapter, CodeBuddyAdapter):
+        for row in adapter.discover():
+            if stopped():
+                return
+            yield row, partial(adapter._read_selected, row.id, row.path, row.id.split(':', 1)[0])
+        return
+    if not isinstance(adapter, (WorkBuddyAdapter, ClaudeAdapter, CodexAdapter, DshAdapter)):
+        for row in adapter.discover():
+            yield row, partial(adapter.read, row.id)
+        return
+
+    # Calling read(id) for every file would enumerate and parse the directory
+    # once per id. Only use paths produced by this scan, never cached locators.
+    options = {}
+    if isinstance(adapter, CodexAdapter):
+        from .adapters.codex_history import RolloutLookup
+        options = {'names': adapter._name_index(), 'lookup': RolloutLookup(adapter)}
+    rows = []
+    for row in adapter.discover(**options):
+        if stopped():
+            return
+        rows.append(row)
+    counts = Counter(row.id for row in rows)
+    for row in rows:
+        if counts[row.id] > 1:
+            row = replace(row, readable=False, error=message_text(
+                'msg.several_records_share_this_session_id_use_a_distinct_selection_id_from_the_list'))
+        yield row, partial(_read_discovered, adapter, row, options)
+
+
+def _read_discovered(adapter, row, options):
+    from pathlib import Path
+    from . import archive
+
+    if not row.readable:
+        raise ValueError(row.error or message_text('msg.session_unreadable'))
+    path = Path(row.path)
+    path.resolve().relative_to(Path(adapter.root).resolve())
+    if archive.is_link(path):
+        raise ValueError(message_text('err.only_regular_files_can_be_packaged_symbolic_links_are_excluded'))
+    conv = adapter._parse(row.path, **options)
+    if isinstance(adapter, DshAdapter):
+        conv.id = row.id
+    elif not conv.truncated and conv.id != (row.native_id or row.id):
+        raise ValueError(message_text('err.source_file_is_changing_update_the_index_again'))
+    return conv
 
 
 def _matching_sessions(source: str, keyword: str, *, unreadable_only: bool = False):
