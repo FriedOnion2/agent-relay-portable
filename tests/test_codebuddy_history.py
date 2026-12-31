@@ -143,6 +143,21 @@ class CodeBuddyReplayTests(unittest.TestCase):
                     for target in conversion.SESSION_TARGETS:
                         self.assertNotIn('SECRET', conversion.render([conv], target))
 
+    def test_ide_ignores_query_examples_inside_hidden_context(self):
+        session = self.home / 'history' / 'workspace' / 'session'
+        messages = session / 'messages'
+        messages.mkdir(parents=True)
+        (session / 'index.json').write_text('{"messages":[{"id":"q"}]}', encoding='utf8')
+        for tag in ('system-reminder', 'user_info'):
+            content = ('Workspace Folder: /project\n<%s>Doc example: <user_query>SECRET</user_query></%s>'
+                       '<user_query>visible</user_query>' % (tag, tag))
+            row = {'role': 'user', 'message': {'content': content}}
+            (messages / 'q.json').write_text(json.dumps(row), encoding='utf8')
+            conv = self.source.read(next(self.source.discover()).id)
+            self.assertEqual(conv.title, 'visible')
+            self.assertEqual(conv.cwd, '/project')
+            self.assertEqual(conv.turns[0].text(), 'visible')
+
     def test_clear_and_content_filter_never_resurrect_old_turns(self):
         for row in [message('s', 'd', 'divider', 'system', isSessionSeparator=True),
                     message('clear-id', 'd', 'divider', 'system'),

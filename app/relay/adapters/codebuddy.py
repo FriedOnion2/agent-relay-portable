@@ -189,8 +189,7 @@ class CodeBuddyAdapter(WorkBuddyAdapter):
                         parts = [strip_scaffolding("\n".join(parts))]
                     parsed = [ir.Block.text_block(part) for part in parts if part]
                 elif self.clean:
-                    query = re.search(r"<user_query>([\s\S]*?)</user_query>", text)
-                    body = strip_scaffolding(query.group(1) if query else text)
+                    body = strip_scaffolding(text, extract_query=True)
                     parsed = [ir.Block.text_block(body)] if body else []
             for block in parsed:
                 if block.kind == ir.TOOL_RESULT:
