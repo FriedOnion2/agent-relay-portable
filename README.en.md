@@ -98,7 +98,7 @@ These examples export the second conversation in the [included sample](docs/samp
 
 ## Read a match in context
 
-The local SQLite index supports short Chinese terms, mixed-language queries and filters by source, project, tool and date. Move between results with the arrow keys, jump to individual matches in the right pane and press Esc to return to the search box. Thinking is excluded by default. Cached text remains readable after you detach an archive drive.
+The local SQLite index supports short Chinese terms, mixed-language queries and filters by source, project, tool and date. Move between results with the arrow keys, jump to individual matches in the right pane and press Esc to return from the reader to the selected result. Press Esc again for the search box. Thinking is excluded by default. Cached text remains readable after you detach an archive drive.
 
 ![Search results and a side-by-side reader with the current match highlighted](docs/images/search-context-en.jpg)
 

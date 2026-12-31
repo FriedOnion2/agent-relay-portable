@@ -1,8 +1,39 @@
 # Compatibility summary
 
-The development build adds [WorkBuddy AI International](../reference/formats/workbuddy_ai.md): static checks of the installed 5.8.4 package, isolated synthetic tests, and a synthetic conversation created through the Windows client. Native reading and ZIP file roundtrip passed. The restored copy has no desktop history index and was absent from the sidebar and global search; restored-session resume has not passed validation. Domestic WorkBuddy and the international edition are configured separately.
+This page covers the **2026-12-31 development build**. See the [Chinese evidence log](../reference/compatibility.md) for details and the [changelog](../../CHANGELOG.md) for published releases.
 
-A summary of the Chinese page [reference/compatibility.md](../reference/compatibility.md), which holds the full evidence and wins if the two differ.
+## Current support
+
+| Source key | Native write target | Scope |
+|---|---|---|
+| `codex` | Yes | JSONL and Zstd rollouts, fork ancestry, rollbacks and duplicate ID selection. Desktop manages its own index |
+| `claude`, `claude_sdk` | Both | The active parent chain in shared project logs. The creator cannot be inferred |
+| `workbuddy`, `workbuddy_ai` | Both | Independent stores. Native restore does not register desktop sidebar entries |
+| `codebuddy` | CLI only | Reads CLI and IDE. Native IDE moves require a uniquely matching workspace |
+| `dsh` | Yes | Reads v0 through v4 logs and writes a v0 log for the client to upgrade |
+| `dsh_sqlite` | Read-only | Schema 3, logical v4. Restores individual conversations into `imports/dsh_sqlite` |
+| `grok` | Read-only | Grok Build update logs or legacy cache. Restores into `imports/grok` |
+| `gemini` | Read-only | Gemini CLI JSON and JSONL. Can export a redacted session file |
+| `antigravity` | Read-only | Per-turn transcripts, artifacts and text handoff |
+| `gemini_apps` | Read-only | Takeout JSON and snapshots of loaded Windows chats |
+| `yuanbao` | Read-only | Compatible Tencent Yuanbao JSON exports restored to AgentRelay |
+
+Of 13 built-in sources, seven accept native writes. File-level regression covers all 42 directed pairs among those seven. [File conversion](convert-history.md) also reads ChatGPT, Claude and Grok web exports and OpenCode files. These are separate from local sources. Gemini CLI and OpenCode handle their own imports.
+
+## Official client and reader checks
+
+These Windows checks used temporary synthetic data without a real account, online model or historical tool execution. Each result applies to the version and operation shown.
+
+| Program | Version | Verified operation |
+|---|---|---|
+| Codex CLI | `0.180.0` | Two turns via `app-server thread/resume`, including tools and error status |
+| DeepSeek Harness | `0.4.0-rc.2` | List, import v0 into SQLite v4, append, flush and reopen |
+| Grok Build | `1.0.122` | Compare local reading with `grok export`. Read-only |
+| Claude Agent SDK | `0.3.358` | `listSessions` and `getSessionMessages` on two imported project histories including a non-ASCII path |
+| Gemini CLI core | `0.74.1` | Generated JSON, JSONL patch and rewind |
+| OpenCode | `2.7.0` | Import one session and export it again to compare the text |
+
+Claude desktop continuation, both WorkBuddy editions after restore, signed-in CodeBuddy continuation and real xAI web archives still need validation. In earlier WorkBuddy AI 5.8.4 checks, native reading and ZIP roundtrip passed but the restored copy was absent from the sidebar and global search.
 
 ## Development migration checks on 2026-11-26
 
@@ -12,20 +43,16 @@ Implementation references include [Gemini CLI session import](https://github.com
 
 ## WorkBuddy edition transfer matrix
 
-The 2026-10-20 isolated regressions cover 14 writable directions, six imports from read-only sources, and six rejected reverse attempts. No user history, model calls, or historical tool execution is involved.
+The current matrix includes the later addition of CodeBuddy CLI and Claude Agent SDK writes. Their read-only status in the 2026-10-20 test is historical.
 
-| Other endpoint | Domestic WorkBuddy (`workbuddy`) | WorkBuddy AI International (`workbuddy_ai`) |
+| Other endpoint | Domestic WorkBuddy | WorkBuddy AI International |
 |---|---|---|
-| Domestic WorkBuddy | — | Bidirectional file conversion passed |
-| WorkBuddy AI International | Bidirectional file conversion passed | — |
-| DSH | Bidirectional file conversion passed | Bidirectional file conversion passed |
-| Claude Code | Bidirectional file conversion passed | Bidirectional file conversion passed |
-| Codex | Bidirectional file conversion passed | Bidirectional file conversion passed |
-| CodeBuddy CLI | Import passed; reverse rejected | Import passed; reverse rejected |
-| Claude Agent SDK shared store | Import passed; reverse rejected | Import passed; reverse rejected |
-| Compatible Yuanbao JSON exports | Import passed; reverse rejected | Import passed; reverse rejected |
+| Other WorkBuddy edition | Both directions | Both directions |
+| DSH logs, Claude Code, Codex | Both directions | Both directions |
+| CodeBuddy CLI, shared Claude Agent SDK store | Both directions | Both directions |
+| Grok Build, DSH SQLite, Gemini CLI, Antigravity, Gemini Apps, Yuanbao | From those sources only | From those sources only |
 
-Writable routes check text, readable reasoning, tool order, arguments, results and error flags, title, project mapping, unchanged source files, and conversion back to the original edition. Tool names follow existing mappings; this does not prove target tool interface compatibility. Read-only sources retain representable content: CodeBuddy uses CLI JSONL here, the SDK uses shared Claude JSONL without inferring its creator, and Yuanbao contains text and reasoning only.
+Checks across fixtures cover text, readable reasoning, tool order, arguments, results and error flags, title, project mapping and unchanged source files. Tool names follow the existing mappings. Argument protocol compatibility remains client-specific.
 
 Another regression places the same session ID with different content in each edition and checks separate listing identities, archive `agent` / `source` fields, restore destinations, and unchanged source files. Codex roundtrip previously lost tool-result error flags; Relay-generated records now preserve an explicit annotation (see the [format contract](../reference/formats/codex.md)). These are file-level checks. They do not establish domestic client recovery, international desktop indexing, or resumed conversations in either edition.
 
@@ -45,7 +72,7 @@ The samples and agent roots were temporary directories. The resumed answer came 
 
 In the same three-system client check, Codex `0.162.1` history recovery and DSH `0.2.0-rc.2` listing, v0 → v4 upgrade and recovery passed. The DSH test did not write a new turn to disk. Automatic client tests for Claude / WorkBuddy / CodeBuddy were explicitly skipped and do not count as passed. A Mac test passed by user report, without a client scope. The Ubuntu environment was a GitHub-hosted Ubuntu 22.04, not a dual-boot partition on the maintainer's machine.
 
-1.0.0 keeps these source limits: CodeBuddy / SDK read-only, WorkBuddy / Claude verified at file level only, and attachments and desktop indexes out of scope. Portable package manifest v1 and SQLite index schema v1 stay as released; unknown versions are still refused. See [Known limitations](limitations.md).
+Release 1.0.0 predates generic writes to CodeBuddy CLI and the SDK. See the current table above. Portable package manifest v1 and SQLite index schema v1 stay as released; unknown versions are still refused. See [Known limitations](limitations.md).
 
 ## Format health check
 

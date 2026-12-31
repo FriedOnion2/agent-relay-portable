@@ -1,8 +1,41 @@
 # 兼容状态与验证证据
 
-开发版新增 [WorkBuddy AI 国际版](formats/workbuddy_ai.md)：5.8.4 安装包静态核查、隔离合成数据测试及 Windows 客户端合成会话实测。原生读取和 ZIP 文件往返通过；恢复副本没有桌面历史索引，侧栏和全局搜索未发现该副本，恢复后续聊未通过验证。国内版 WorkBuddy 与国际版分别配置。
+本页按验证范围区分文件回读、官方客户端识别和实际续聊。以下为 **2026-12-31 开发版**。已发布包的功能以对应版本的[更新日志](../../CHANGELOG.md)为准。
 
-## 2026-11-26 开发版迁移验证
+## 当前能力
+
+| 内置来源 | 通用写入目标 | 读取范围与恢复位置 |
+|---|---|---|
+| [Codex](formats/codex.md) `codex` | 支持 | JSONL / Zstd、带祖先的分支、回退和同 ID 的独立 rollout。桌面索引由客户端维护 |
+| [Claude Code](formats/claude.md) `claude`、[Claude Agent SDK](formats/claude_sdk.md) `claude_sdk` | 均支持 | 默认同一份 Claude 项目日志，按活跃父链读取，两个入口不能证明创建者 |
+| [WorkBuddy](formats/workbuddy.md) `workbuddy`、[WorkBuddy AI](formats/workbuddy_ai.md) `workbuddy_ai` | 均支持 | 两版分开扫描与写入。原生文件恢复不登记桌面历史索引 |
+| [CodeBuddy](formats/codebuddy.md) `codebuddy` | CLI | 同时读取 CLI 和 IDE。IDE 原生搬迁需唯一匹配已有工作区 |
+| [DSH](formats/dsh.md) `dsh` | 支持 | 读取 v0–v4 日志，新写入兼容 v0 日志。客户端负责导入升级 |
+| [DSH SQLite](formats/dsh_sqlite.md) `dsh_sqlite` | 只读 | schema 3、逻辑 v4，单条恢复至 `imports/dsh_sqlite` |
+| [Grok Build](formats/grok.md) `grok` | 只读 | 更新日志或旧缓存，单条恢复至 `imports/grok` |
+| Gemini CLI `gemini` | 只读 | JSON / JSONL，可另行导出脱敏后的 `--session-file` |
+| Antigravity `antigravity` | 只读 | 逐轮日志与产物，导出文本接力或单份产物 |
+| Gemini Apps `gemini_apps` | 只读 | Takeout JSON 或 Windows 已加载对话快照 |
+| [腾讯元宝](formats/yuanbao.md) `yuanbao` | 只读 | 兼容 JSON，恢复至 AgentRelay 导出目录 |
+
+13 个来源中，7 个可写入口互相迁移的 42 个有向组合覆盖文件层回归。独立[文件转换](../guide/convert-history.md)还接受 ChatGPT、Claude、Grok 网页导出和 OpenCode 文件。这些输入不增加本机来源数量。导入 OpenCode 和 Gemini 要使用各自的客户端。
+
+## 官方程序与读取器对照
+
+在 Windows 临时目录使用合成记录，没有登录真实账号、请求在线模型或执行历史工具。下列结果只适用于所列版本和操作。复现步骤见[开发测试](../dev/testing.md)。
+
+| 程序 | 版本 | 已核对的行为 |
+|---|---|---|
+| Codex CLI | `0.180.0` | `app-server thread/resume` 读回两轮，核对工具记录和错误状态 |
+| DeepSeek Harness | `0.4.0-rc.2` | 列出 v0 日志、导入 SQLite v4、追加、落盘、重开 |
+| Grok Build | `1.0.122` | 官方 `grok export` 与本地读取结果对照。未写回 Grok |
+| Claude Agent SDK | `0.3.358` | `listSessions` 和 `getSessionMessages` 可读迁入的两份项目记录，覆盖非 ASCII 路径 |
+| Gemini CLI core | `0.74.1` | 读取生成的 JSON，核对 JSONL 补丁和回退 |
+| OpenCode | `2.7.0` | `opencode session import` 导入单会话，再导出核对正文 |
+
+仍待真实环境确认的项目包括 Claude 桌面续聊、两版 WorkBuddy 的恢复后续聊、CodeBuddy 账号续聊和真实 xAI 网页导出包。历史验证中，WorkBuddy AI 5.8.4 的原生读取和 ZIP 往返通过，但恢复副本未出现在桌面侧栏或全局搜索。客户端版本变化后请先用一条非敏感会话复核。
+
+## 2026-11-26 迁移验证记录
 
 CodeBuddy CLI、Claude Agent SDK 与两版 WorkBuddy 已通过双向文件层回归。 7 个可写入口间的 42 个有向组合逐一核对四轮问答。Windows CodeBuddy Code 2.187.0 的 `--resume` 识别了迁入 ID；随机不存在的 ID 被客户端拒绝。整个探测没有发送模型请求。Claude Agent SDK 0.2.189 的 `list_sessions` 和 `get_session_messages` 读回了迁入问答。Gemini CLI 0.71.1 的 `--session-file` 生成了带新 ID 的原生记录，`--list-sessions` 可见，AgentRelay 可重新迁出。反重力通过逐轮 JSONL 迁出用户和助手正文；迁入通过新聊天文本接力。下方矩阵记录较早版本。
 
@@ -10,20 +43,16 @@ CodeBuddy CLI、Claude Agent SDK 与两版 WorkBuddy 已通过双向文件层回
 
 ## WorkBuddy 国内版与国际版互传
 
-2026-10-20 扩展隔离文件层回归。`workbuddy`（国内）与 `workbuddy_ai`（国际）分别创建独立来源和目标，不读取用户历史、不调用模型、不执行历史工具。下表覆盖 14 个可写方向、6 个只读来源迁入方向及对应 6 个反向拒绝检查。
+以下为当前文件层能力，已合并后续对 CodeBuddy CLI 和 Claude Agent SDK 的写入支持。2026-10-20 的旧测试把这两个入口作为只读，不能用于判断当前版本。
 
 | 另一端 | WorkBuddy 国内版 | WorkBuddy AI 国际版 |
 |---|---|---|
-| WorkBuddy 国内版 | — | 双向文件转换通过 |
-| WorkBuddy AI 国际版 | 双向文件转换通过 | — |
-| DSH | 双向文件转换通过 | 双向文件转换通过 |
-| Claude Code | 双向文件转换通过 | 双向文件转换通过 |
-| Codex | 双向文件转换通过 | 双向文件转换通过 |
-| CodeBuddy CLI | 迁入通过；反向明确拒绝 | 迁入通过；反向明确拒绝 |
-| Claude Agent SDK 共享存储 | 迁入通过；反向明确拒绝 | 迁入通过；反向明确拒绝 |
-| 元宝兼容 JSON 导出 | 迁入通过；反向明确拒绝 | 迁入通过；反向明确拒绝 |
+| 另一版 WorkBuddy | 双向 | 双向 |
+| DSH 日志、Claude Code、Codex | 双向 | 双向 |
+| CodeBuddy CLI、Claude Agent SDK 共享存储 | 双向 | 双向 |
+| Grok Build、DSH SQLite、Gemini CLI、Antigravity、Gemini Apps、元宝 | 仅从这些来源迁入 | 仅从这些来源迁入 |
 
-可写方向检查正文、可读思考、工具调用/结果顺序、参数、错误标记、标题、项目映射及源文件不变，并将结果迁回源版复核。工具名称按现有映射转换，不保证目标工具接口兼容。只读来源检查其格式可表达的内容；CodeBuddy 此处为 CLI JSONL，未将 IDE 真机恢复计入结果。SDK 采用共享 Claude JSONL，不能据此判断记录创建者；元宝样本只含正文和思考。
+不同样例的核对范围包括正文、可读思考、工具顺序、参数、错误标记、标题、项目映射和源文件不变。工具名映射不保证目标工具的参数协议兼容。共享 Claude JSONL 无法证明创建者。CodeBuddy IDE 不计入 CLI 双向写入。
 
 两版使用相同会话 ID、不同正文的隔离测试还验证了列表来源、原生 ZIP 的 `agent` / `source` 标识、恢复目录与源文件不变，防止串版。Codex 中转曾丢失工具结果错误标记，现对 Relay 生成的记录保留显式注记，详见 [Codex 格式契约](formats/codex.md)。以上为文件层回读结果，国内版客户端恢复、国际版桌面索引及两版真实续聊均未因此获得通过结论。
 
@@ -45,7 +74,7 @@ CodeBuddy CLI、Claude Agent SDK 与两版 WorkBuddy 已通过双向文件层回
 
 本机 Windows 的 Codex `0.162.0-alpha.17.2` 也通过恢复、续聊和重启回读。用户确认本轮 Mac 测试通过，未补充具体客户端范围。本机 WSL 仍因 Windows 虚拟化组件不可用而无法启动，因此 Ubuntu 实测环境为 GitHub 托管 Ubuntu 22.04，并非这台电脑的双系统分区。
 
-`1.0.0` 保留下述来源限制：CodeBuddy / SDK 的只读属性、WorkBuddy / Claude 的文件层验证、附件与桌面索引范围不会因为版本号改变而扩大。便携包 manifest v1、SQLite 索引 schema v1 保持本次发布的格式；未知版本继续拒绝读写，详见 [当前限制](limitations.md)。
+当时的 `1.0.0` 尚未开放 CodeBuddy CLI 和 SDK 通用写入。当前版本以页首能力表为准。便携包 manifest v1、SQLite 索引 schema v1 保持本次发布的格式；未知版本继续拒绝读写，详见 [当前限制](limitations.md)。
 
 ## 样本看板
 
@@ -60,11 +89,17 @@ python app/cli.py health --output health-output
 | 来源 | `health` 样本范围 | 其他仓库回归覆盖 |
 |---|---|---|
 | WorkBuddy | writer 生成的 JSONL | 原生迁移、存包恢复与冲突 |
+| WorkBuddy AI | 独立根目录中的 JSONL | 跨版本隔离、账号目录、工具配对 |
 | DSH | writer 生成的 v0 seed / Zstd | v0–v4 读取、v4 原生迁移、官方格式目录验证入口 |
 | CodeBuddy | CLI JSONL | IDE manifest/messages、工作区匹配与索引撤回 |
 | Claude Code | writer 生成的 JSONL | 分支、工具块、原生迁移与路径映射 |
 | Claude Agent SDK | Claude writer 生成的共享 JSONL | 官方 reader 主链语义、creator unknown、wire 记录拒绝 |
 | Codex | writer 生成的 JSONL | 标题索引、原生迁移、存包与冲突 |
+| DSH SQLite | schema 3 的分段数据库 | 继承、WAL、冷归档、压缩和异常数据 |
+| Grok Build | 摘要和带工具的更新流 | 旧缓存、显示文本、撤回、隐藏会话与便携恢复 |
+| Gemini CLI | 带工具的 JSONL | JSON、补丁与回退 |
+| Gemini Apps | Takeout 活动记录 | 去重导入和本机快照 |
+| Antigravity | 单份 Markdown 产物 | 逐轮日志与文本接力 |
 | 腾讯元宝 JSON 导出 | 第三方批量结构的合成 JSON；证据为 `synthetic-export-read` | 导入去重、思考分离、多记录选择、迁出、导出 ZIP 搬迁与冲突；原生文件回读 `unsupported` |
 
 样本通过代表此次样本读取成功；仅报告支持原生文件回读的来源验证该能力。客户端版本无确切依据显示未知；最新版兼容性 `unknown`、实际续聊 `not-tested`，不会因回归通过变为正常。社区来源显示未测试。测试失败或缺依赖会使内置健康度失败，详情仍可在网页查看。

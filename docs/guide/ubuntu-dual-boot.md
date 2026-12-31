@@ -56,13 +56,14 @@ bash 启动_AgentRelay.sh
 `windows-use` 保留已有配置，向项目根目录 `config.json` 保存 `windows_user_home`。启动后网页增加：
 
 - Windows · WorkBuddy
+- Windows · WorkBuddy AI 国际版
 - Windows · DeepSeek Harness
 - Windows · CodeBuddy（含 CLI 与 `AppData/Local/CodeBuddyExtension/Data`）
 - Windows · Claude Code
 - Windows · Claude Agent SDK
 - Windows · OpenAI Codex
 
-Ubuntu 原来的六个来源继续显示；Windows 的六个入口全部只读，支持预览、Markdown 导出和迁出。
+Ubuntu 本机来源继续显示。Windows 的七个入口全部只读，支持预览、Markdown 导出和迁出。
 页面显示读取路径，SDK 仍明确说明与 Claude Code 共享存储、创建者未知。
 浏览不会改写 Windows 会话。只有明确执行反向原生迁移时才向 Windows 存储添加新会话；
 程序不会自动复制凭据、挂载磁盘或调整分区权限。
@@ -98,6 +99,7 @@ Ubuntu Codex，Windows SDK 会进入 Ubuntu SDK 使用的 Claude 共享存储。
 | Windows 来源 | Ubuntu 对应存储与条件 |
 |---|---|
 | WorkBuddy | 本机 `.workbuddy/projects`，优先复用已有项目目录 |
+| WorkBuddy AI 国际版 | 单独读取 `.workbuddy-ai`，多个账号根需明确选择，见[国际版配置](../reference/formats/workbuddy_ai.md) |
 | Claude Code | 本机 `.claude/projects`，保留原生父链及其他分支；提供 `claude --resume` 命令 |
 | Claude Agent SDK | 本机 SDK 配置的 Claude 原生共享存储；由 SDK 应用使用目标会话 ID 设置 `resume` |
 | Codex | 本机 `.codex/sessions`，同时迁入对应 `session_index.jsonl` 标题条目；提供 `codex resume` 命令 |
@@ -131,7 +133,7 @@ DSH 默认输出 Zstd，目标 DSH 配置为 `compression: none` 时使用 `--ds
 python3 app/cli.py transfer windows_codex <完整会话ID> --to claude --cwd /home/alice/project
 ```
 
-通用转换的目标为 WorkBuddy、DSH、Claude、Codex；DSH 转换生成关闭的 v0 历史。对应软件原生迁移另有独立入口，CodeBuddy/SDK 不作为通用 IR 写入目标。
+通用转换可写入 WorkBuddy 国内版与国际版、DSH、Claude Code、Claude Agent SDK、Codex 和 CodeBuddy CLI。DSH 转换生成已关闭的 v0 历史。同款原生迁移另有独立入口，CodeBuddy IDE 要求目标工作区已存在。
 这里转换的是会话所属的项目目录；历史工具参数、正文中的 `C:\…` 或其他盘符不会自动替换，
 续聊前需自行确认对应文件和工具在 Ubuntu 上可用。
 项目目录也可以是 Ubuntu 中已挂载的共享项目路径；不要填写 Windows 盘符路径。
@@ -169,7 +171,7 @@ python3 app/cli.py export-windows codex <Ubuntu会话ID> \
 ```
 
 两个路径的分区对应关系由用户明确指定，程序只验证挂载项目可访问与 Windows 路径格式，不猜盘符。
-支持相同六来源及 CodeBuddy CLI/IDE；DSH 的 v4 / v0 seed、父会话限制仍适用。
+支持相同七个来源及 CodeBuddy CLI/IDE；DSH 的 v4 / v0 seed、父会话限制仍适用。
 CodeBuddy IDE 先在 **Windows** 目标项目创建一条会话并关闭软件，以复用已有原生工作区；
 Linux 中仅读到的目标 Windows IDE 工作区须记录 Windows 的盘符路径，不能用挂载路径替代。
 Ubuntu→Windows 与 Windows→Ubuntu 都是保留原文件的搬迁，**不提供同 ID 增量合并**。
@@ -178,7 +180,7 @@ Ubuntu→Windows 与 Windows→Ubuntu 都是保留原文件的搬迁，**不提�
 ## 6. 在 Windows 中导入 Ubuntu 用户目录备份
 
 Windows 默认不能直接读取 Ubuntu ext4。可先在 Ubuntu 把需要的 Agent 原生目录复制到共享 NTFS
-中的用户目录备份，例如 `D:\UbuntuBackup\alice\.codex`、`.claude`、`.dsh`、`.workbuddy`、`.codebuddy`。
+中的用户目录备份，例如 `D:\UbuntuBackup\alice\.codex`、`.claude`、`.dsh`、`.workbuddy`、`.workbuddy-ai`、`.codebuddy`。
 CodeBuddy IDE 保留 `.config/CodeBuddyExtension/Data` 层级。不要混入凭据与账号设置；本工具不会过滤整个 home 备份。
 
 ```powershell
@@ -187,7 +189,7 @@ python app/cli.py list ubuntu_codex
 python app/cli.py import-ubuntu codex <Ubuntu来源完整会话ID> --cwd "D:\project"
 ```
 
-重启服务后增加六个 Ubuntu 只读来源，选择会话和现有 Windows 项目目录即可点击对应软件迁移。
+重启服务后增加七个 Ubuntu 只读来源，选择会话和现有 Windows 项目目录即可点击对应软件迁移。
 `--ubuntu-user` 可临时覆盖；`ubuntu-use --clear` 清除选择。`ubuntu_user_home` 和
 `RELAY_UBUNTU_USER_HOME` 仅在 Windows 生效；Linux/macOS 忽略，避免便携配置污染本机来源。
 该模式不需要 Linux 挂载项目字段，因为 Windows 能直接验证目标 cwd。

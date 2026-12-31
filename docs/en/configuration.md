@@ -29,6 +29,8 @@ Persistent: rename `config.example.json` to `config.json` and fill in real paths
     "claude_sdk": "",
     "codex": "",
     "dsh": "",
+    "dsh_sqlite": "",
+    "grok": "",
     "workbuddy": "",
     "workbuddy_ai": "",
     "codebuddy": ""
@@ -55,6 +57,9 @@ python app/cli.py health --output health-output
 
 ## Specifics
 
+- **Grok Build** uses `agent_homes.grok`, `RELAY_GROK_HOME` or `GROK_HOME`. The default is `~/.grok`. Choose the directory containing `sessions`. To convert web exports directly, see [file conversion](convert-history.md).
+- **DSH SQLite** inherits the DSH root unless `agent_homes.dsh_sqlite` or `RELAY_DSH_SQLITE_HOME` overrides it. Select the root containing `sessions/.segments/sessions.sqlite`. This entry is read-only.
+- **Gemini CLI** looks under `~/.gemini/tmp` by default. Use `RELAY_GEMINI_HOME` or `GEMINI_HISTORY_HOME` for a separate history directory. Gemini Apps and Yuanbao default to `imports/gemini_apps` and `imports/yuanbao` under the portable root.
 - **WorkBuddy AI (International)** uses `workbuddy_ai`, `RELAY_WORKBUDDY_AI_HOME` / `WORKBUDDY_AI_HOME`, and defaults to `~/.workbuddy-ai`. It never inherits domestic WorkBuddy or CodeBuddy overrides. The device root wins when it has `projects` or `workbuddy.db`. Only without those markers is a single `user-...` child selected automatically; multiple account roots require explicit selection. In 5.8.4 a `user-*` directory may contain identity files only, so do not confuse it with the transcript root. Never select the `projects` child itself. Reselect the directory after switching accounts. See the [format contract](../reference/formats/workbuddy_ai.md) (Chinese).
 
 - **Claude Agent SDK** honours `CLAUDE_CONFIG_DIR` by default; its own override is `agent_homes.claude_sdk` / `RELAY_CLAUDE_SDK_HOME`. It does not inherit `RELAY_CLAUDE_HOME`, which is for Claude Code only.

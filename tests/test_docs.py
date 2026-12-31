@@ -1,3 +1,4 @@
+import os
 import re
 import unittest
 from pathlib import Path
@@ -7,12 +8,16 @@ SECTIONS = ('guide', 'reference', 'dev', 'research')
 LINK = re.compile(r'\]\(([^)#\s]+)(?:#[^)\s]*)?\)')
 
 
-SKIP_DIRS = {'.git', 'build', 'dist', 'node_modules', '.venv', 'venv'}
+SKIP_DIRS = {'.git', 'build', 'dist', 'node_modules', '.venv', 'venv', 'site', 'work'}
 
 
 def markdown_files():
-    return sorted(p for p in ROOT.rglob('*.md')
-                  if not SKIP_DIRS.intersection(p.relative_to(ROOT).parts) and not any(x.endswith('.egg-info') for x in p.parts))
+    # Prune ignored runtime fixtures and generated sites before descending.
+    for root, dirs, files in os.walk(ROOT):
+        dirs[:] = [d for d in dirs if d not in SKIP_DIRS and not d.endswith('.egg-info')]
+        for name in sorted(files):
+            if name.endswith('.md'):
+                yield Path(root) / name
 
 
 class DocsLayoutTests(unittest.TestCase):
