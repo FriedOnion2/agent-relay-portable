@@ -99,7 +99,7 @@ def _parts(content, thinking=False):
         for part in content:
             yield from _parts(part, thinking)
     elif isinstance(content, dict):
-        if ir.hidden(content) or content.get('type') == 'redacted_thinking':
+        if ir.hidden(content):
             return
         value = _string(content.get('text'))
         if value:

@@ -241,6 +241,29 @@ class GrokTests(unittest.TestCase):
             self.assertNotIn('PRIVATE', visible)
             self.assertEqual('step5' in visible, target not in conversion.SESSION_TARGETS)
 
+    def test_hidden_wrappers_cannot_fall_back_to_private_tools_or_plain_answers(self):
+        from relay import conversion, ir
+        from relay.adapters.grok import read_log
+        hidden = {'is_visually_hidden_from_conversation': True}
+        cached = [
+            {'type': 'user', 'content': 'visible'},
+            {'type': 'assistant', 'channel': 'analysis', 'content': 'opt-in'},
+            {'type': 'assistant', 'content': 'answer', 'reasoning': {'text': 'PRIVATE', **hidden},
+             'tool_calls': [{'id': 'a', 'function': {'arguments': 'PRIVATE', 'name': 'tool', **hidden}}]}]
+        updates = [
+            {'update': {'sessionUpdate': 'user_message_chunk', 'content': 'visible'}},
+            {'update': {'sessionUpdate': 'agent_message_chunk', 'content': 'opt-in'}, 'channel': 'analysis'},
+            {'update': {'sessionUpdate': 'agent_message_chunk', 'content': 'PRIVATE', **hidden}},
+            {'update': {'sessionUpdate': 'tool_call', 'toolCallId': 't', 'title': 'example'}},
+            {'update': {'sessionUpdate': 'tool_call_update', 'toolCallId': 't', 'status': 'completed',
+                        'content': [{'text': 'PRIVATE', **hidden}], 'rawOutput': 'PRIVATE raw response'}}]
+        for rows, replay in [(cached, False), (updates, True)]:
+            turns = read_log('\n'.join(map(json.dumps, rows)).encode(), replay)
+            conv = ir.Conversation(turns=turns)
+            self.assertNotIn('PRIVATE', str(conv.to_dict()))
+            self.assertNotIn('opt-in', conversion.render([conv]))
+            self.assertIn('opt-in', conversion.render([conv], include_thinking=True))
+
     def test_tool_output_uses_display_text_and_only_one_completion(self):
         from relay.adapters.grok import read_log
         events = [{'sessionUpdate': 'tool_call', 'title': 'Read'},

@@ -174,9 +174,14 @@ THOUGHT_KINDS = ('analysis', 'reasoning', 'thinking', 'thought', 'reasoning_text
                  'redacted_thinking')
 
 
+def redacted_thought(value):
+    return value.get('type') == 'redacted_thinking' or value.get('content_type') == 'redacted_thinking'
+
+
 def hidden(value):
+    """Content that must stay omitted even when readable thoughts are requested."""
     metadata = value.get('metadata')
-    return (value.get('is_visually_hidden_from_conversation') is True
+    return (redacted_thought(value) or value.get('is_visually_hidden_from_conversation') is True
             or (isinstance(metadata, dict) and metadata.get('is_visually_hidden_from_conversation') is True))
 
 
@@ -209,7 +214,7 @@ def tool_payload(value, omitted, depth=0, *, redact=None):
     if not isinstance(value, dict):
         return value
     if hidden(value):
-        omitted.append(Block(RAW))
+        omitted.append(Block(THINKING if redacted_thought(value) else RAW))
         return {}
     resource = (value.get('type') == 'resource' and isinstance(value.get('resource'), dict)
                 or value.get('type') == 'resource_link' and 'uri' in value)
@@ -217,7 +222,7 @@ def tool_payload(value, omitted, depth=0, *, redact=None):
         omitted.append(Block(IMAGE))
         return {}
     if is_thought(value):
-        thought = '' if value.get('type') == 'redacted_thinking' else value.get('text') or value.get('thinking')
+        thought = value.get('text') or value.get('thinking')
         omitted.append(Block.thinking_block(thought if isinstance(thought, str) else ''))
         return {}
     result = {}

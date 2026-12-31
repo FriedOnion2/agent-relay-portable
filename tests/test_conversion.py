@@ -127,6 +127,67 @@ class ConversionTests(unittest.TestCase):
                     self.assertNotIn('invisible-marker', extended)
                     self.assertEqual('thinking-marker' in extended, target not in conversion.SESSION_TARGETS)
 
+    def test_context_file_and_raw_ir_keep_display_titles_out_of_choices_and_all_outputs(self):
+        from relay.adapters.context import encode_context
+        from relay.adapters.google import gemini_conversation
+        for role in ('user', 'gemini'):
+            conv = gemini_conversation(encode({'sessionId': 'native-marker', 'projectHash': 'p', 'messages': [
+                {'type': role, 'content': 'visible body'}]}), 'session.json', 'portable-id')
+            for raw in (encode_context(conv), encode(conv.to_dict())):
+                rows = conversion.parse(raw)
+                self.assertEqual(conversion.choices(rows)[0]['title'], '')
+                for target in conversion.TARGETS:
+                    with self.subTest(target=target, role=role):
+                        output = conversion.render(rows, target)
+                        self.assertNotIn('native-marker', output)
+                        self.assertEqual(output.count('visible body'), 1)
+
+    def test_nested_visibility_survives_provider_wrappers_with_thinking_enabled(self):
+        hidden = {'is_visually_hidden_from_conversation': True}
+        redacted = {'content_type': 'redacted_thinking'}
+        analysis = {'channel': 'analysis'}
+        cases = [
+            {'mapping': {
+                'a': chat_node(None, 'user', 'visible'),
+                'b': dict(chat_node('a', 'assistant', 'opt-in'), **analysis),
+                'c': {'parent': 'b', 'message': {'author': {'role': 'assistant'},
+                      'content': {'content_type': 'thoughts', 'thoughts': [
+                          {'content': 'PRIVATE', **hidden}, {'type': 'redacted_thinking', 'summary': 'PRIVATE'}]}}}}},
+            {'sessionId': 's', 'projectHash': 'p', 'messages': [
+                {'type': 'user', 'content': 'visible'},
+                {'type': 'gemini', 'content': [{'text': 'PRIVATE', **redacted}], 'thoughts': [
+                    {'description': 'opt-in'}, {'type': 'redacted_thinking', 'description': 'PRIVATE'}]}]},
+            {'info': {}, 'messages': [
+                {'type': 'user', 'text': 'visible'},
+                {'type': 'assistant', 'content': {'ignored': True, 'text': 'PRIVATE'}},
+                {'type': 'assistant', 'content': {'synthetic': True, 'text': 'PRIVATE'}},
+                {'type': 'shell', 'shellID': 'id', 'command': 'example', 'output': {'output': 'PRIVATE', **hidden}},
+                {'type': 'assistant', 'content': {'type': 'reasoning', 'text': 'opt-in'}}]},
+            {'messages': [
+                {'role': 'user', 'content': 'visible'}, {'role': 'assistant', 'content': 'PRIVATE', **redacted},
+                {'role': 'assistant', 'content': 'opt-in', **analysis},
+                {'role': 'assistant', 'tool_calls': [
+                    {'type': 'function', 'function': {'name': 'example', 'arguments': 'PRIVATE', **flag}}
+                    for flag in (hidden, analysis, redacted)]},
+                {'role': 'tool', 'tool_call_id': 'id', 'content': [{'text': 'PRIVATE', **redacted}]}]},
+            {'responses': [{'sender': 'human', 'message': 'visible'},
+                           {'response': {'sender': 'assistant', 'message': 'PRIVATE'}, 'type': 'redacted_thinking'},
+                           {'sender': 'assistant', 'message': 'PRIVATE', **redacted},
+                           {'sender': 'assistant', 'message': 'opt-in', **analysis}]},
+            {'turns': [{'role': 'user', 'blocks': [{'kind': 'text', 'text': 'visible'}]},
+                       {'role': 'assistant', 'blocks': [{'kind': 'text', 'text': 'PRIVATE', **redacted},
+                                                        {'kind': 'thinking', 'text': 'opt-in'}]}]},
+        ]
+        for data in cases:
+            rows = conversion.parse(encode(data))
+            for target in conversion.TARGETS:
+                for thinking in (True, False):
+                    with self.subTest(source=rows[0].source, target=target, thinking=thinking):
+                        output = conversion.render(rows, target, include_thinking=thinking)
+                        self.assertIn('visible', output)
+                        self.assertNotIn('PRIVATE', output)
+                        self.assertEqual('opt-in' in output, thinking and target not in conversion.SESSION_TARGETS)
+
     def test_generic_messages_with_info_keep_tool_results_instead_of_switching_to_opencode(self):
         record = {'info': {'name': 'archive'}, 'messages': [
             {'role': 'user', 'content': 'keep'},

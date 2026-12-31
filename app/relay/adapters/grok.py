@@ -110,7 +110,8 @@ def _legacy_thoughts(item):
         for entry in raw:
             if isinstance(entry, dict) and entry.get('type') == 'reasoning' and not ir.hidden(entry):
                 yield _reasoning(entry)
-    elif item.get('type') == 'assistant' and isinstance(item.get('reasoning'), dict):
+    elif (item.get('type') == 'assistant' and isinstance(item.get('reasoning'), dict)
+          and not ir.hidden(item['reasoning'])):
         yield _string(item['reasoning'].get('text'))
     elif item.get('role') == 'assistant':
         yield _string(item.get('reasoning_content'))
@@ -124,7 +125,12 @@ def _chat(items):
         if ir.hidden(item):
             continue
         role = ir.ASSISTANT
-        if kind == 'user':
+        if kind == 'reasoning' or (kind == 'assistant' and ir.is_thought(item)):
+            value = _reasoning(item)
+            blocks = [ir.Block.thinking_block(value)] if value else []
+        elif ir.is_thought(item):
+            continue
+        elif kind == 'user':
             if item.get('synthetic_reason', 'human') not in ('human', 'interjection', 'parent_human_message'):
                 continue
             role = ir.USER
@@ -160,13 +166,12 @@ def _chat(items):
             blocks.extend(_blocks(item.get('content')))
             for call in item.get('tool_calls') or []:
                 function = call.get('function') or call
+                if ir.hidden(call) or ir.is_thought(call) or ir.hidden(function) or ir.is_thought(function):
+                    continue
                 blocks.append(ir.Block.tool_call(_string(call.get('id')), _string(function.get('name')),
                                                  _json(function.get('arguments', ''))))
         elif kind in ('tool_result', 'tool'):
             blocks = [ir.Block.tool_result(_string(item.get('tool_call_id')), _json(item.get('content', '')))]
-        elif kind == 'reasoning':
-            value = _reasoning(item)
-            blocks = [ir.Block.thinking_block(value)] if value else []
         elif kind in ('backend_tool_call', 'system', 'developer'):
             continue  # Avoid hidden context, private payloads and encrypted reasoning.
         else:
@@ -213,6 +218,16 @@ def _live_updates(items):
         else:
             in_user = False
         if not extension and meta.get('hostTurn') is not True:
+            # Count wire prompts before filtering so a rewind still targets
+            # the same start, even if the entire prompt was hidden.
+            wrappers = (item, params, update)
+            if any(ir.hidden(part) for part in wrappers):
+                cleared = True
+                continue
+            if any(ir.is_thought(part) for part in wrappers):
+                if tag not in ('agent_message_chunk', 'agent_thought_chunk'):
+                    continue
+                update = dict(update, sessionUpdate='agent_thought_chunk')
             prompt_id = _string((params.get('_meta') or {}).get('promptId'))
             live.append((item.get('timestamp'), update, start, prompt_id))
     return live, cleared
@@ -298,7 +313,8 @@ def _replay(items):
                 completed.add(cid)
                 # Grok streams fragments of a single value, including JSON strings.
                 output = ''.join(b.text for b in _blocks(fields.get('content')) if b.kind == ir.TEXT)
-                if not output:
+                # Do not replace filtered display parts with model-only data.
+                if not output and not fields.get('content'):
                     output = fields.get('rawOutput', '')
                 block = ir.Block.tool_result(cid, _json(output), status in ('failed', 'error'))
                 turns.append(ir.Turn(ir.ASSISTANT, [block], ts=ts, source_type=tag))

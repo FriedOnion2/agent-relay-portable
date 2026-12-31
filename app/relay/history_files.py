@@ -72,7 +72,7 @@ def _blocks(content):
         if not isinstance(part, dict):
             raise invalid()
         kind = part.get('type') or part.get('content_type') or 'text'
-        if ir.hidden(part) or kind == 'redacted_thinking':
+        if ir.hidden(part):
             continue
         if ir.is_thought(part):
             value = _string(part.get('thinking') or part.get('text'))
@@ -87,6 +87,8 @@ def _blocks(content):
         elif kind in ('tool_use', 'function', 'function_call', 'tool_call', 'tool'):
             fn = part.get('function') or part
             state = part.get('state') or {}
+            if ir.hidden(fn) or ir.is_thought(fn) or ir.hidden(state) or ir.is_thought(state):
+                continue
             cid = _string(part.get('callID') or part.get('call_id') or part.get('id'))
             name = _string(fn.get('name') or fn.get('tool'))
             if not name:
@@ -129,7 +131,7 @@ def _turn(row):
         for part in content if isinstance(content, list) else [content]:
             if isinstance(part, str):
                 blocks.append(ir.Block.thinking_block(part))
-            elif isinstance(part, dict) and not ir.hidden(part) and part.get('type') != 'redacted_thinking':
+            elif isinstance(part, dict) and not ir.hidden(part):
                 value = _string(part.get('thinking') or part.get('text'))
                 if value:
                     blocks.append(ir.Block.thinking_block(value))
@@ -150,6 +152,8 @@ def _turn(row):
         for call in _list(row.get('tool_calls') or []):
             if not isinstance(call, dict):
                 raise invalid()
+            if ir.hidden(call) or ir.is_thought(call):
+                continue
             blocks.extend(_blocks(dict(call, type='function')))
     for field in ('attachments', 'files'):
         for _ in _list(row.get(field) or []):
@@ -168,7 +172,7 @@ def messages(data, source='messages-json'):
                            created_at=_timestamp(data, 'created_at', 'create_time'),
                            updated_at=_timestamp(data, 'updated_at', 'update_time', 'modify_time'))
     for row in rows:
-        if ir.hidden(row) or row.get('type') == 'redacted_thinking':
+        if ir.hidden(row):
             continue
         turn = _turn(row)
         if turn.blocks:
@@ -197,7 +201,10 @@ def _branch(data):
         visited.add(node_id)
         node = mapping[node_id]
         if not ir.hidden(node):
-            chain.append(node.get('message'))
+            msg = node.get('message')
+            if msg is not None and ir.is_thought(node):
+                msg = dict(msg, is_thinking=True)
+            chain.append(msg)
         node_id = node.get('parent')
     if data.get('current_node') is None and len(visited) != len(mapping):
         raise ValueError(text('err.convert_branch'))
@@ -225,6 +232,8 @@ def _chatgpt(data):
         elif kind in ('thoughts', 'reasoning_recap'):
             parts = [{'type': 'thinking', 'text': content.get('content', '')}]
             for thought in content.get('thoughts') or []:
+                if ir.hidden(thought):
+                    continue
                 parts.append({'type': 'thinking', 'text': '\n'.join(filter(None, (
                     _string(thought.get('summary')), _string(thought.get('content')))))})
         else:
@@ -260,6 +269,10 @@ def _grok_responses(data, info):
     return _branch({'mapping': mapping, 'current_node': leaf or None})
 
 
+def _opencode_ignored(part):
+    return isinstance(part, dict) and (part.get('synthetic') or part.get('ignored') or ir.hidden(part))
+
+
 def _opencode(data):
     rows = []
     entries = _list(data['messages'])
@@ -274,7 +287,7 @@ def _opencode(data):
         entries = entries[:cuts[0]]
     for entry in entries:
         info = entry.get('info', entry)
-        if ir.hidden(entry) or ir.hidden(info):
+        if _opencode_ignored(entry) or _opencode_ignored(info):
             continue
         thinking = ir.is_thought(entry) or ir.is_thought(info)
         role = info.get('role') or info.get('type')
@@ -287,7 +300,9 @@ def _opencode(data):
                 raise invalid()
             parts = [{'type': 'tool_call', 'id': cid, 'name': 'shell', 'arguments': {'command': command}}]
             output = info.get('output')
-            if output is not None or info.get('status') in ('exited', 'timeout', 'killed'):
+            if _opencode_ignored(output) or (isinstance(output, dict) and ir.is_thought(output)):
+                parts.append({'type': 'omitted'})
+            elif output is not None or info.get('status') in ('exited', 'timeout', 'killed'):
                 result = output.get('output') if isinstance(output, dict) else output
                 failed = info.get('status') in ('timeout', 'killed') or bool(info.get('exit'))
                 parts.append({'type': 'tool_result', 'tool_call_id': cid, 'content': _string(result), 'is_error': failed})
@@ -298,8 +313,10 @@ def _opencode(data):
         if role not in (ir.USER, ir.ASSISTANT):
             continue  # agent switches, compactions, snapshots and system metadata
         content = entry.get('parts', entry.get('content', entry.get('text')))
+        if isinstance(content, dict):
+            content = [content]
         if isinstance(content, list):
-            content = [p for p in content if not isinstance(p, dict) or not (p.get('synthetic') or p.get('ignored'))]
+            content = [p for p in content if not _opencode_ignored(p)]
         if role == ir.USER and entry.get('files'):
             content = (content if isinstance(content, list) else [content or '']) + [
                 {'type': 'file'} for _ in _list(entry['files'])]
@@ -317,14 +334,18 @@ def _relay(data):
     conv = ir.Conversation(source=_string(data.get('source')) or 'agentrelay', id=_string(data.get('id')),
                            title=_string(data.get('title')), model=_string(data.get('model')),
                            created_at=_stamp(data.get('created_at')), updated_at=_stamp(data.get('updated_at')))
+    # Portable context files store this at the top level. Raw IR uses meta.
+    meta = data.get('meta')
+    if data.get('display_title_only') is True or (isinstance(meta, dict) and meta.get('display_title_only') is True):
+        conv.use_display_title(conv.title)
     for row in _list(data['turns']):
-        if ir.hidden(row) or row.get('type') == 'redacted_thinking':
+        if ir.hidden(row):
             continue
         if row['role'] not in (ir.USER, ir.ASSISTANT, ir.SYSTEM):
             raise invalid()
         blocks = []
         for b in _list(row['blocks']):
-            if ir.hidden(b) or b.get('type') == 'redacted_thinking':
+            if ir.hidden(b):
                 continue
             kind = b['kind']
             fields = {ir.TEXT: ('text',), ir.THINKING: ('text',), ir.TOOL_CALL: ('call_id', 'name', 'arguments'),

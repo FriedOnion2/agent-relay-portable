@@ -262,6 +262,7 @@ class ClaudeAdapter(BaseAdapter):
         conv.meta["read_mode"] = "active-parent-chain"
         for field in ("customTitle", "aiTitle", "summary"):
             conv.title = next((r[field] for r in reversed(selected) if r.get("type") in TITLE_TYPES
+                               and not ir.hidden(r) and not ir.is_thought(r)
                                and isinstance(r.get(field), str) and r[field].strip()), "")
             if conv.title:
                 break
@@ -276,6 +277,9 @@ class ClaudeAdapter(BaseAdapter):
                 continue
 
             msg = rec.get("message") or {}
+            if ir.hidden(rec) or ir.hidden(msg):
+                continue
+            analysis = ir.is_thought(rec) or ir.is_thought(msg)
             role = msg.get("role") or rt
             model = msg.get("model")
             if model and not conv.model:
@@ -284,11 +288,11 @@ class ClaudeAdapter(BaseAdapter):
             blocks: List[ir.Block] = []
             for b in _iter_content(msg):
                 bt = b.get("type")
-                if ir.hidden(b):
-                    continue
-                if bt == "redacted_thinking":
+                if ir.redacted_thought(b):
                     conv.meta["encrypted_reasoning"] = conv.meta.get("encrypted_reasoning", 0) + 1
-                elif ir.is_thought(b):
+                elif ir.hidden(b):
+                    continue
+                elif analysis or ir.is_thought(b):
                     text = b.get("thinking") or b.get("text") or ""
                     if self.clean:
                         text = strip_scaffolding(text)

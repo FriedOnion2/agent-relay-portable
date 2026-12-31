@@ -52,13 +52,17 @@ class PreviewTests(unittest.TestCase):
                     {'type': 'tool_use', 'id': 'read', 'name': 'Read',
                      'input': {'normal': 'keep', 'reasoning_content': 'PRIVATE_ARGUMENT',
                                'metadata': {'type': 'image', 'data': 'PRIVATE_BINARY'}}},
-                    {'type': 'text', 'text': 'answer'}]}}]
+                    {'type': 'text', 'text': 'answer'}]}},
+                {'type': 'assistant', 'message': {'content': 'PRIVATE_WRAPPER',
+                                                   'is_visually_hidden_from_conversation': True}},
+                {'type': 'assistant', 'channel': 'analysis', 'message': {'content': 'PRIVATE_ANALYSIS'}}]
         path.write_text(''.join(json.dumps(row) + '\n' for row in rows), encoding='utf-8')
         raw = path.read_bytes()
         conv = source.read('private')
         self.assertEqual(conv.meta['encrypted_reasoning'], 1)
         self.assertNotIn('PRIVATE_ENCRYPTED', str(conv.to_dict()))
-        self.assertEqual(conv.stats()['thinking'], 2)
+        self.assertNotIn('PRIVATE_WRAPPER', str(conv.to_dict()))
+        self.assertEqual(conv.stats()['thinking'], 3)
         for redact in (False, True):
             options = dict(include_thinking=False, redact_secrets=redact)
             md = registry.export_markdown('claude', 'private', **options)
