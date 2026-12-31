@@ -197,6 +197,33 @@ class GrokTests(unittest.TestCase):
         turns = read_log('\n'.join(map(json.dumps, rows)).encode(), False)
         self.assertEqual([t.text() for t in turns], ['Ask', 'How to escape <user_query> tags?'])
 
+    def test_cached_commands_and_legacy_reasoning_use_distinct_visible_fields(self):
+        from relay import conversion
+        from relay.adapters.grok import read_log
+        reason = {'type': 'reasoning', 'summary': [{'type': 'summary_text', 'text': 'step1'}],
+                  'content': [{'type': 'reasoning_text', 'text': 'step2'}], 'encrypted_content': 'PRIVATE'}
+        rows = [
+            {'type': 'user', 'content': [{'type': 'text', 'text': '<command-name>run</command-name>'},
+                                        {'type': 'text', 'text': 'PRIVATE skill'}]},
+            {'type': 'assistant', 'content': 'done', 'raw_output': [reason, {'type': 'message', 'text': 'PRIVATE'}],
+             'reasoning': {'text': 'PRIVATE duplicate'}},
+            {'type': 'user', 'content': '<system-reminder>PRIVATE</system-reminder>'},
+            {'type': 'user', 'content': '# /loop -- PRIVATE\n## Input\ncheck'},
+            {'type': 'assistant', 'content': 'ok', 'reasoning': {'text': 'step3', 'encrypted': 'PRIVATE'}},
+            {'role': 'assistant', 'content': 'ok', 'reasoning_content': 'step4'},
+            dict(reason, summary='step5', content=None),
+            {'type': 'user', 'content': '<monitor-event>PRIVATE</monitor-event>'}]
+        turns = read_log('\n'.join(map(json.dumps, rows)).encode(), False)
+        self.assertEqual([t.text() for t in turns], ['/run', 'step1\nstep2\ndone', '/loop check',
+                                                     'step3\nok', 'step4\nok', 'step5'])
+        from relay import ir
+        conversations = [ir.Conversation(turns=turns)]
+        for target in conversion.TARGETS:
+            self.assertNotIn('step', conversion.render(conversations, target))
+            visible = conversion.render(conversations, target, include_thinking=True)
+            self.assertNotIn('PRIVATE', visible)
+            self.assertEqual('step5' in visible, target not in conversion.SESSION_TARGETS)
+
     def test_tool_output_uses_display_text_and_only_one_completion(self):
         from relay.adapters.grok import read_log
         events = [{'sessionUpdate': 'tool_call', 'title': 'Read'},

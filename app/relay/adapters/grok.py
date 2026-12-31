@@ -90,16 +90,57 @@ def _items(raw):
         yield item
 
 
+def _reasoning(item):
+    """Read only the documented text fields, never encrypted or backend output."""
+    parts = []
+    for field in ('summary', 'content'):
+        value = item.get(field)
+        for part in value if isinstance(value, list) else [value]:
+            if isinstance(part, str):
+                parts.append(part)
+            elif (isinstance(part, dict) and not ir.hidden(part)
+                  and part.get('type') in ('summary_text', 'reasoning_text', 'text', None)):
+                parts.append(_string(part.get('text')))
+    return '\n'.join(filter(None, parts))
+
+
+def _legacy_thoughts(item):
+    raw = item.get('raw_output')
+    if isinstance(raw, list):
+        for entry in raw:
+            if isinstance(entry, dict) and entry.get('type') == 'reasoning' and not ir.hidden(entry):
+                yield _reasoning(entry)
+    elif item.get('type') == 'assistant' and isinstance(item.get('reasoning'), dict):
+        yield _string(item['reasoning'].get('text'))
+    elif item.get('role') == 'assistant':
+        yield _string(item.get('reasoning_content'))
+
+
 def _chat(items):
     first_user = True
+    skip_skill_body = False
     for item in items:
         kind = item.get('type') or item.get('role')
+        if ir.hidden(item):
+            continue
         role = ir.ASSISTANT
         if kind == 'user':
             if item.get('synthetic_reason', 'human') not in ('human', 'interjection', 'parent_human_message'):
                 continue
             role = ir.USER
-            blocks = _blocks(item.get('content'))
+            # A cached user row can contain both the slash command and its
+            # expanded skill as separate content parts. Filter them in order.
+            blocks = []
+            content = item.get('content')
+            for part in content if isinstance(content, list) else [content]:
+                if skip_skill_body:
+                    skip_skill_body = False
+                    continue
+                visible, skip_skill_body = grok_display.prompts(part, item.get('_meta') or {}, '')
+                if visible is None:
+                    blocks.extend(_blocks(part))
+                else:
+                    blocks.extend(ir.Block.text_block(segment) for segment in visible)
             prefix = first_user and item.get('prompt_index') is None
             first_user = False
             # The cache may store model-facing context instead of display
@@ -115,7 +156,8 @@ def _chat(items):
                 elif item.get('synthetic_reason') == 'interjection':
                     continue
         elif kind == 'assistant':
-            blocks = _blocks(item.get('content'))
+            blocks = [ir.Block.thinking_block(value) for value in _legacy_thoughts(item) if value]
+            blocks.extend(_blocks(item.get('content')))
             for call in item.get('tool_calls') or []:
                 function = call.get('function') or call
                 blocks.append(ir.Block.tool_call(_string(call.get('id')), _string(function.get('name')),
@@ -123,8 +165,8 @@ def _chat(items):
         elif kind in ('tool_result', 'tool'):
             blocks = [ir.Block.tool_result(_string(item.get('tool_call_id')), _json(item.get('content', '')))]
         elif kind == 'reasoning':
-            blocks = [ir.Block.thinking_block(b.text) for b in _blocks(item.get('summary') or item.get('content'))
-                      if b.kind == ir.TEXT]
+            value = _reasoning(item)
+            blocks = [ir.Block.thinking_block(value)] if value else []
         elif kind in ('backend_tool_call', 'system', 'developer'):
             continue  # Avoid hidden context, private payloads and encrypted reasoning.
         else:
