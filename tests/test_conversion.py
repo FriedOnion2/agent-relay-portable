@@ -212,6 +212,25 @@ class ConversionTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             conversion.render([], 'markdown')
 
+    def test_display_only_titles_never_become_export_metadata(self):
+        from relay.adapters.context import decode_context, encode_context
+        from relay.registry import gemini_recording
+        for role in ('user', 'gemini'):
+            record = {'sessionId': 'PRIVATE_ID', 'projectHash': 'project',
+                      'messages': [{'type': role, 'content': 'BODY_ONLY'}]}
+            rows = conversion.parse(encode(record))
+            for conv in (rows[0], decode_context(encode_context(rows[0]), 'gemini')):
+                self.assertNotIn('BODY_ONLY', json.dumps(conversion.preview([conv])))
+                self.assertNotIn('PRIVATE_ID', json.dumps(conversion.preview([conv])))
+                self.assertEqual(gemini_recording(conv)['summary'], '')
+                for target in conversion.TARGETS:
+                    result = conversion.render([conv], target)
+                    self.assertNotIn('PRIVATE_ID', result)
+                    self.assertEqual(result.count('BODY_ONLY'), 1, target)
+            record['summary'] = 'Explicit summary'
+            named = conversion.parse(encode(record))
+            self.assertEqual(conversion.preview(named)['items'][0]['title'], 'Explicit summary')
+
     def test_hidden_text_is_not_promoted_to_a_title_or_tool_output(self):
         gemini = {'sessionId': 'session', 'projectHash': 'project', 'messages': [
             {'type': 'user', 'content': [{'text': 'secret-thought', 'thought': True}, {'text': 'Hello'}]},
@@ -221,7 +240,8 @@ class ConversionTests(unittest.TestCase):
                         {'functionResponse': {'response': {'fileData': {'fileUri': 'private-bytes'}}}}]}]}]}
         rows = conversion.parse(encode(gemini))
         report = conversion.preview(rows)
-        self.assertEqual(report['items'][0]['title'], 'Hello')
+        self.assertEqual(rows[0].title, 'Hello')  # useful in the local session list
+        self.assertEqual(report['items'][0]['title'], '')  # no message excerpts in the export preview
         self.assertGreaterEqual(report['omitted']['image'], 2)
         for target in conversion.TARGETS:
             output = conversion.render(rows, target)

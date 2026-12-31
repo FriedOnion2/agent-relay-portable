@@ -226,5 +226,6 @@ class CodeBuddyAdapter(WorkBuddyAdapter):
                     seen_results.add(call_id)
                     conv.turns.append(ir.Turn(ir.ASSISTANT, [ir.Block.tool_result(call_id,
                                       json_text(status["result"]))], ts=ts, source_type="codebuddy-ide-tool-status"))
-        conv.title = conv.title or conv.first_user_text(60)
+        if not conv.title:
+            conv.use_display_title(conv.first_user_text(60))
         return ir.filter_tool_payloads(conv)

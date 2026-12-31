@@ -40,6 +40,8 @@ def encode_context(conv):
         raise ValueError(text('err.source_session_is_incomplete_cannot_save_a_native_storage_package'))
     doc = {key: value for key, value in conv.to_dict().items() if key not in ('meta', 'truncated')}
     doc['format'] = context_format(conv.source)
+    if conv.meta.get('display_title_only') or conv.title == conv.id:
+        doc['display_title_only'] = True
     turns = []
     for turn in doc['turns']:
         turn['blocks'] = [{key: value for key, value in block.items() if key in BLOCK_FIELDS}
@@ -62,6 +64,8 @@ def decode_context(raw, agent, path=''):
             not isinstance(doc.get('turns'), list) or not doc['turns']):
         raise _invalid()
     conv = ir.Conversation(source=agent, path=path, **{key: _string(doc.get(key)) for key in keys})
+    if doc.get('display_title_only') is True:
+        conv.meta['display_title_only'] = True
     for turn in doc['turns']:
         if (not isinstance(turn, dict) or turn.get('role') not in (ir.USER, ir.ASSISTANT, ir.SYSTEM) or
                 not isinstance(turn.get('blocks'), list) or not turn['blocks']):

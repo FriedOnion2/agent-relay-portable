@@ -88,6 +88,23 @@ class GrokTests(unittest.TestCase):
             self.assertEqual(conversation.stats()["tool_call"], 1)
             self.assertEqual(conversation.stats()["tool_result"], 1)
 
+    def test_untitled_native_and_restored_snapshots_keep_id_out_of_conversion(self):
+        from relay import conversion
+        from relay.adapters.context import encode_context, decode_context
+        with tempfile.TemporaryDirectory() as root:
+            sid = 'PRIVATE_NATIVE_ID'
+            directory = self.write_session(root, sid)
+            (directory / 'summary.json').write_text('{"info":{}}', encoding='utf-8')
+            native = GrokAdapter(home=root, restored_home=Path(root) / 'imports').read(sid)
+            self.assertEqual(native.title, sid)
+            saved = json.loads(encode_context(native))
+            saved['id'] = 'restored'
+            restored = decode_context(json.dumps(saved).encode(), 'grok')
+            for source in (native, restored):
+                self.assertEqual(conversion.choices([source])[0]['title'], '')
+                for target in conversion.TARGETS:
+                    self.assertNotIn(sid, conversion.render([source], target))
+
     def test_counts_fall_back_to_summary_or_stay_unknown(self):
         with tempfile.TemporaryDirectory() as root:
             path = self.write_session(root) / 'summary.json'

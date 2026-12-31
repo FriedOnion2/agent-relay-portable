@@ -95,6 +95,7 @@ def activity(record):
     fingerprint = json.dumps([timestamp, prompt, response], ensure_ascii=False).encode('utf-8')
     sid = 'activity-' + hashlib.sha256(fingerprint).hexdigest()
     return ir.Conversation(source=AGENT, id=sid, title=ir.summarize_line(prompt or response),
+                           meta={'display_title_only': True},
                            created_at=timestamp, updated_at=timestamp, turns=turns)
 
 

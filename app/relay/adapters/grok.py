@@ -349,7 +349,7 @@ def _metadata(path):
         title=grok_display.skill_label(title) or title,
         cwd=_string(info.get('cwd')), model=_string(doc.get('current_model_id') or info.get('current_model_id')),
         created_at=_string(doc.get('created_at')), updated_at=_string(doc.get('updated_at')),
-        meta={'source_format': 'grok-build-' + path.stem, 'notes': [text('msg.grok_read_note')],
+        meta={'display_title_only': title == sid, 'source_format': 'grok-build-' + path.stem, 'notes': [text('msg.grok_read_note')],
               'reported_messages': reported})
 
 
@@ -452,5 +452,5 @@ class GrokAdapter(ContextSource):
         conv.turns = read_log(archive.read_file(path), path.name == UPDATES)
         if not conv.turns:
             conv.meta['history_cleared'] = True
-            conv.title = conv.id
+            conv.use_display_title(conv.id)
         return ir.filter_tool_payloads(conv)

@@ -144,10 +144,11 @@ def gemini_conversation(raw, path, identity, *, allow_empty=False):
             model = _string(message.get('model'))
             conv.turns.append(ir.Turn(role, blocks, ts=_string(message.get('timestamp')), model=model))
             conv.model = model or conv.model
-    conv.title = conv.title or conv.first_user_text() or str(doc['sessionId'])
+    if not conv.title or conv.title == doc['sessionId']:
+        conv.use_display_title(conv.first_user_text() or str(doc['sessionId']))
     if cleared or (not conv.turns and messages and all(m.get('displayContent') in ([], '') for m in messages)):
         conv.meta['history_cleared'] = True
-        conv.title = str(doc['sessionId'])
+        conv.use_display_title(str(doc['sessionId']))
     elif not conv.turns and not allow_empty:
         raise _invalid()
     return conv
@@ -250,7 +251,7 @@ class AntigravityAdapter(ContextSource):
                     conv.updated_at = stamp or conv.updated_at
             if not conv.turns:
                 raise _invalid()
-            conv.title = conv.first_user_text() or path.parents[2].name
+            conv.use_display_title(conv.first_user_text() or path.parents[2].name)
             return conv
         content = raw.decode('utf-8-sig')
         if not content.strip() or '\x00' in content:
@@ -260,6 +261,7 @@ class AntigravityAdapter(ContextSource):
         if path.name in AntigravityAdapter.ARTIFACTS and path.parent.parent.name == 'brain':
             title = f'{title} ({path.parent.name[:12]})'
         return ir.Conversation(source='antigravity', id=identity, path=str(path), title=ir.summarize_line(title),
+                               meta={'display_title_only': True},
                                turns=[ir.Turn(ir.ASSISTANT, [ir.Block.text_block(content)])])
 
 

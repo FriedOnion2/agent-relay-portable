@@ -319,7 +319,7 @@ def gemini_recording(conv):
     from . import sensitive
     if conv.truncated:
         raise ValueError(message_text('msg.the_source_session_is_incomplete_and_cannot_be_migrated'))
-    conv = sensitive.redact_conversation(conv)
+    conv = sensitive.redact_conversation(replace(conv, title=conv.export_title))
     started = conv.created_at or iso()
     messages = []
     for turn in conv.turns:

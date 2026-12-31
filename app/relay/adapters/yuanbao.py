@@ -118,7 +118,8 @@ def conversation(row, path=''):
         if message['content']:
             blocks.append(ir.Block.text_block(message['content']))
         conv.turns.append(ir.Turn(message['role'], blocks, source_type=FORMAT))
-    conv.title = _title(row)
+    if not conv.title:
+        conv.use_display_title(_title(row))
     return conv
 
 

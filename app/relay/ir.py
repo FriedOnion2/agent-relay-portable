@@ -103,6 +103,17 @@ class Conversation:
     # Internal snapshot of multi-file sources. Never emit this in to_dict or exports.
     source_digest: str = field(default="", repr=False, compare=False)
 
+    def use_display_title(self, title: str) -> None:
+        """Keep a useful list label without exporting a prompt, path or ID as metadata."""
+        self.title = title
+        self.meta['display_title_only'] = True
+
+    @property
+    def export_title(self) -> str:
+        if self.meta.get('display_title_only') or self.title == self.id:
+            return ''
+        return self.title if isinstance(self.title, str) else ''
+
     # ---- 统计 ----
     def stats(self) -> Dict[str, int]:
         counts = {"user": 0, "assistant": 0, "system": 0, "tool_call": 0, "tool_result": 0, "thinking": 0}

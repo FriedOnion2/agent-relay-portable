@@ -104,7 +104,10 @@ class WorkBuddyAdapter(BaseAdapter):
         records = [row for row, _ in read_jsonl(path, MAX_SCAN_BYTES, strict=True)]
         rows, title, cleared = codebuddy_history.replay(records)
         conv = self._parse_records(path, rows)
-        conv.title = title or codebuddy_history.fallback_title(conv)
+        if title:
+            conv.title = title
+        else:
+            conv.use_display_title(codebuddy_history.fallback_title(conv))
         if cleared:
             conv.meta['history_cleared'] = True
         return ir.filter_tool_payloads(conv)

@@ -469,7 +469,7 @@ class CodexAdapter(BaseAdapter):
         if not conv.id:
             conv.id = os.path.splitext(os.path.basename(path))[0]
         if not conv.title:
-            conv.title = conv.first_user_text(60)
+            conv.use_display_title(conv.first_user_text(60))
         return ir.filter_tool_payloads(conv)
 
     # ---------------- 写入 ----------------

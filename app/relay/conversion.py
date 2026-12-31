@@ -162,7 +162,7 @@ def _project(conv, target, thinking, redact):
             return ''
         return redact_text(value) if redact or text_only else value
 
-    out = ir.Conversation(source=safe(conv.source), title=safe(conv.title), model=safe(conv.model),
+    out = ir.Conversation(source=safe(conv.source), title=safe(conv.export_title), model=safe(conv.model),
                           created_at=safe(conv.created_at), updated_at=safe(conv.updated_at))
     dropped = Counter()
     encrypted = conv.meta.get('encrypted_reasoning')
@@ -236,7 +236,7 @@ def _prepare(items, target, include_thinking, redact_secrets):
 def choices(items):
     # Even when the entire export would be too large, a valid single
     # conversation can be selected without sending any transcript to the UI.
-    return [{'title': redact_text(c.title or '')[:180], 'source': redact_text(c.source)[:48],
+    return [{'title': redact_text(c.export_title)[:180], 'source': redact_text(c.source)[:48],
              'turns': len(c.turns)} for c in items]
 
 
