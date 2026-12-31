@@ -293,7 +293,8 @@ class CodexAdapter(BaseAdapter):
             elif not path.endswith(".jsonl"):
                 continue
             try:
-                info = self._cached_summary(path, lambda path=path: self._peek(path, lookup))
+                info = self._cached_summary(path, lambda path=path: self._peek(path, lookup),
+                                            content_limit=MAX_SCAN_BYTES)
             except (ValueError, AttributeError, TypeError, OSError, OverflowError, RecursionError) as exc:
                 stem = os.path.basename(path).rsplit(".jsonl", 1)[0]
                 sid = stem[-36:] if len(stem) >= 36 else stem

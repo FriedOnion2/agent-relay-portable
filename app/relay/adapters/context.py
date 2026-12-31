@@ -146,7 +146,8 @@ class ContextSource(ReadOnlyAdapter):
                                    safe_ms(conv.created_at), safe_ms(conv.updated_at) or stamp['updated_ms'],
                                    stamp['size'], len(conv.turns), str(path), native_id=conv.id)
             try:
-                row = self._cached_summary(str(path), summary)
+                path.resolve().relative_to(root.resolve())
+                row = self._cached_summary(str(path), summary, content_limit=archive.MAX_FILE)
                 if not restored and not row.cwd:
                     row.cwd = self.project_for(path)
                 if row.id in seen:

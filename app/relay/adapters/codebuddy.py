@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from ..messages import text as message_text, error_text
+import hashlib
 import json
 import os
 import re
@@ -72,7 +73,7 @@ class CodeBuddyAdapter(WorkBuddyAdapter):
                 if len(parts) >= 4 and parts[-4] == "history":
                     yield f"ide:{root_index}:{relative}", path, "ide"
 
-    def _json(self, path, budget=None):
+    def _json(self, path, budget=None, digest=None):
         file = Path(path)
         if (archive.is_link(file.parent) or not any(
                 Path(root).resolve() in file.resolve().parents for root in self.roots)):
@@ -82,20 +83,25 @@ class CodeBuddyAdapter(WorkBuddyAdapter):
             budget[0] += len(raw)
         if len(raw) > MAX_SCAN_BYTES or (budget and budget[0] > MAX_SCAN_BYTES):
             raise ValueError(message_text('err.codebuddy_session_exceeds_the_32_mib_read_limit'))
+        if digest is not None:
+            digest.update(len(raw).to_bytes(8, 'big'))
+            digest.update(raw)
         return object_value(json.loads(raw.decode("utf-8-sig")))
 
     def discover(self):
         for sid, path, format_name in self._candidates():
             error, conv = "", None
             st = self._stat(path)
+            digest = None
             try:
                 if format_name == "cli":
-                    row = self._cached_summary(path, lambda path=path: self._peek(path), verify_content=True)
+                    row = self._cached_summary(path, lambda path=path: self._peek(path), content_limit=MAX_SCAN_BYTES)
                     if row is not None:
                         row.native_id, row.id = row.id, sid
                         yield row
                     continue
-                conv = self._parse_source(path, format_name)
+                digest = hashlib.sha256()
+                conv = self._parse_source(path, format_name, digest)
             except (ValueError, OSError, TypeError, AttributeError, KeyError, OverflowError, RecursionError) as exc:
                 error = error_text(exc)
             yield SessionInfo(self.name, sid, (conv.title if conv else message_text('ui.codebuddy_session_title')) or message_text('ui.untitled_session'),
@@ -103,7 +109,8 @@ class CodeBuddyAdapter(WorkBuddyAdapter):
                               safe_ms(conv.created_at) if conv else None,
                               safe_ms(conv.updated_at) if conv else st["updated_ms"], st["size"],
                               len(conv.turns) if conv else 0, path, not bool(error), error,
-                              native_id=os.path.splitext(os.path.basename(path))[0] if format_name == "cli" else "")
+                              native_id=os.path.splitext(os.path.basename(path))[0] if format_name == "cli" else "",
+                              dependency_digest=digest.hexdigest() if digest is not None else "")
 
     def read(self, sid):
         for identity, path, format_name in self._candidates():
@@ -111,12 +118,19 @@ class CodeBuddyAdapter(WorkBuddyAdapter):
                 return self._read_selected(identity, path, format_name)
         raise FileNotFoundError(message_text('err.codebuddy_session_not_found_sid', sid=sid))
 
-    def _read_selected(self, identity, path, format_name):
-        conv = self._parse_source(path, format_name)
+    def _read_selected(self, identity, path, format_name, selection=None):
+        digest = hashlib.sha256() if selection and format_name == 'ide' else None
+        if selection:
+            selection.check_current()
+        conv = self._parse_source(path, format_name, digest)
+        if digest is not None and digest.hexdigest() != selection.dependency_digest:
+            raise ValueError(message_text('err.session_changed_during_scan'))
+        if selection:
+            selection.check_current()
         conv.id = identity
         return conv
 
-    def _parse_source(self, path, format_name):
+    def _parse_source(self, path, format_name, digest=None):
         if format_name == "cli":
             if os.path.getsize(path) > MAX_SCAN_BYTES or archive.is_link(path):
                 raise ValueError(message_text('err.codebuddy_session_exceeds_the_32_mib_read_limit'))
@@ -124,7 +138,7 @@ class CodeBuddyAdapter(WorkBuddyAdapter):
             conv.meta["source_format"] = "codebuddy-cli-jsonl"
             return conv
         budget = [0]
-        manifest = self._json(path, budget)
+        manifest = self._json(path, budget, digest)
         refs = manifest.get("messages")
         if not isinstance(refs, list):
             raise ValueError(message_text('err.not_a_codebuddy_ide_session_manifest'))
@@ -133,7 +147,7 @@ class CodeBuddyAdapter(WorkBuddyAdapter):
                                meta={"source_format":"codebuddy-ide-manifest"})
         workspace_index = os.path.join(os.path.dirname(directory), "index.json")
         if os.path.isfile(workspace_index):
-            workspace = self._json(workspace_index, budget)
+            workspace = self._json(workspace_index, budget, digest)
             for item in workspace.get("conversations", []):
                 if item.get("id") == conv.id:
                     conv.title = item.get("name") or ""
@@ -149,7 +163,7 @@ class CodeBuddyAdapter(WorkBuddyAdapter):
             message_path = os.path.join(directory, "messages", msg_id + ".json")
             if not os.path.isfile(message_path):
                 raise ValueError(message_text('err.incomplete_codebuddy_session_a_referenced_message_file_is_missing'))
-            env = self._json(message_path, budget)
+            env = self._json(message_path, budget, digest)
             inner = object_value(env.get("message") or {})
             extra = object_value(env.get("extra") or {})
             role = env.get("role") or inner.get("role")

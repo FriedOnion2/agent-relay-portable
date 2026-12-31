@@ -13,6 +13,7 @@ import hashlib
 import os
 import ntpath
 import posixpath
+import stat
 from dataclasses import dataclass, asdict, replace
 from collections import OrderedDict
 from typing import Any, Dict, Iterable, Optional
@@ -34,14 +35,14 @@ def _norm_cwd(cwd: str) -> str:
     return normalized.lower() if windows else normalized
 
 
-def _file_stamp(path, verify_content=False):
+def _file_stamp(path, content_limit=0):
     st = os.stat(path)
     digest = ''
-    if verify_content:
-        # A synced Tencent journal may change just one branch pointer while
+    if content_limit:
+        # A synced journal may change just one branch pointer while
         # retaining its original size, creation time and modification time.
         from .. import archive
-        if st.st_size <= archive.MAX_FILE and not archive.is_link(path):
+        if st.st_size <= content_limit and stat.S_ISREG(st.st_mode) and not archive.is_link(path):
             hasher = hashlib.sha256()
             with open(path, 'rb') as stream:
                 remaining = st.st_size
@@ -57,7 +58,7 @@ def _file_stamp(path, verify_content=False):
 
 @dataclass
 class SessionInfo:
-    """列表用的轻量会话信息（不读取全文）。"""
+    """列表缓存仅保留会话摘要和用于识别源文件变化的标记。"""
 
     source: str
     id: str
@@ -79,7 +80,10 @@ class SessionInfo:
     file_stamp: tuple = ()
 
     def check_current(self):
-        if self.file_stamp and _file_stamp(self.path, bool(self.file_stamp[-1])) != self.file_stamp:
+        if not self.file_stamp:
+            return
+        limit = max(1, self.file_stamp[0]) if self.file_stamp[-1] else 0
+        if _file_stamp(self.path, limit) != self.file_stamp:
             raise ValueError(message_text('err.session_changed_during_scan'))
 
     def to_dict(self) -> Dict[str, Any]:
@@ -150,9 +154,9 @@ class BaseAdapter:
         """本机的这个 agent 是否有数据目录。"""
         return bool(self.home and os.path.isdir(self.home))
 
-    def _cached_summary(self, path, load, *, verify_content=False):
+    def _cached_summary(self, path, load, *, content_limit=0):
         """Cache small list rows only; changed files and failed reads are retried."""
-        stamp = _file_stamp(path, verify_content)
+        stamp = _file_stamp(path, content_limit)
         cache = getattr(self, "_summary_cache", None)
         if cache is None:
             cache = self._summary_cache = OrderedDict()
@@ -163,8 +167,10 @@ class BaseAdapter:
         row = load()
         if row is not None:
             row.file_stamp = stamp
-            if verify_content:
-                row.dependency_digest = stamp[-1]
+            if stamp[-1]:
+                # Keep the digest of the visible parent prefix for Codex forks.
+                row.dependency_digest = (row.dependency_digest + ':' + stamp[-1]
+                                         if row.dependency_digest else stamp[-1])
         cache.pop(path, None)
         # Shared histories can change or become ambiguous without a leaf edit.
         if row is not None and row.readable and not row.dependencies:

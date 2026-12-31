@@ -14,7 +14,7 @@ from .. import archive, ir
 from ..messages import error_text, text
 from ..paths import iso, safe_ms, validate_session_id
 from . import grok_display
-from .base import SessionInfo
+from .base import SessionInfo, _file_stamp
 from .context import ContextSource, _string
 
 MAX_ITEMS = 100000
@@ -378,11 +378,20 @@ class GrokAdapter(ContextSource):
         from functools import partial
         for row, hidden in self._sessions():
             if hidden:
+                row.dependency_digest = 'hidden'
                 yield row, partial(ir.Conversation, source=self.name, id=row.id, meta={'history_cleared': True})
             else:
                 path = Path(row.path)
                 restored = path.parent == self.restored_home
                 root = self.restored_home if restored else Path(self.home)
+                if row.readable and not restored:
+                    try:
+                        path.resolve().relative_to(root.resolve())
+                        row.file_stamp = _file_stamp(path, archive.MAX_FILE)
+                        row.dependency_digest = row.file_stamp[-1]
+                    except (OSError, ValueError) as exc:
+                        row.readable = False
+                        row.error = error_text(exc)
                 yield row, partial(self._read, path, root, restored)
 
     def _sessions(self):

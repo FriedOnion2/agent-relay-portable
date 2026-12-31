@@ -134,7 +134,7 @@ def session_readers(adapter, stopped=lambda: False, *, indexing=False):
         for row in adapter.discover():
             if stopped():
                 return
-            yield row, partial(adapter._read_selected, row.id, row.path, row.id.split(':', 1)[0])
+            yield row, partial(adapter._read_selected, row.id, row.path, row.id.split(':', 1)[0], row)
         return
     if not isinstance(adapter, (WorkBuddyAdapter, ClaudeAdapter, CodexAdapter, DshAdapter)):
         for row in adapter.discover():

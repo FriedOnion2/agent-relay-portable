@@ -151,7 +151,13 @@ class DshAdapter(BaseAdapter):
 
     def discover(self):
         for path, error in self._candidates():
-            yield self._peek(path, error) if error else self._cached_summary(path, lambda path=path: self._peek(path))
+            if error:
+                yield self._peek(path, error)
+                continue
+            try:
+                yield self._cached_summary(path, lambda path=path: self._peek(path), content_limit=MAX_SCAN_BYTES)
+            except (OSError, ValueError) as exc:
+                yield self._peek(path, error_text(exc))
 
     def _peek(self, path, error=""):
         st = self._stat(path)

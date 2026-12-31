@@ -207,8 +207,8 @@ class ClaudeAdapter(BaseAdapter):
     def discover(self) -> Iterable[SessionInfo]:
         for path in self._iter_files(self.home, "*.jsonl"):
             try:
-                info = self._cached_summary(path, lambda path=path: self._peek(path))
-            except ValueError as exc:
+                info = self._cached_summary(path, lambda path=path: self._peek(path), content_limit=MAX_SCAN_BYTES)
+            except (OSError, ValueError) as exc:
                 st = self._stat(path)
                 info = SessionInfo(self.name, os.path.splitext(os.path.basename(path))[0],
                                    message_text('ui.claude_read_restricted'), "", "", None, st["updated_ms"], st["size"], 0,

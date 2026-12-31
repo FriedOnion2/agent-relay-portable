@@ -541,6 +541,58 @@ class CorpusTests(unittest.TestCase):
         value['conversations'][0]['title']='工作区标题标记';index.write_text(json.dumps(value),encoding='utf-8')
         self.assertEqual(self.store.update(sources=['codebuddy'],packages=False)['indexed'],1)
 
+    def test_equal_size_rewrites_invalidate_index_even_with_unchanged_file_times(self):
+        from test_grok import GrokTests
+        from test_sources import CodeBuddyTests, log, write_log
+
+        def fixture(agent):
+            name = agent.name
+            home = Path(agent.home)
+            if name == 'dsh':
+                return write_log(self.root / name, log()), b'answer'
+            if name == 'codebuddy':
+                folder = CodeBuddyTests().fixture(str(home))
+                return folder / 'messages' / 't.json', b'output'
+            if name == 'grok':
+                return GrokTests().write_session(home) / 'chat_history.jsonl', b'ready'
+            if name == 'gemini':
+                path = home / 'project' / 'chats' / 'session-input.jsonl'
+                rows = [{'sessionId': 's', 'projectHash': 'p'},
+                        {'type': 'user', 'id': 'u', 'content': 'question'},
+                        {'type': 'gemini', 'id': 'a', 'content': 'removedmarker'}]
+                path.parent.mkdir(parents=True)
+                path.write_text('\n'.join(map(json.dumps, rows)), encoding='utf-8')
+                return path, b'removedmarker'
+            agent.write(workflow(result='removedmarker'), session_id=str(uuid.uuid4()))
+            return Path(next(agent.discover()).path), b'removedmarker'
+
+        for name in ('gemini', 'grok', 'codex', 'claude', 'claude_sdk', 'codebuddy', 'dsh'):
+            with self.subTest(source=name):
+                agent = registry.get(name, clean=True)
+                path, token = fixture(agent)
+                path.write_bytes(path.read_bytes().replace(token, b'removedmarker'))
+                before = path.stat()
+                store = corpus.Corpus(self.root / ('index-' + name))
+                # Windows creation time can survive an in-place edit. Simulate the same
+                # metadata on platforms where ctime changes with every rewrite.
+                with patch.object(registry, 'get', return_value=agent), patch.object(corpus, '_stamp', return_value='same'):
+                    self.assertEqual(store.update(sources=[name], packages=False)['indexed'], 1)
+                    self.assertTrue(store.search('removedmarker')['results'])
+                    self.assertEqual(store.update(sources=[name], packages=False)['unchanged'], 1)
+                    row, read = next(registry.session_readers(agent, indexing=True))
+                    self.assertNotIn('dependency_digest', row.to_dict())
+                    self.assertNotIn('file_stamp', row.to_dict())
+                    path.write_bytes(path.read_bytes().replace(b'removedmarker', b'updatedmarker'))
+                    os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
+                    self.assertEqual(path.stat().st_size, before.st_size)
+                    if name == 'codebuddy':
+                        with self.assertRaises(ValueError):
+                            read()
+                    changed = store.update(sources=[name], packages=False)
+                    self.assertEqual(changed['indexed'], 1, changed)
+                    self.assertFalse(store.search('removedmarker')['results'])
+                    self.assertTrue(store.search('updatedmarker')['results'])
+
     def test_dsh_new_unknown_generation_keeps_old_cache_offline(self):
         from test_sources import write_log, log
         home=self.root/'dsh';write_log(home,log())
