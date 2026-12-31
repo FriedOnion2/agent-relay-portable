@@ -9,7 +9,7 @@
 
 - 新增 Grok Build 与 DeepSeek Harness SQLite 两个只读来源。支持检索、迁出、导出和单会话备份，恢复到 AgentRelay 的导入目录。Grok 网页导出的 JSON 可单独转换。
 - 桌面「格式转换」和 CLI `convert-session`、`convert-file` 支持从本机会话、ChatGPT、Claude、Grok、Gemini CLI、OpenCode 及通用消息文件生成 Markdown、TXT、Messages JSON / JSONL、AgentRelay JSON、Gemini CLI 或 OpenCode 2 文件。可选择会话、预览省略项和脱敏。
-- 新增中英文操作指南、示例文件、桌面截图，以及 Grok Build、Gemini CLI core、OpenCode、Claude Agent SDK、CodeBuddy Code 的可选官方程序检查。
+- 新增中英文操作指南、示例文件、桌面截图，以及 Grok Build、Gemini CLI core、OpenCode、Claude Code、Claude Agent SDK、CodeBuddy Code 的可选官方程序检查。
 
 ### Changed
 

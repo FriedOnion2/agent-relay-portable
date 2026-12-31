@@ -30,6 +30,7 @@ These Windows checks used temporary synthetic data without a real account, onlin
 | DeepSeek Harness | `0.4.0-rc.2` | List, import v0 into SQLite v4, append, flush and reopen |
 | Grok Build | `1.0.122` | Compare local reading with `grok export`. Read-only |
 | Claude Agent SDK | `0.3.358` | `listSessions` and `getSessionMessages` on two imported project histories including a non-ASCII path |
+| Claude Code | `2.1.358` | With empty input, `--resume` rejected the missing ID and accepted it after import. With persistence disabled the file stayed unchanged. Signed-in continuation remains untested |
 | CodeBuddy Code | `2.192.0` | `--resume` rejected a missing ID, then accepted the same ID after import. The file stayed unchanged. Signed-in display and continuation remain untested |
 | Gemini CLI core | `0.74.1` | Generated JSON, JSONL patch and rewind |
 | OpenCode | `2.7.0` | Import one session and export it again to compare the text |

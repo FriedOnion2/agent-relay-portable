@@ -30,6 +30,7 @@
 | DeepSeek Harness | `0.4.0-rc.2` | 列出 v0 日志、导入 SQLite v4、追加、落盘、重开 |
 | Grok Build | `1.0.122` | 官方 `grok export` 与本地读取结果对照。未写回 Grok |
 | Claude Agent SDK | `0.3.358` | `listSessions` 和 `getSessionMessages` 可读迁入的两份项目记录，覆盖非 ASCII 路径 |
+| Claude Code | `2.1.358` | 空输入 `--resume` 写入前报告 ID 不存在，写入后识别。禁用持久化后原文件未变，未验证登录续聊 |
 | CodeBuddy Code | `2.192.0` | `--resume` 写入前拒绝同一 ID，写入后识别该 ID，文件未变。未验证登录后的正文显示和续聊 |
 | Gemini CLI core | `0.74.1` | 读取生成的 JSON，核对 JSONL 补丁和回退 |
 | OpenCode | `2.7.0` | `opencode session import` 导入单会话，再导出核对正文 |
