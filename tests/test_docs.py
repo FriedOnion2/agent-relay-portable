@@ -60,6 +60,29 @@ class SiteConfigTests(unittest.TestCase):
 
 
 class CliReferenceTests(unittest.TestCase):
+    def test_conversion_guides_and_sample_follow_the_live_format_catalogue(self):
+        import sys
+        sys.path.insert(0, str(ROOT / 'app'))
+        from relay import conversion
+        for path in ('guide/convert-history.md', 'en/convert-history.md', 'reference/cli.md', 'en/cli.md'):
+            page = (ROOT / 'docs' / path).read_text(encoding='utf-8')
+            self.assertEqual([fmt for fmt in conversion.TARGETS if '`%s`' % fmt not in page], [], path)
+        sample = conversion.load(ROOT / 'docs' / 'samples' / 'conversations.json')
+        self.assertEqual(len(sample), 2)
+        for target in conversion.TARGETS:
+            with self.subTest(target=target):
+                result = conversion.preview(sample, target=target, number=2)
+                self.assertEqual(result['stats']['turns'], 2)
+                self.assertEqual(result['omitted']['thinking'], 1)
+                self.assertEqual(result['redacted'], target in conversion.SESSION_TARGETS)
+                for key in ('tool_call', 'tool_result'):
+                    self.assertEqual(result['stats'][key], int(target not in conversion.SESSION_TARGETS))
+                    self.assertEqual(result['omitted'].get(key, 0), int(target in conversion.SESSION_TARGETS))
+        exchange = conversion.render(sample, 'messages-jsonl', redact_secrets=True)
+        restored = conversion.parse(exchange.encode('utf-8'))
+        self.assertEqual([c.title for c in restored], [c.title for c in sample])
+        self.assertEqual(restored[1].stats()['tool_result'], 1)
+
     def test_every_cli_command_is_documented(self):
         import argparse
         import sys

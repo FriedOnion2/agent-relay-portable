@@ -1,6 +1,6 @@
 site_name: AgentRelay Portable
 site_url: https://friedonion2.github.io/agent-relay-portable/
-site_description: 在不同 AI 编码助手之间迁移、导出、搜索和存储会话的本地工具
+site_description: 离线迁移 AI 会话、转换对话历史、检索工作记录和跨设备备份 Skill
 repo_url: https://github.com/FriedOnion2/agent-relay-portable
 repo_name: FriedOnion2/agent-relay-portable
 edit_uri: edit/main/docs/
@@ -34,6 +34,7 @@ nav:
   - 使用指南:
       - 安装与启动: guide/install.md
       - 迁移一条会话: guide/migrate-a-session.md
+      - 转换对话历史: guide/convert-history.md
       - 网页工作流: guide/web-workflow.md
       - 存储与迁移: guide/storage-and-migration.md
       - 便携存储: guide/portable-storage.md
@@ -53,6 +54,8 @@ nav:
           - CodeBuddy: reference/formats/codebuddy.md
           - Codex: reference/formats/codex.md
           - DSH: reference/formats/dsh.md
+          - DSH SQLite: reference/formats/dsh_sqlite.md
+          - Grok Build: reference/formats/grok.md
           - WorkBuddy: reference/formats/workbuddy.md
           - WorkBuddy AI 国际版: reference/formats/workbuddy_ai.md
           - 元宝: reference/formats/yuanbao.md
@@ -66,6 +69,7 @@ nav:
       - Overview: en/README.md
       - Install and launch: en/install.md
       - "Tutorial: migrate one session": en/migrate-a-session.md
+      - Convert conversation history: en/convert-history.md
       - Configuration: en/configuration.md
       - Troubleshooting: en/troubleshooting.md
       - Command-line reference: en/cli.md

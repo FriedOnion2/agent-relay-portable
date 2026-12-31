@@ -30,7 +30,9 @@ python3 app/cli.py --lang en convert-file conversations.json --number 2 --to mar
 python3 app/cli.py --lang en convert-file history.jsonl --to agentrelay-json -o archive.json
 ```
 
-The reader recognizes the current ChatGPT branch, Claude and Grok web exports, OpenCode, Gemini CLI, AgentRelay and generic message JSON/JSONL. Use `--from` to constrain detection. Targets are `markdown`, `txt`, `messages-json`, `messages-jsonl`, `agentrelay-json` and `gemini-session`. Readable thinking blocks require `--include-thinking`. Gemini CLI sessions always contain only redacted user and assistant text from one conversation. Each file is limited to 32 MiB, 4,096 conversations and 100,000 messages. Conversion does not write to client profiles.
+The reader recognizes the active ChatGPT branch, Claude and Grok web exports, OpenCode, Gemini CLI, AgentRelay and generic message JSON/JSONL. Use `--from` to constrain detection. Targets are `markdown` (default), `txt`, `messages-json`, `messages-jsonl`, `agentrelay-json`, `gemini-session` and `opencode-session`.
+
+Use `--include-thinking` for readable thinking and `--redact-secrets` for redaction. Gemini CLI and OpenCode 2 require one conversation and always keep only redacted user and assistant text. Input and output are each limited to 32 MiB, with at most 4,096 conversations, 100,000 messages and 64 levels of nesting. Conversion leaves client profiles untouched. See the [format guide and working examples](convert-history.md).
 
 ## Batch backup and import
 
@@ -52,11 +54,12 @@ In `list`, `show`, `transfer` and similar commands, a "source" is one of:
 
 | Name | Meaning |
 |---|---|
-| `workbuddy` `dsh` `codebuddy` `claude` `claude_sdk` `codex` `yuanbao` | Sessions of that tool on this machine |
+| `workbuddy` `workbuddy_ai` `dsh` `codebuddy` `claude` `claude_sdk` `codex` | Read and write. Cross-client writes to CodeBuddy use the CLI format |
+| `yuanbao` `gemini` `antigravity` `gemini_apps` `grok` `dsh_sqlite` | Read-only sources. Migrate out to a writable target |
 | `windows_<name>` | The same tool's sessions on a mounted Windows partition (Ubuntu dual boot, read-only) |
 | `ubuntu_<name>` | Sessions in a backed-up Ubuntu user directory that Windows can access (read-only) |
 
-`yuanbao` is only available from export files brought in with `import-yuanbao`. **Migration targets** (`--to`) are limited to `workbuddy`, `dsh`, `claude` and `codex`; CodeBuddy, Claude Agent SDK and Yuanbao can only be read and exported.
+Only the seven names in the first row accept `transfer --to` or the cross-system prefixes. `grok` reads local Grok Build logs. For Grok web exports use `convert-file`. `dsh_sqlite` reads the database. Write DSH sessions with `--to dsh`. Yuanbao reads compatible JSON exports.
 
 Use the full session id from `list` (CodeBuddy and DSH ids may carry a path prefix); an abbreviation that matches several sessions is an error.
 
