@@ -80,7 +80,7 @@ def _dependencies(adapter, row):
         stamp = digest([stamp, row.dependency_digest])
     # A file need not change when a reader learns to discard stale history.
     # Rebuild only the affected clients' old cache entries on the next update.
-    if native.name in ('codex', 'claude', 'claude_sdk', 'gemini', 'codebuddy'):
+    if native.name in ('codex', 'claude', 'claude_sdk', 'gemini', 'codebuddy', 'grok', 'workbuddy', 'workbuddy_ai', 'dsh_sqlite'):
         return 'replay-v2:' + stamp
     return stamp
 

@@ -115,6 +115,14 @@ def redact_conversation(conv: ir.Conversation) -> ir.Conversation:
         blocks = []
         for block in turn.blocks:
             changes = {name: redact_text(getattr(block, name)) for name in _FIELDS.get(block.kind, ())}
+            # Opaque blocks are not safely redactable. Keep their place but
+            # prevent nested resource metadata from appearing in a reading copy.
+            if block.kind in (ir.RAW, ir.IMAGE):
+                blocks.append(ir.Block(block.kind))
+                continue
+            for name in ('arguments', 'output'):
+                if name in changes:
+                    changes[name] = ir.tool_payload(changes[name], [], redact=redact_text)
             blocks.append(replace(block, **changes) if changes else block)
         turns.append(replace(turn, blocks=blocks))
     return replace(conv, turns=turns, title=redact_text(conv.title))

@@ -1286,5 +1286,6 @@
   "ui.convert_hint_opencode_session": "只保留脱敏后的问答正文。在目标项目运行 opencode session import 文件名。",
   "ui.opencode_session_downloaded": "在目标项目运行 opencode session import agentrelay-opencode-session.json。",
   "ui.convert_stats_one": "1 个会话 · {turns} 条消息",
-  "ui.one_session_capability": "1 条会话 · {capability}"
+  "ui.one_session_capability": "1 条会话 · {capability}",
+  "err.dsh_required_event": "此 DSH 会话含有当前版本无法识别的必需事件，已停止读取，以免导出不完整的历史。"
 }

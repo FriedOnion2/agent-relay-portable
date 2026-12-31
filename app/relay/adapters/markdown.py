@@ -85,7 +85,11 @@ def render(conv: ir.Conversation, include_thinking: bool = True,
                 lines.append("")
             elif b.kind == ir.RAW:
                 lines.extend([t("msg.md_raw_block"), ""])
-                lines.extend(_fenced(_clip(json.dumps(b.meta, ensure_ascii=False, indent=2), max_text, lang), "json"))
+                # Unknown blocks may contain resources or inline attachments.
+                # Preserve ordinary structured text after filtering private fields.
+                value = ir.tool_payload(b.meta, [])
+                if value:
+                    lines.extend(_fenced(_clip(json.dumps(value, ensure_ascii=False, indent=2), max_text, lang), "json"))
         lines.append("")
     return "\n".join(lines)
 

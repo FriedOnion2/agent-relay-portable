@@ -54,10 +54,45 @@ class SegmentStoreTests(unittest.TestCase):
             db.execute('INSERT INTO segment_paths VALUES(2,2,?)', (dsh_sqlite.OPEN_END,))
             db.execute('INSERT INTO segment_paths VALUES(2,1,1)')
             db.execute('INSERT INTO sessions VALUES(?,?,2,1)', ('fork', json.dumps(child)))
-            for seq, kind, data in [(1, 'user/message', {'content': 'child-only'}),
-                                    (2, 'session/title', {'title': 'new title'})]:
+            for seq, kind, data in [(1, 'session/end-seed', {'inherited': True}),
+                                    (2, 'user/message', {'content': 'child-only'}),
+                                    (3, 'session/title', {'title': 'new title'})]:
                 db.execute('INSERT INTO events(segment_id,seq,time,type,codec,data) VALUES(2,?,?,?,0,?)',
                            (seq, child['createdAt'] + seq, kind, json.dumps(data)))
+
+    def test_unknown_extensions_require_explicit_permission_to_skip(self):
+        with self.edit() as db:
+            db.execute("INSERT INTO events(segment_id,seq,time,type,codec,data,ignorable) "
+                       "VALUES(1,3,1767225600005,'plugin/private',0,'[1,2,3]',1)")
+        self.assertEqual(self.source.read(SID).first_user_text(), 'health fixture request')
+        with self.edit() as db:
+            db.execute("UPDATE events SET ignorable=NULL,data='{}' WHERE seq=3")
+        with self.assertRaises(ValueError):
+            self.source.read(SID)
+
+    def test_fork_cut_must_identify_last_inherited_marker(self):
+        self.branch()
+        with self.edit() as db:
+            db.execute("UPDATE sessions SET inherited_count=2 WHERE session_id='fork'")
+        with self.assertRaises(ValueError):
+            self.source.read('fork')
+        with self.edit() as db:
+            db.execute("UPDATE events SET type='session/end-seed',data=? WHERE segment_id=1 AND seq=2",
+                       (json.dumps({'inherited': True}),))
+        with self.assertRaises(ValueError):
+            self.source.read(SID)
+
+    def test_reading_package_excludes_inline_files_and_uris(self):
+        body = {'content': [{'type': 'text', 'text': 'Visible text'},
+                            {'type': 'file', 'uri': 'file:///PRIVATE', 'data': 'PRIVATE'}]}
+        with self.edit() as db:
+            db.execute("UPDATE events SET data=? WHERE seq=0", (json.dumps(body),))
+        result = backup.export('markdown', [SOURCE], redact_secrets=True)
+        self.assertTrue(result['ok'], result)
+        with zipfile.ZipFile(result['path']) as archive:
+            data = b''.join(archive.read(name) for name in archive.namelist())
+        self.assertIn(b'Visible text', data)
+        self.assertNotIn(b'PRIVATE', data)
 
     def test_shared_ancestor_never_exposes_later_parent_events(self):
         self.branch()

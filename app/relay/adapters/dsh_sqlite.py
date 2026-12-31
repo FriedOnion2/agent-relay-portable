@@ -28,6 +28,22 @@ MAX_EVENTS = 100000
 MAX_HEADER = 64 * 1024
 MAX_SEGMENTS = 4096
 OPEN_END = 9007199254740991
+# DeepSeek Harness 0.4.0-rc.2, dsh-session known-event-types, v4.
+# An unknown required event can change the meaning of the rest of the log.
+EVENT_TYPES = frozenset("""
+action-cards/decision agent-preset/selected agent/inbox/spliced approval/asked approval/decided
+approval/policy assistant/attempt assistant/message command/done command/run compaction/end
+compaction/prune compaction/start compaction/summary deliverables/presented developer/message
+environment/change feedback/message-delete feedback/message-put feedback/record goal/change hook/invoked
+hook/result image/offload job/registered job/settled llm/retry llm/retry-started model/selection
+permission/preset plan/mode request/context request/header sandbox/mode schedule/change
+session-log-deepseek/delivery-accepted session/end-seed session/title session/title-llm-request step/end
+step/start subagent/catalog subagent/descriptor subagent/model-selection-policy system/message
+team/member team/message/delivered team/message/queued team/mode team/task todo/write
+tool-workflow/agent-end tool-workflow/agent-start tool-workflow/run-end tool-workflow/run-start
+tool/call tool/ptc-dispatch tool/ptc-dispatch-start tool/result turn/end turn/start user/message
+web/deepseek-search-llm-request working-directory/change workspace-root/change workspace/changes
+""".split())
 HEADER = """SELECT session_id, head_segment_id, inherited_count,
     CASE WHEN length(cast(header AS blob)) <= 65536 THEN header END AS header
     FROM sessions"""
@@ -225,6 +241,22 @@ def _events(db, database, row, header):
             event['data'] = json.loads(raw.decode('utf-8'))
             result.append(event)
     if len(result) < row['inherited_count'] or (archived is not None and len(archived) != len(result)):
+        raise _invalid()
+    last_marker = None
+    for event in result:
+        kind = event['type']
+        if kind not in EVENT_TYPES:
+            if event.get('ignorable') is not True:
+                raise ValueError(text('err.dsh_required_event'))
+            # Extensions may carry arbitrary JSON. Keep sequence positions
+            # without interpreting a plugin's data as a core message.
+            event['data'] = {}
+        elif not isinstance(event.get('data'), dict):
+            raise _invalid()
+        elif kind == 'session/end-seed' and event['data'].get('inherited') is True:
+            last_marker = event['seq']
+    expected = row['inherited_count'] if header['isSeeded'] else None
+    if last_marker != expected:
         raise _invalid()
     return result
 

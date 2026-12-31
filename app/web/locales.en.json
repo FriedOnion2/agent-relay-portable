@@ -1286,5 +1286,6 @@
   "ui.convert_hint_opencode_session": "Redacted user and assistant text only. Run opencode session import FILE in your project.",
   "ui.opencode_session_downloaded": "In the destination project, run opencode session import agentrelay-opencode-session.json.",
   "ui.convert_stats_one": "1 conversation · {turns} messages",
-  "ui.one_session_capability": "1 session · {capability}"
+  "ui.one_session_capability": "1 session · {capability}",
+  "err.dsh_required_event": "This DSH session contains an unsupported required event. Reading stopped to avoid exporting incomplete history."
 }

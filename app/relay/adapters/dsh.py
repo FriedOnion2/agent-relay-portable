@@ -49,8 +49,8 @@ def blocks(content):
         elif kind == "tool-result":
             output = content_text(b.get("content")) if "content" in b else json_text(b.get("result"))
             out.append(ir.Block.tool_result(b.get("toolCallId", ""), output, bool(b.get("isError"))))
-        elif kind in ("image", "file"):
-            out.append(ir.Block(ir.IMAGE if kind == "image" else ir.RAW, meta=b))
+        elif kind in ir.MEDIA_KINDS:
+            out.append(ir.Block(ir.IMAGE, media_type=b.get('mimeType') or kind))
         else:
             out.append(ir.Block(ir.RAW, meta=b))
     return out
