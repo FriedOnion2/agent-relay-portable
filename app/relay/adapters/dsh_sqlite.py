@@ -12,6 +12,7 @@ import sqlite3
 import time
 import uuid
 from contextlib import closing, contextmanager
+from functools import lru_cache, partial
 from pathlib import Path
 
 from .. import archive, ir
@@ -47,17 +48,11 @@ web/deepseek-search-llm-request working-directory/change workspace-root/change w
 HEADER = """SELECT session_id, head_segment_id, inherited_count,
     CASE WHEN length(cast(header AS blob)) <= 65536 THEN header END AS header
     FROM sessions"""
-SUMMARY = """SELECT s.*, tail.time AS updated, title.codec, title.type, cold.archive,
-    CASE WHEN length(cast(title.data AS blob)) <= 65536 THEN title.data END AS data
+SUMMARY = """SELECT s.*, tail.time AS updated, cold.archive, cold.bytes, cold.sha256
     FROM (""" + HEADER + """) AS s
     LEFT JOIN cold_segments cold ON cold.segment_id = s.head_segment_id
     LEFT JOIN events tail ON tail.event_no = (
-        SELECT event_no FROM events WHERE segment_id = s.head_segment_id ORDER BY seq DESC LIMIT 1)
-    LEFT JOIN events title ON title.event_no = coalesce((
-        SELECT event_no FROM events WHERE segment_id = s.head_segment_id AND type = 'session/title'
-        ORDER BY seq DESC LIMIT 1), (
-        SELECT event_no FROM events WHERE segment_id = s.head_segment_id AND type = 'user/message'
-        ORDER BY seq LIMIT 1))"""
+        SELECT event_no FROM events WHERE segment_id = s.head_segment_id ORDER BY seq DESC LIMIT 1)"""
 
 
 def _invalid():
@@ -78,22 +73,79 @@ def _check_header(row):
     return data
 
 
-def _summary(row, header):
-    if row['codec'] == 0 and isinstance(row['data'], str):
+def _label(kind, data):
+    from .dsh import blocks
+    if kind == 'session/title':
+        label = data.get('title')
+        if isinstance(label, str) and label.strip():
+            return ir.summarize_line(label, 80)
+    if kind == 'user/message' and (data.get('source') or {}).get('kind', 'user') == 'user':
+        words = [b.text for b in blocks(data.get('content')) if b.kind == ir.TEXT and b.text]
+        return ir.summarize_line("\n".join(words), 60)
+    return ''
+
+
+def _segment_summary(db, segment, base, end):
+    # Two small index walks on (segment_id, type, seq) avoid sorting a
+    # shared ancestor's entire history for each fork. Skip blank candidates.
+    query = """SELECT codec, CASE WHEN length(cast(data AS blob)) <= 65536 THEN data END AS data
+        FROM events WHERE segment_id=? AND type=? AND seq>=? AND seq<? ORDER BY seq """
+    for kind, order in (('session/title', 'DESC'), ('user/message', 'ASC')):
+        for entry in db.execute(query + order + ' LIMIT 16', (segment, kind, base, end)):
+            data = entry['data']
+            if data is None:
+                continue
+            if entry['codec'] == 1:
+                data = _decompress(data, MAX_HEADER)
+            elif entry['codec'] != 0 or not isinstance(data, str):
+                continue
+            value = _label(kind, json.loads(data))
+            if value:
+                return kind, value
+    return '', ''
+
+
+class _Summaries:
+    """Budgets and ancestor cache live only as long as one read snapshot."""
+
+    def __init__(self, db, database):
+        self.db = db
+        self.database = database
+        self.segment = lru_cache(maxsize=1024)(partial(_segment_summary, db))
+        self.remaining = 8 * 1024 * 1024
+        self.files = 256
+
+    def _cold_title(self, row, header):
+        limit = min(self.remaining, 512 * 1024)
+        if not self.files or not 0 < row['bytes'] <= limit:
+            return ''
+        self.files -= 1
+        # Reserve the full allowance on failures, refund unused bytes only
+        # after the pinned archive has been successfully decoded.
+        self.remaining -= limit
+        events, size = _cold(self.database, row, header, row['inherited_count'], limit)
+        self.remaining += limit - max(row['bytes'], size)
+        value = ''
+        for event in events:
+            if not value or event['type'] == 'session/title':
+                value = _label(event['type'], event['data']) or value
+        return value
+
+    def title(self, row, header):
         try:
-            data = json.loads(row['data'])
-            if row['type'] == 'session/title':
-                label = data.get('title')
-            elif (data.get('source') or {}).get('kind', 'user') == 'user':
-                from .dsh import content_text
-                label = content_text(data.get('content'))
-            else:
-                label = None
-            if isinstance(label, str) and label.strip():
-                return ir.summarize_line(label, 80)
-        except (ValueError, AttributeError, TypeError, RecursionError):
-            pass  # Full validation is performed when the user opens the session.
-    return header['id']
+            if row['archive'] is not None:
+                return self._cold_title(row, header) or header['id']
+            head = row['head_segment_id']
+            lineage = _lineage(self.db, head) if header['isSeeded'] else [(head, 0, OPEN_END)]
+            value = ''
+            for segment, base, end in lineage:
+                kind, label = self.segment(segment, base, end)
+                if not value or kind == 'session/title':
+                    value = label
+            return value or header['id']
+        except (ValueError, OSError, AttributeError, TypeError, KeyError, RecursionError):
+            # Full event validation and larger reads happen only on open.
+            return header['id']
 
 
 def _decompress(value, limit):
@@ -131,13 +183,16 @@ def _cold_path(database, name):
     return directory / (name + '.jsonl.zst')
 
 
-def _cold(database, locator, header, inherited):
+def _cold(database, locator, header, inherited, limit=archive.MAX_FILE):
     # The SQLite reference pins a complete, self-contained snapshot. Do not
     # search for similarly named archives or warm the original database.
-    raw = archive.read_file(_cold_path(database, locator['archive']))
+    path = _cold_path(database, locator['archive'])
+    if archive.is_link(path) or path.stat().st_size != locator['bytes'] or locator['bytes'] > limit:
+        raise _invalid()
+    raw = archive.read_file(path)
     if len(raw) != locator['bytes'] or hashlib.sha256(raw).hexdigest() != locator['sha256']:
         raise _invalid()
-    body = _decompress(raw, archive.MAX_FILE)
+    body = _decompress(raw, limit)
     if not body.endswith(b'\n') or body.count(b'\n') > MAX_EVENTS + 1:
         raise _invalid()
     first, _, rest = body.partition(b'\n')
@@ -145,7 +200,7 @@ def _cold(database, locator, header, inherited):
     if (not isinstance(meta, dict) or meta.pop('inheritedEventCount', 0) != inherited
             or dict({'delegationDepth': 0}, **meta) != dict({'delegationDepth': 0}, **header)):
         raise _invalid()
-    return [json.loads(line.decode('utf-8')) for line in rest.split(b'\n')[:-1]]
+    return [json.loads(line.decode('utf-8')) for line in rest.split(b'\n')[:-1]], len(body)
 
 
 def _lineage(db, head):
@@ -212,7 +267,7 @@ def _events(db, database, row, header):
     head = row['head_segment_id']
     lineage = _lineage(db, head)
     locator = db.execute('SELECT archive,bytes,sha256 FROM cold_segments WHERE segment_id=?', (head,)).fetchone()
-    archived = _cold(database, locator, header, row['inherited_count']) if locator else None
+    archived = _cold(database, locator, header, row['inherited_count'])[0] if locator else None
     remaining = archive.MAX_FILE
     result = []
     for segment, base, end in lineage:
@@ -329,6 +384,7 @@ class DshSqliteAdapter(ContextSource):
             try:
                 with self._snapshot() as db:
                     rows = []
+                    summaries = _Summaries(db, self.database)
                     for row in db.execute(SUMMARY):
                         sid = row['session_id']
                         try:
@@ -340,7 +396,8 @@ class DshSqliteAdapter(ContextSource):
                             if type(updated) is not int or not 0 <= updated < 253402214400000:
                                 raise _invalid()
                             paths = (_cold_path(self.database, row['archive']),) if row['archive'] is not None else ()
-                            rows.append(SessionInfo(self.name, sid, _summary(row, header), header.get('cwd', ''), '',
+                            title = summaries.title(row, header)
+                            rows.append(SessionInfo(self.name, sid, title, header.get('cwd', ''), '',
                                 header['createdAt'], updated, 0, None, str(self.database),
                                 native_id=sid, dependencies=paths))
                         except (KeyError, TypeError, ValueError, AttributeError, RecursionError, OverflowError):

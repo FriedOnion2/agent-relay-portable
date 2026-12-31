@@ -114,6 +114,35 @@ class SegmentStoreTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             skill_store.skill_roots(SOURCE)
 
+    def test_fork_summary_uses_only_ancestor_content_before_the_cut(self):
+        self.branch()
+        with self.edit() as db:
+            db.execute("DELETE FROM events WHERE segment_id=2 AND type='session/title'")
+            db.execute("UPDATE events SET type='session/title',data=? WHERE segment_id=1 AND seq=2",
+                       (json.dumps({'title': 'later, private'}),))
+        child = next(r for r in self.source.discover() if r.id == 'fork')
+        self.assertEqual(child.title, 'health fixture request')
+        self.assertEqual(child.title, self.source.read(child.id).title)
+
+    def test_discovery_skips_empty_or_internal_prompts_and_empty_titles(self):
+        with self.edit() as db:
+            db.execute("UPDATE events SET type='user/message' WHERE seq=1")
+            db.execute("UPDATE events SET data=? WHERE seq=1", (json.dumps({'content': 'visible'}),))
+        for data in ({'content': '   '}, {'content': [{'type': 'image'}]},
+                     {'source': {'kind': 'agent'}, 'content': 'private'}):
+            with self.edit() as db:
+                db.execute('UPDATE events SET data=? WHERE seq=0', (json.dumps(data),))
+            self.assertEqual(next(self.source.discover()).title, 'visible')
+            self.assertEqual(self.source.read(SID).title, 'visible')
+        self.branch()
+        with self.edit() as db:
+            db.execute("DELETE FROM events WHERE segment_id=2 AND type='session/title'")
+            for seq, label in [(0, 'T' * 74), (1, '')]:
+                db.execute("UPDATE events SET type='session/title',data=? WHERE segment_id=1 AND seq=?",
+                           (json.dumps({'title': label}), seq))
+        self.assertEqual({row.title for row in self.source.discover()}, {'T' * 74})
+        self.assertEqual(self.source.read('fork').title, 'T' * 74)
+
     def test_package_is_one_normalized_session_and_restores_outside_client(self):
         self.branch()
         before = self.path.read_bytes()
@@ -231,6 +260,7 @@ class SegmentStoreTests(unittest.TestCase):
         with self.edit() as db:
             db.execute('UPDATE events SET codec=1, data=? WHERE seq=0', (good,))
         self.assertEqual(self.source.read(SID).turns[0].text(), 'compressed')
+        self.assertEqual(next(self.source.discover()).title, 'compressed')
         for bad in (good[:-1], good + good, b'garbage'):
             with self.assertRaises(ValueError):
                 dsh_sqlite._decompress(bad, 10000)
@@ -256,8 +286,22 @@ class SegmentStoreTests(unittest.TestCase):
         return path
 
     @unittest.skipUnless(zstd, 'optional zstandard')
+    def test_small_cold_summaries_consume_actual_bytes_and_remain_bounded(self):
+        self.cold()
+        with self.source._snapshot() as db:
+            row = db.execute(dsh_sqlite.SUMMARY).fetchone()
+            header = dsh_sqlite._check_header(row)
+            summaries = dsh_sqlite._Summaries(db, self.path)
+            for _ in range(25):
+                self.assertEqual(summaries.title(row, header), 'health fixture request')
+            self.assertGreater(summaries.remaining, 7 * 1024 * 1024)
+            summaries.remaining = 32
+            self.assertEqual(summaries.title(row, header), SID)
+
+    @unittest.skipUnless(zstd, 'optional zstandard')
     def test_cold_snapshot_only_accepts_exact_pinned_identity_and_metadata(self):
         path = self.cold()
+        self.assertEqual(next(self.source.discover()).title, 'health fixture request')
         self.assertEqual(self.source.read(SID).turns[0].text(), 'health fixture request')
         for sql in ["UPDATE cold_segments SET archive='../other'", "UPDATE cold_segments SET sha256='bad'",
                     "UPDATE cold_segments SET bytes=bytes+1", "UPDATE events SET time=time+1",
