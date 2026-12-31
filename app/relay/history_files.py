@@ -231,6 +231,32 @@ def _chatgpt(data):
     return messages(dict(data, messages=rows, id=data.get('conversation_id') or data.get('id')), 'chatgpt-export')
 
 
+def _grok_responses(data, info):
+    """A flat export has file order. A linked export must identify one active chain."""
+    entries = _list(data['responses'])
+    leaf = info.get('leaf_response_id') or data.get('leaf_response_id')
+    owner = info.get('id') or info.get('conversation_id')
+    linked = bool(leaf)
+    for entry in entries:
+        row = entry.get('response', entry)
+        chat = row.get('conversation_id')
+        if chat:
+            if owner and chat != owner:
+                raise invalid()
+            owner = chat
+        linked |= bool(row.get('parent_response_id'))
+    if not linked:
+        return entries
+    mapping = {}
+    for entry in entries:
+        row = entry.get('response', entry)
+        key = _string(row.get('_id') or row.get('id'))
+        if not key or key in mapping:
+            raise ValueError(text('err.convert_branch'))
+        mapping[key] = {'message': entry, 'parent': row.get('parent_response_id') or None}
+    return _branch({'mapping': mapping, 'current_node': leaf or None})
+
+
 def _opencode(data):
     rows = []
     entries = _list(data['messages'])
@@ -329,11 +355,12 @@ def decode(data, kind):
     if kind == 'grok':
         info = data.get('conversation', data)
         rows = []
-        for entry in _list(data['responses']):
+        for entry in _grok_responses(data, info):
             row = entry.get('response', entry)
             if ir.hidden(row) or ir.hidden(entry):
                 continue
-            rows.append({'role': row['sender'], 'content': row['message'], 'timestamp': row.get('create_time'),
+            sender = _string(row['sender']).strip().casefold()
+            rows.append({'role': sender, 'content': row['message'], 'timestamp': row.get('create_time'),
                          'is_thinking': ir.is_thought(row) or ir.is_thought(entry),
                          'model': row.get('model'), 'attachments': row.get('file_attachments') or row.get('attachments')})
         return messages(dict(info, messages=rows), 'grok-export')

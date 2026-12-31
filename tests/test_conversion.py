@@ -89,6 +89,27 @@ class ConversionTests(unittest.TestCase):
             self.assertEqual(conv.turns[-1].blocks[-1].output, 'tested')
         self.assertNotIn('invisible', conversion.render(rows, 'agentrelay-json'))
 
+    def test_grok_active_branch_ignores_sibling_and_rejects_inconsistent_exports(self):
+        def item(key, parent, body, sender='assistant', chat='chat'):
+            return {'response': {'_id': key, 'parent_response_id': parent, 'message': body,
+                                 'sender': sender, 'conversation_id': chat}}
+        def load(*entries, leaf=None):
+            return conversion.parse(encode({'conversation': {'id': 'chat', 'leaf_response_id': leaf},
+                                             'responses': entries}), 'grok')
+        q = item('q', None, 'Question', 'HUMAN')
+        a = item('a', 'q', 'Answer', 'ASSISTANT')
+        sibling = item('b', 'q', 'PRIVATE')
+        c = item('c', 'a', 'Follow-up', 'human')
+        for rows in (load(c, a, q), load(q, a, c, sibling, leaf='c'), load(c, sibling, q, a, leaf='c')):
+            self.assertEqual([turn.text() for turn in rows[0].turns], ['Question', 'Answer', 'Follow-up'])
+            for target in conversion.TARGETS:
+                self.assertNotIn('PRIVATE', conversion.render(rows, target))
+        for entries, leaf in [([q, a, sibling], None), ([a, c], 'c'), ([q, a], 'missing'),
+                              ([q, q, a], 'a'), ([q, item('c', 'c', 'loop')], 'c'),
+                              ([q, item('x', 'q', 'wrong', chat='other')], 'x')]:
+            with self.assertRaises(ValueError):
+                load(*entries, leaf=leaf)
+
     def test_jsonl_tools_redaction_and_no_overwrite(self):
         rows = [{'role': 'user', 'content': 'token: Abcdefghijklmnop'}, {'role': 'assistant', 'content': None,
                  'tool_calls': [{'id': 'call', 'function': {'name': 'read', 'arguments': '{"value":1}'}}]},
