@@ -38,11 +38,21 @@ class GrokTests(unittest.TestCase):
             rows = list(adapter.discover())
             self.assertEqual(len(rows), 1)
             self.assertEqual(rows[0].title, "Grok fixture")
+            self.assertEqual(rows[0].turns, 4)
             conversation = adapter.read(rows[0].id)
             self.assertEqual(conversation.source, "grok")
             self.assertIn("Inspect the release plan", conversation.first_user_text())
             self.assertEqual(conversation.stats()["tool_call"], 1)
             self.assertEqual(conversation.stats()["tool_result"], 1)
+
+    def test_counts_fall_back_to_summary_or_stay_unknown(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = self.write_session(root) / 'summary.json'
+            adapter = GrokAdapter(home=root)
+            for counts, expected in [({'num_messages': 3}, 3), ({'num_chat_messages': 0, 'num_messages': 3}, 3),
+                                     ({'num_chat_messages': True}, None), ({}, None)]:
+                path.write_text(json.dumps(dict(counts, info={})), encoding='utf-8')
+                self.assertEqual(next(adapter.discover()).turns, expected)
 
     def test_updates_fallback_filters_rewound_branch(self):
         with tempfile.TemporaryDirectory() as root:

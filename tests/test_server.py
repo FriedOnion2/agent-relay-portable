@@ -16,6 +16,43 @@ from relay.adapters.claude_sdk import ClaudeSdkAdapter
 
 
 class HttpTests(unittest.TestCase):
+    def test_history_upload_is_stateless_and_download_requires_matching_preview(self):
+        source = b'{"messages":[{"role":"user","content":"token: Abcdefghijklmnop","thinking":"private"}]}'
+        headers = {'Content-Type': 'application/json'}
+        endpoint = '/api/convert-file?target=messages-json&redact=1'
+        status, result = self.request('POST', endpoint, source, headers)
+        self.assertEqual(status, 200, result)
+        self.assertNotIn(b'private', result)
+        self.assertNotIn(b'Abcdefghijklmnop', result)
+        data = json.loads(result)
+        self.assertEqual(data['omitted'], {'thinking': 1})
+        headers['X-Relay-Preview'] = data['token']
+        status, output = self.request('POST', endpoint, source, headers)
+        self.assertEqual(status, 200, output)
+        self.assertIn('REDACTED', json.loads(output)['messages'][0]['content'])
+        self.assertNotIn(b'private', output)
+        for url, raw in ((endpoint + '&thinking=1', source), (endpoint, source + b' '), (endpoint + '&number=-1', source)):
+            status, error = self.request('POST', url, raw, headers)
+            self.assertEqual(status, 400, error)
+            self.assertNotIn(b'private', error)
+        self.assertEqual(self.request('POST', endpoint, source, {'Content-Type': 'text/plain'})[0], 415)
+        self.assertEqual(self.request('POST', endpoint, source, dict(headers, Origin='https://example.org'))[0], 403)
+        self.assertEqual(self.request('POST', endpoint, b'', dict(headers, **{'Content-Length': '50000000'}))[0], 413)
+
+    def test_convert_selected_history_rechecks_source(self):
+        from relay import ir
+        conv = ir.Conversation(source='grok', title='Atlas', turns=[ir.Turn(ir.USER, [ir.Block.text_block('hello')])])
+        headers = {'Content-Type': 'application/json'}
+        url = '/api/convert-session?target=txt&lang=en'
+        body = b'{"source":"grok","id":"fixture"}'
+        with patch.object(server.registry, 'read_conversation', return_value=conv):
+            status, result = self.request('POST', url, body, headers)
+            self.assertEqual(status, 200, result)
+            headers['X-Relay-Preview'] = json.loads(result)['token']
+            self.assertIn(b'hello', self.request('POST', url, body, headers)[1])
+            conv.turns[0].blocks[0].text = 'changed'
+            self.assertEqual(self.request('POST', url, body, headers)[0], 400)
+
     @classmethod
     def setUpClass(cls):
         cls.srv = server.RelayServer(("127.0.0.1", 0), server.Handler)

@@ -1,0 +1,295 @@
+"""Import selected fields from exported chat files. Never resolve attachment paths."""
+from __future__ import annotations
+
+import json
+from typing import List
+
+from . import ir
+from .adapters.context import _string
+from .messages import text
+from .paths import iso, safe_ms
+
+
+def invalid():
+    return ValueError(text('err.convert_format'))
+
+
+def _stamp(value):
+    if isinstance(value, dict):
+        value = value.get('$date')
+        if isinstance(value, dict):
+            value = int(value['$numberLong'])
+    ms = safe_ms(value)
+    return iso(ms) if ms is not None else None
+
+
+def _json(value):
+    return value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, allow_nan=False)
+
+
+def _list(value):
+    if not isinstance(value, list):
+        raise invalid()
+    return value
+
+
+def _result(value):
+    # Preserve text but never serialize the enclosing file / rich media objects.
+    if isinstance(value, list):
+        return '\n'.join(p if isinstance(p, str) else _string(p.get('text')) for p in value
+                         if isinstance(p, str) or (isinstance(p, dict) and p.get('type', 'text') in ('text', 'output_text')))
+    if isinstance(value, dict):
+        return _string(value.get('text') or value.get('message'))
+    return _string(value)
+
+
+def _blocks(content):
+    if content is None:
+        return
+    for part in content if isinstance(content, list) else [content]:
+        if isinstance(part, str):
+            if part:
+                yield ir.Block.text_block(part)
+            continue
+        if not isinstance(part, dict):
+            raise invalid()
+        kind = part.get('type') or part.get('content_type') or 'text'
+        if kind in ('thinking', 'reasoning', 'thought', 'reasoning_text') or part.get('thought'):
+            value = _string(part.get('thinking') or part.get('text'))
+            if value:
+                yield ir.Block.thinking_block(value)
+        elif kind in ('text', 'input_text', 'output_text'):
+            value = part.get('text', part.get('content'))
+            if not isinstance(value, str):
+                raise invalid()
+            if value:
+                yield ir.Block.text_block(value)
+        elif kind in ('tool_use', 'function', 'tool_call', 'tool'):
+            fn = part.get('function') or part
+            state = part.get('state') or {}
+            cid = _string(part.get('callID') or part.get('call_id') or part.get('id'))
+            name = _string(fn.get('name') or fn.get('tool'))
+            if not name:
+                raise invalid()
+            args = fn.get('arguments', fn.get('input', state.get('input', {})))
+            omitted = []
+            yield ir.Block.tool_call(cid, name, _json(ir.tool_payload(args, omitted)))
+            if state.get('status') in ('completed', 'error'):
+                result = state.get('content') or state.get('output') or state.get('error')
+                yield ir.Block.tool_result(cid, _result(ir.tool_payload(result, omitted)), state.get('status') == 'error')
+            yield from omitted
+        elif kind in ('tool_result', 'function_call_output'):
+            cid = _string(part.get('tool_use_id') or part.get('tool_call_id') or part.get('call_id'))
+            omitted = []
+            result = ir.tool_payload(part.get('content', part.get('output')), omitted)
+            yield ir.Block.tool_result(cid, _result(result), bool(part.get('is_error')))
+            yield from omitted
+        elif kind in ('image', 'image_url', 'image_asset_pointer', 'input_image', 'file', 'document', 'attachment'):
+            yield ir.Block(ir.IMAGE)
+        else:
+            # Count unrecognized content in previews, never expose its payload.
+            yield ir.Block(ir.RAW)
+
+
+def _turn(row):
+    role = row.get('role', row.get('sender'))
+    role = {'human': ir.USER, 'grok': ir.ASSISTANT, 'model': ir.ASSISTANT}.get(role, role)
+    if role not in (ir.USER, ir.ASSISTANT, ir.SYSTEM, 'tool'):
+        raise invalid()
+    content = row.get('content')
+    if not content and isinstance(row.get('text'), str):
+        content = row['text']
+    blocks = []
+    if role == 'tool':
+        role = ir.ASSISTANT
+        result = _result(ir.tool_payload(content, blocks))
+        blocks.append(ir.Block.tool_result(_string(row.get('tool_call_id')), result, bool(row.get('is_error'))))
+    else:
+        thought = _string(row.get('thinking') or row.get('reasoning_content'))
+        if thought:
+            blocks.append(ir.Block.thinking_block(thought))
+        blocks.extend(_blocks(content))
+        for call in _list(row.get('tool_calls') or []):
+            if not isinstance(call, dict):
+                raise invalid()
+            blocks.extend(_blocks(dict(call, type='function')))
+    for field in ('attachments', 'files'):
+        for _ in _list(row.get(field) or []):
+            blocks.append(ir.Block(ir.IMAGE))
+    model = row.get('model')
+    if isinstance(model, dict):
+        model = model.get('modelID') or model.get('id')
+    ts = _stamp(row.get('timestamp') or row.get('created_at') or row.get('create_time'))
+    return ir.Turn(role, blocks, ts=ts, model=_string(model))
+
+
+def messages(data, source='messages-json'):
+    rows = _list(data['messages'])
+    conv = ir.Conversation(source=source, id=_string(data.get('id') or data.get('uuid')),
+                           title=_string(data.get('title') or data.get('name')), model=_string(data.get('model')),
+                           created_at=_stamp(data.get('created_at') or data.get('create_time')),
+                           updated_at=_stamp(data.get('updated_at') or data.get('update_time') or data.get('modify_time')))
+    for row in rows:
+        turn = _turn(row)
+        if turn.blocks:
+            conv.turns.append(turn)
+    return conv
+
+
+def _branch(data):
+    mapping = data['mapping']
+    if not isinstance(mapping, dict):
+        raise invalid()
+    node_id = data.get('current_node')
+    if not mapping and node_id is None:
+        return iter(())
+    if node_id is None:
+        # A missing cursor is recoverable only for a single unambiguous chain.
+        parents = {n.get('parent') for n in mapping.values()}
+        leaves = set(mapping) - parents
+        if len(leaves) != 1:
+            raise ValueError(text('err.convert_branch'))
+        node_id = leaves.pop()
+    visited, chain = set(), []
+    while node_id is not None:
+        if not isinstance(node_id, str) or node_id not in mapping or node_id in visited:
+            raise ValueError(text('err.convert_branch'))
+        visited.add(node_id)
+        node = mapping[node_id]
+        chain.append(node.get('message'))
+        node_id = node.get('parent')
+    if data.get('current_node') is None and len(visited) != len(mapping):
+        raise ValueError(text('err.convert_branch'))
+    return reversed(chain)
+
+
+def _chatgpt(data):
+    rows = []
+    for msg in _branch(data):
+        if msg is None:
+            continue
+        role = msg['author']['role']
+        meta = msg.get('metadata') or {}
+        if (role not in (ir.USER, ir.ASSISTANT) or meta.get('is_visually_hidden_from_conversation')
+                or msg.get('recipient', 'all') != 'all'):
+            continue
+        content = msg['content']
+        kind = content.get('content_type', 'text')
+        if kind in ('text', 'multimodal_text', 'code'):
+            parts = content.get('parts', content.get('text', ''))
+            if msg.get('channel') == 'analysis' or meta.get('channel') == 'analysis':
+                parts = [{'type': 'thinking', 'text': b.text} for b in _blocks(parts) if b.kind == ir.TEXT]
+        elif kind in ('thoughts', 'reasoning_recap'):
+            parts = [{'type': 'thinking', 'text': content.get('content', '')}]
+            for thought in content.get('thoughts') or []:
+                parts.append({'type': 'thinking', 'text': '\n'.join(filter(None, (
+                    _string(thought.get('summary')), _string(thought.get('content')))))})
+        else:
+            parts = [{'type': 'omitted'}]
+        rows.append({'role': role, 'content': parts, 'timestamp': msg.get('create_time'),
+                     'model': meta.get('model_slug'), 'attachments': meta.get('attachments')})
+    return messages(dict(data, messages=rows, id=data.get('conversation_id') or data.get('id')), 'chatgpt-export')
+
+
+def _opencode(data):
+    rows = []
+    for entry in _list(data['messages']):
+        info = entry.get('info', entry)
+        role = info.get('role') or info.get('type')
+        if role == 'shell':
+            # OpenCode 2 represents user-run shell commands as standalone
+            # events. Preserve the relationship without executing anything.
+            cid = _string(info.get('shellID') or info.get('id'))
+            command = _string(info.get('command'))
+            if not cid or not command:
+                raise invalid()
+            parts = [{'type': 'tool_call', 'id': cid, 'name': 'shell', 'arguments': {'command': command}}]
+            output = info.get('output')
+            if output is not None or info.get('status') in ('exited', 'timeout', 'killed'):
+                result = output.get('output') if isinstance(output, dict) else output
+                failed = info.get('status') in ('timeout', 'killed') or bool(info.get('exit'))
+                parts.append({'type': 'tool_result', 'tool_call_id': cid, 'content': _string(result), 'is_error': failed})
+                if isinstance(output, dict) and output.get('truncated'):
+                    parts.append({'type': 'omitted'})
+            rows.append({'role': ir.USER, 'content': parts, 'timestamp': (info.get('time') or {}).get('created')})
+            continue
+        if role not in (ir.USER, ir.ASSISTANT):
+            continue  # agent switches, compactions, snapshots and system metadata
+        content = entry.get('parts', entry.get('content', entry.get('text')))
+        if isinstance(content, list):
+            content = [p for p in content if not isinstance(p, dict) or not (p.get('synthetic') or p.get('ignored'))]
+        if role == ir.USER and entry.get('files'):
+            content = (content if isinstance(content, list) else [content or '']) + [
+                {'type': 'file'} for _ in _list(entry['files'])]
+        rows.append({'role': role, 'content': content, 'timestamp': (info.get('time') or {}).get('created'),
+                     'model': info.get('model') or info.get('modelID')})
+    info = data['info']
+    times = info.get('time') or {}
+    return messages(dict(info, messages=rows, created_at=times.get('created'), updated_at=times.get('updated')), 'opencode')
+
+
+def _relay(data):
+    # Only read fields meaningful to each type. In particular, do not pass
+    # arbitrary **kwargs, opaque metadata or an image body into a Block.
+    conv = ir.Conversation(source=_string(data.get('source')) or 'agentrelay', id=_string(data.get('id')),
+                           title=_string(data.get('title')), model=_string(data.get('model')),
+                           created_at=_stamp(data.get('created_at')), updated_at=_stamp(data.get('updated_at')))
+    for row in _list(data['turns']):
+        if row['role'] not in (ir.USER, ir.ASSISTANT, ir.SYSTEM):
+            raise invalid()
+        blocks: List[ir.Block] = []
+        for b in _list(row['blocks']):
+            kind = b['kind']
+            fields = {ir.TEXT: ('text',), ir.THINKING: ('text',), ir.TOOL_CALL: ('call_id', 'name', 'arguments'),
+                      ir.TOOL_RESULT: ('call_id', 'output', 'is_error'), ir.IMAGE: (), ir.RAW: ()}
+            if kind not in fields or any(type(b[k]) is not (bool if k == 'is_error' else str)
+                                         for k in fields[kind] if k in b):
+                raise invalid()
+            blocks.append(ir.Block(kind, **{k: b[k] for k in fields[kind] if k in b}))
+        if blocks:
+            conv.turns.append(ir.Turn(row['role'], blocks, ts=_stamp(row.get('ts')), model=_string(row.get('model'))))
+    return conv
+
+
+def identify(data):
+    if not isinstance(data, dict) or data.get('truncated'):
+        raise invalid()
+    if 'mapping' in data:
+        return 'chatgpt', 'mapping'
+    if 'chat_messages' in data:
+        return 'claude', 'chat_messages'
+    if 'responses' in data:
+        return 'grok', 'responses'
+    if 'turns' in data:
+        return 'agentrelay', 'turns'
+    if 'messages' in data:
+        if 'info' in data:
+            return 'opencode', 'messages'
+        if 'sessionId' in data and 'projectHash' in data:
+            return 'gemini', 'messages'
+        return 'messages', 'messages'
+    raise invalid()
+
+
+def decode(data, kind):
+    if kind == 'chatgpt':
+        return _chatgpt(data)
+    if kind == 'claude':
+        return messages(dict(data, messages=data['chat_messages']), 'claude-export')
+    if kind == 'grok':
+        info = data.get('conversation', data)
+        rows = []
+        for entry in _list(data['responses']):
+            row = entry.get('response', entry)
+            rows.append({'role': row['sender'], 'content': row['message'], 'timestamp': row.get('create_time'),
+                         'model': row.get('model'), 'attachments': row.get('file_attachments') or row.get('attachments')})
+        return messages(dict(info, messages=rows), 'grok-export')
+    if kind == 'opencode':
+        return _opencode(data)
+    if kind == 'gemini':
+        from .adapters.google import gemini_conversation
+        return gemini_conversation(_json(data).encode('utf-8'), 'session.json', _string(data.get('sessionId')),
+                                   allow_empty=True)
+    if kind == 'agentrelay':
+        return _relay(data)
+    return messages(data)

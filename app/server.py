@@ -237,6 +237,52 @@ class Handler(BaseHTTPRequestHandler):
                 traceback.print_exc()
             return self._error(e, 500)
 
+    def _convert_history(self, url, selected=None):
+        """Keep file bytes in this request. A download re-reads its original input."""
+        import hashlib
+        from relay import archive, conversion, preview
+        try:
+            query = parse_qs(url.query, keep_blank_values=True)
+            if (set(query) - {'target', 'number', 'redact', 'thinking', 'lang'}
+                    or any(len(values) != 1 for values in query.values())):
+                raise ValueError(message_text('err.convert_format'))
+            flags = {k: v[0] for k, v in query.items()}
+            if any(flags.get(key, '0') not in ('0', '1') for key in ('redact', 'thinking')):
+                raise ValueError(message_text('err.convert_format'))
+            number = flags.get('number')
+            if number is not None and (not number.isdecimal() or len(number) > 4):
+                raise ValueError(message_text('err.convert_selection'))
+            options = (flags.get('target', 'markdown'), flags.get('thinking') == '1', flags.get('redact') == '1')
+            if selected is None:
+                size = int(self.headers.get('Content-Length') or 0)
+                if size > archive.MAX_FILE:
+                    return self._error(message_text('err.convert_limit'), 413)
+                if size <= 0:
+                    raise ValueError(message_text('err.convert_format'))
+                raw = self.rfile.read(size)
+                if len(raw) != size:
+                    raise ValueError(message_text('err.convert_format'))
+                identity = hashlib.sha256(raw).hexdigest()
+                items = conversion.parse(raw)
+            else:
+                if not selected.get('source') or not selected.get('id'):
+                    raise ValueError(message_text('err.missing_source_session_id'))
+                conv = registry.read_conversation(selected['source'], selected['id'])
+                identity = preview.fingerprint([selected['source'], selected['id'], conv.to_dict()])
+                items = [conv]
+            token = preview.fingerprint([url.path, identity, options, number])
+            chosen = int(number) if number else None
+            confirmation = self.headers.get('X-Relay-Preview')
+            if confirmation is None:
+                report = conversion.preview(items, *options, number=chosen, lang=normalize_lang(flags.get('lang')))
+                return self._json(dict(report, token=token))
+            if confirmation != token:
+                raise ValueError(message_text('err.convert_changed'))
+            content = conversion.render(conversion.select(items, chosen), *options, lang=normalize_lang(flags.get('lang')))
+            return self._send(200, content.encode('utf-8'), 'text/plain; charset=utf-8')
+        except (KeyError, OSError, ValueError, TypeError, RecursionError) as exc:
+            return self._error(error_text(exc))
+
     def do_POST(self):
         if not self._local_request():
             return
@@ -251,6 +297,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._error(error_text(exc))
         if self.headers.get_content_type() != "application/json":
             return self._error(message_text('msg.the_request_must_use_application_json'), 415)
+        if u.path == '/api/convert-file':
+            return self._convert_history(u)
         if u.path == '/api/import-gemini-apps':
             try:
                 from relay import gemini_apps
@@ -277,6 +325,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._error(message_text('err.failed_to_parse_request_body_e', e=e))
 
         try:
+            if u.path == '/api/convert-session':
+                return self._convert_history(u, body)
             if u.path == '/api/import-gemini-desktop':
                 from relay import gemini_desktop
                 return self._json(gemini_desktop.import_open(body.get('id')))

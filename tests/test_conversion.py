@@ -1,0 +1,283 @@
+"""Only synthetic exports. Reading a file must never touch a client profile."""
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'app'))
+from relay import conversion, ir
+
+
+def encode(value):
+    return json.dumps(value, ensure_ascii=False).encode('utf-8')
+
+
+def chat_node(parent, role, value, **extra):
+    return {'parent': parent, 'message': {'author': {'role': role}, 'content': {'parts': [value]}, **extra}}
+
+
+class ConversionTests(unittest.TestCase):
+    def test_cli_preview_selection_and_language(self):
+        import cli
+        import io
+        from contextlib import redirect_stdout, redirect_stderr
+        with tempfile.TemporaryDirectory() as root, patch.object(cli, 'LANG', 'en'):
+            src = Path(root) / 'chat.json'
+            out = Path(root) / 'read.md'
+            src.write_bytes(encode([{'title': name, 'messages': [{'role': 'user', 'content': name + ' body'}]}
+                                    for name in ('first', 'second')]))
+            cmd = ['--lang', 'en', 'convert-file', str(src), '-o', str(out)]
+            with redirect_stdout(io.StringIO()) as log:
+                self.assertEqual(cli.main(cmd + ['--preview']), 0)
+                self.assertEqual(json.loads(log.getvalue())['count'], 2)
+                self.assertFalse(out.exists())
+                self.assertEqual(cli.main(cmd + ['--number', '2']), 0)
+            content = out.read_text(encoding='utf-8')
+            self.assertNotIn('first body', content)
+            self.assertIn('second body', content)
+            self.assertIn('User', content)
+            with redirect_stderr(io.StringIO()) as error:
+                self.assertEqual(cli.main(cmd), 1)
+                self.assertIn('already exists', error.getvalue())
+
+    def test_chatgpt_follows_only_the_live_branch_and_drops_hidden_context(self):
+        source = {'title': 'Atlas', 'conversation_id': 'c1', 'current_node': 'done', 'mapping': {
+            'gone': chat_node('start', 'assistant', 'deleted'),
+            'done': chat_node('next', 'assistant', 'final', create_time=1),
+            'start': chat_node('root', 'user', 'hello', create_time=2),
+            'next': chat_node('start', 'assistant', 'hidden', metadata={'is_visually_hidden_from_conversation': True}),
+            'root': {'message': None, 'parent': None}}}
+        conv = conversion.parse(encode([source]))[0]
+        self.assertEqual(conv.title, 'Atlas')
+        self.assertEqual([t.text() for t in conv.turns], ['hello', 'final'])
+        self.assertTrue(conv.turns[1].ts.startswith('1970-01-01'))
+        for parent in ('unknown', 'done'):
+            source['mapping']['start']['parent'] = parent
+            with self.assertRaises(ValueError):
+                conversion.parse(encode(source))
+        source.pop('current_node')
+        with self.assertRaises(ValueError):
+            conversion.parse(encode(source))
+
+    def test_claude_grok_web_and_opencode_both_generations(self):
+        inputs = [{'name': 'Claude', 'uuid': 'test-1', 'chat_messages': [
+            {'sender': 'human', 'text': 'Hello'}, {'sender': 'assistant', 'text': 'duplicate',
+             'content': [{'type': 'thinking', 'thinking': 'private'}, {'type': 'text', 'text': 'yes'}]}]},
+            {'conversation': {'title': 'X', 'id': 'test-2'}, 'responses': [
+                {'response': {'sender': 'human', 'message': 'Question',
+                              'create_time': {'$date': {'$numberLong': '1737381600000'}}}},
+                {'response': {'sender': 'assistant', 'message': 'Answer'}}]},
+            {'info': {'title': 'OpenCode', 'id': '1'}, 'messages': [
+                {'info': {'role': 'user'}, 'parts': [{'type': 'text', 'text': 'legacy'}]},
+                {'info': {'role': 'assistant'}, 'parts': [{'type': 'tool', 'tool': 'check', 'callID': 'old',
+                    'state': {'input': {'q': 2}, 'status': 'completed', 'output': 'tested'}}]}]},
+            {'info': {'title': 'Modern', 'id': '2'}, 'messages': [
+                {'type': 'user', 'text': 'modern'}, {'type': 'assistant', 'content': [
+                    {'type': 'reasoning', 'text': 'private'}, {'type': 'text', 'text': 'visible'},
+                    {'type': 'tool', 'name': 'check', 'id': 'new', 'state': {'input': {}, 'status': 'completed',
+                     'content': [{'type': 'text', 'text': 'tested'}], 'metadata': {'secret': 'invisible'}}}]}]}]
+        rows = conversion.parse(encode({'conversations': inputs}))
+        self.assertEqual([c.source for c in rows], ['claude-export', 'grok-export', 'opencode', 'opencode'])
+        self.assertEqual(rows[1].turns[0].ts, '2025-01-20T14:00:00.000Z')
+        self.assertEqual(rows[0].stats()['thinking'], 1)
+        self.assertNotIn('duplicate', rows[0].turns[1].text())
+        for conv in rows[2:]:
+            self.assertEqual(conv.stats()['tool_call'], 1)
+            self.assertEqual(conv.stats()['tool_result'], 1)
+            self.assertEqual(conv.turns[-1].blocks[-1].output, 'tested')
+        self.assertNotIn('invisible', conversion.render(rows, 'agentrelay-json'))
+
+    def test_jsonl_tools_redaction_and_no_overwrite(self):
+        rows = [{'role': 'user', 'content': 'token: Abcdefghijklmnop'}, {'role': 'assistant', 'content': None,
+                 'tool_calls': [{'id': 'call', 'function': {'name': 'read', 'arguments': '{"value":1}'}}]},
+                {'role': 'tool', 'tool_call_id': 'call', 'content': 'ok'}]
+        with tempfile.TemporaryDirectory() as root:
+            src = Path(root) / 'messages.jsonl'
+            output = Path(root) / 'nested' / 'out.json'
+            data = b'\xef\xbb\xbf' + b'\n'.join(map(encode, rows))
+            src.write_bytes(data)
+            parsed = conversion.load(str(src))
+            self.assertEqual(parsed[0].stats()['tool_result'], 1)
+            self.assertIn('Abcdefghijklmnop', parsed[0].turns[0].text())
+            conversion.dump(parsed, str(output), 'messages-json', redact_secrets=True)
+            content = output.read_bytes()
+            self.assertNotIn(b'Abcdefghijklmnop', content)
+            self.assertEqual(conversion.parse(content)[0].stats(), parsed[0].stats())
+            for path in (src, output):
+                with self.assertRaises(FileExistsError):
+                    conversion.dump(parsed, str(path))
+            self.assertEqual(output.read_bytes(), content)
+            self.assertEqual(src.read_bytes(), data)
+
+    def test_all_outputs_filter_private_fields_before_serialization(self):
+        conv = ir.Conversation(source='fixture', id='id', title='title', cwd='/PRIVATE/cwd', path='PRIVATE',
+            meta={'notes': ['PRIVATE']}, turns=[
+                ir.Turn(ir.USER, [ir.Block.text_block('show me'), ir.Block(ir.IMAGE, media_type='PRIVATE'),
+                                  ir.Block(ir.RAW, meta={'x': 'PRIVATE'})]),
+                ir.Turn(ir.ASSISTANT, [ir.Block(ir.TEXT, text='visible', output='PRIVATE',
+                        meta={'x': 'PRIVATE'}), ir.Block.thinking_block('internal-only'),
+                        ir.Block.tool_call('c', 'inspect', '{"token":"Abcdefghijklmnop"}'),
+                        ir.Block.tool_result('c', 'complete')], meta={'x': 'PRIVATE'})])
+        for target in conversion.TARGETS:
+            with self.subTest(target=target):
+                output = conversion.render([conv], target, redact_secrets=True)
+                for omitted in ('PRIVATE', 'internal-only', 'Abcdefghijklmnop'):
+                    self.assertNotIn(omitted, output)
+                self.assertIn('visible', output)
+                if target != 'gemini-session':
+                    self.assertIn('internal-only', conversion.render([conv], target, include_thinking=True))
+        restored = conversion.parse(conversion.render([conv], 'agentrelay-json', True).encode())[0]
+        self.assertEqual(restored.stats(), conv.stats())
+        self.assertEqual(restored.turns[1].blocks[2].name, 'inspect')
+        self.assertEqual(conv.turns[1].blocks[0].output, 'PRIVATE')
+
+    def test_jsonl_single_multiple_and_gemini_rewind(self):
+        src = [{'sessionId': '123', 'projectHash': 'abc'},
+               {'type': 'user', 'id': 'a', 'content': 'keep'},
+               {'type': 'gemini', 'id': 'b', 'content': 'forgotten'}, {'$rewindTo': 'b'},
+               {'type': 'gemini', 'id': 'c', 'content': 'after'}]
+        rows = conversion.parse(b'\n'.join(map(encode, src)))
+        for n in (1, 2):
+            output = conversion.render(rows * n, 'messages-jsonl')
+            self.assertNotIn('forgotten', output)
+            self.assertEqual(len(conversion.parse(output.encode())), n)
+        with self.assertRaises(ValueError):
+            conversion.render(rows * 2, 'gemini-session')
+        gemini = conversion.render(rows, 'gemini-session')
+        self.assertEqual([turn.text() for turn in conversion.parse(gemini.encode())[0].turns], ['keep', 'after'])
+
+    def test_invalid_mixed_oversized_and_nested_inputs_fail_closed(self):
+        row = {'role': 'user', 'content': 'yes'}
+        for raw in (b'{}', b'[]', b'"hello"', b'\xff', b'{"a":NaN}', b'[' * 88 + b']' * 88,
+                    encode([row, 1]), encode({'messages': [row, {'role': 'user', 'content': 2}]}),
+                    encode({'turns': [{'role': 'user', 'blocks': [{'kind': 'text', 'text': {}}]}]}),
+                    encode({'messages': [row], 'truncated': True})):
+            with self.subTest(raw=raw), self.assertRaises(ValueError):
+                conversion.parse(raw)
+        for key in ('MAX_MESSAGES', 'MAX_CONVERSATIONS'):
+            with patch.object(conversion, key, 1), self.assertRaises(ValueError):
+                conversion.parse(encode([{'messages': [row]}, {'messages': [row]}]))
+        with self.assertRaises(ValueError):
+            conversion.parse(encode([row]), 'chatgpt')
+        with self.assertRaises(ValueError):
+            conversion.render([], 'markdown')
+
+    def test_hidden_text_is_not_promoted_to_a_title_or_tool_output(self):
+        gemini = {'sessionId': 'session', 'projectHash': 'project', 'messages': [
+            {'type': 'user', 'content': [{'text': 'secret-thought', 'thought': True}, {'text': 'Hello'}]},
+            {'type': 'gemini', 'content': 'ready', 'toolCalls': [{'id': 'a', 'name': 'read_file',
+             'result': [{'inlineData': {'mimeType': 'image/png', 'data': 'private-bytes'}},
+                        {'text': 'visible', 'thoughtSignature': 'private-bytes'},
+                        {'functionResponse': {'response': {'fileData': {'fileUri': 'private-bytes'}}}}]}]}]}
+        rows = conversion.parse(encode(gemini))
+        report = conversion.preview(rows)
+        self.assertEqual(report['items'][0]['title'], 'Hello')
+        self.assertGreaterEqual(report['omitted']['image'], 2)
+        for target in conversion.TARGETS:
+            output = conversion.render(rows, target)
+            self.assertNotIn('secret-thought', output)
+            self.assertNotIn('private-bytes', output)
+
+    def test_mixed_empty_and_thinking_only_sessions_do_not_block_selection(self):
+        data = [{'messages': []}, {'messages': [{'role': 'user', 'content': 'kept'}]},
+                {'messages': [{'role': 'assistant', 'thinking': 'private'}]}]
+        rows = conversion.parse(encode(data))
+        report = conversion.preview(rows)
+        self.assertEqual((report['count'], report['skipped'], len(report['items'])), (1, 2, 3))
+        self.assertEqual(conversion.preview(rows, number=2)['count'], 1)
+        self.assertEqual(conversion.preview(rows, include_thinking=True)['count'], 2)
+        self.assertIn('kept', conversion.render(rows, 'messages-json'))
+        with self.assertRaises(ValueError):
+            conversion.render(conversion.select(rows, 1), 'markdown')
+
+    def test_gemini_jsonl_sessions_are_not_merged_and_embedded_messages_are_counted(self):
+        meta = {'sessionId': 'a', 'projectHash': 'project'}
+        msg = {'type': 'user', 'id': 'same', 'content': 'first'}
+        first = dict(meta, messages=[msg])
+        second = dict(meta, sessionId='b', messages=[dict(msg, content='second')])
+        data = conversion.parse(encode(first) + b'\n' + encode(second))
+        self.assertEqual([c.first_user_text() for c in data], ['first', 'second'])
+        with self.assertRaises(ValueError):
+            conversion.parse(b'\n'.join(map(encode, [meta, msg, dict(meta, sessionId='b'), msg])))
+        with patch.object(conversion, 'MAX_MESSAGES', 2), self.assertRaises(ValueError):
+            conversion.parse(encode({'$set': dict(first, messages=[msg] * 4)}) + b'\n' + encode({'$set': meta}))
+
+    def test_analysis_channels_and_structured_thoughts_require_explicit_opt_in(self):
+        source = {'current_node': 'c', 'mapping': {
+            'a': chat_node(None, 'user', 'visible'),
+            'b': chat_node('a', 'assistant', 'secret-analysis', channel='analysis'),
+            'c': {'parent': 'b', 'message': {'author': {'role': 'assistant'},
+                  'content': {'content_type': 'thoughts', 'thoughts': [{'summary': 'summary', 'content': 'secret-thought'}]}}}}}
+        rows = conversion.parse(encode(source))
+        self.assertNotIn('secret', conversion.render(rows))
+        extended = conversion.render(rows, include_thinking=True)
+        self.assertIn('secret-analysis', extended)
+        self.assertIn('secret-thought', extended)
+
+    def test_legacy_opencode_uses_call_identity_and_visible_tool_parts(self):
+        rows = conversion.parse(encode({'info': {}, 'messages': [{'info': {'role': 'assistant'}, 'parts': [
+            {'type': 'tool', 'id': 'part', 'callID': 'call', 'tool': 'check', 'state': {'status': 'completed',
+             'content': [{'type': 'output_text', 'text': 'success'}, {'type': 'image', 'bytes': 'hidden'}]}}]}]}))
+        self.assertEqual(rows[0].turns[0].blocks[0].call_id, 'call')
+        self.assertIn('success', conversion.render(rows))
+        self.assertNotIn('hidden', conversion.render(rows))
+
+
+    def test_web_attachments_and_embedded_media_in_native_tool_json_are_excluded(self):
+        record = {'chat_messages': [{'sender': 'human', 'text': 'read this',
+                  'attachments': [{'data': 'never-export'}], 'files': [{'name': 'never-export'}]},
+                  {'sender': 'assistant', 'content': [{'type': 'tool_result', 'tool_use_id': 'a', 'content': [
+                      {'type': 'image', 'data': 'never-export'}, {'type': 'text', 'text': 'done'}]}]}]}
+        rows = conversion.parse(encode(record))
+        rows[0].turns[-1].blocks.append(ir.Block.tool_result('b', json.dumps([
+            {'type': 'text', 'text': 'other'}, {'type': 'image', 'source': {'data': 'never-export'}},
+            {'type': 'thinking', 'thinking': 'internal-only'}])))
+        self.assertEqual(conversion.preview(rows)['omitted'], {'image': 4, 'thinking': 1})
+        for target in conversion.TARGETS:
+            output = conversion.render(rows, target)
+            self.assertNotIn('never-export', output)
+            self.assertNotIn('internal-only', output)
+        self.assertIn('internal-only', conversion.render(rows, include_thinking=True))
+
+    def test_empty_chatgpt_and_gemini_documents_keep_the_original_number(self):
+        rows = conversion.parse(encode([{'mapping': {}, 'current_node': None},
+            {'sessionId': 'a', 'projectHash': 'b', 'messages': []},
+            {'messages': [{'role': 'user', 'content': 'only this one'}]}]))
+        report = conversion.preview(rows)
+        self.assertEqual(report['included'], [3])
+        self.assertEqual(report['skipped'], 2)
+        self.assertEqual(conversion.preview(rows, number=3)['included'], [3])
+        with self.assertRaises(ValueError):
+            conversion.parse(encode([{'mapping': {}, 'current_node': 'missing'}, {'messages': []}]))
+
+    def test_opencode_shell_output_uses_longer_markdown_fences_and_preserves_errors(self):
+        body = 'readme\n````sh\nbuild\n````'
+        rows = conversion.parse(encode({'info': {}, 'messages': [
+            {'type': 'shell', 'shellID': 'shell-a', 'command': 'read README.md', 'status': 'exited',
+             'exit': 1, 'output': {'output': body, 'truncated': True, 'size': 200, 'cursor': 100}},
+            {'type': 'user', 'text': 'next question'}]}))
+        blocks = rows[0].turns[0].blocks
+        self.assertEqual([b.call_id for b in blocks[:2]], ['shell-a', 'shell-a'])
+        self.assertTrue(blocks[1].is_error)
+        self.assertIn('`````\n' + body + '\n`````\n', conversion.render(rows))
+        self.assertEqual(conversion.preview(rows)['omitted'], {'raw': 1})
+
+    def test_preview_and_download_use_the_same_output_size_limit(self):
+        raw = encode([{'role': 'user', 'content': 'body'}])
+        with patch.object(conversion.archive, 'MAX_FILE', len(raw) + 1):
+            rows = conversion.parse(raw)
+            for method in (conversion.preview, conversion.render):
+                with self.assertRaises(ValueError):
+                    method(rows, 'agentrelay-json')
+
+    def test_dump_projects_each_conversation_once(self):
+        rows = conversion.parse(encode([{'messages': []}, {'messages': [{'role': 'user', 'content': 'ok'}]}]))
+        with tempfile.TemporaryDirectory() as root, patch.object(conversion, '_project', wraps=conversion._project) as project:
+            self.assertEqual(conversion.dump(rows, Path(root) / 'converted.md'), 1)
+            self.assertEqual(project.call_count, len(rows))
+
+
+if __name__ == '__main__':
+    unittest.main()

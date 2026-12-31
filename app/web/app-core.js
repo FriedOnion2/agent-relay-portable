@@ -45,6 +45,7 @@ function applyLang(){
   updateActions();
   renderHome();renderSourceStartup();renderWorkflow();renderOperationResult();renderClientImportResults();renderSelectedPackage();
   renderBackupReport();
+  renderConversion();
   if(corpusState.indexStatus)renderIndexSummary(corpusState.indexStatus);
   if(corpusState.resultCount!=null)renderSearchSummary(corpusState.resultCount);
   corpusResultButtons().forEach(translateCorpusResultButton);
@@ -164,6 +165,7 @@ function updateActions(){
   $('#btnImport').disabled = !native || !state.current || state.current.truncated ||
     !$('#cwd').value.trim() || (mode==='export-windows' && !$('#projectPath').value.trim()) || state.transferring;
   $('#btnMd').disabled = !state.current;
+  $('#btnConvertSession').disabled = !state.current || !!state.current.truncated;
   for(const id of ['#btnCopyHandoff','#btnClaudeHandoff','#btnGeminiHandoff','#btnChatHandoff','#btnGeminiSession']) $(id).disabled = !state.current;
   $('#btnStore').disabled = !state.current || state.current.truncated || state.transferring ||
     !!state.sources.find(s=>s.name===state.source)?.community;

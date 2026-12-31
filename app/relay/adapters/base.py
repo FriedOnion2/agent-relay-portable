@@ -45,7 +45,7 @@ class SessionInfo:
     created_ms: Optional[int]
     updated_ms: Optional[int]
     size: int
-    turns: int
+    turns: Optional[int]  # Native summaries may omit a count.
     path: str
     readable: bool = True
     error: str = ""

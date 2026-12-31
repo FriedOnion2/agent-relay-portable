@@ -19,6 +19,11 @@ class ScanTextTests(unittest.TestCase):
         for kind, token in [('openai-key', OPENAI), ('github-token', GITHUB), ('aws-access-key', AWS), ('jwt', JWT)]:
             self.assertEqual(self.kinds('use ' + token + ' now'), [kind], kind)
 
+    def test_dense_overlapping_assignments_preserve_vendor_priority_and_order(self):
+        sample = 'token=' + OPENAI + '\npassword=Zx81QwErTy99\nBearer ' + JWT + '\n'
+        self.assertEqual(self.kinds(sample * 1500), ['openai-key', 'secret-assignment', 'jwt'] * 1500)
+        self.assertNotIn(OPENAI, sensitive.redact_text(sample * 20))
+
     def test_private_key_block_and_url_credentials(self):
         pem = '-----BEGIN RSA PRIVATE KEY-----\nMIIEabc\n-----END RSA PRIVATE KEY-----'
         self.assertEqual(self.kinds('x\n' + pem + '\ny'), ['private-key'])

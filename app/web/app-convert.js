@@ -1,0 +1,154 @@
+// A file stays in this tab. The local service keeps no upload cache.
+const conversionState={file:null,session:null,report:null,error:null,version:0,busy:false};
+const conversionExtensions={markdown:'md',txt:'txt','messages-json':'json','messages-jsonl':'jsonl',
+  'agentrelay-json':'json','gemini-session':'json'};
+
+function conversionRequest(){
+  const c=conversionState;
+  const target=$('#convertTarget').value||'markdown';
+  const gemini=target==='gemini-session';
+  const flags=new URLSearchParams({target,lang,redact:gemini||$('#convertRedact').checked?'1':'0',
+    thinking:!gemini&&$('#convertThinking').checked?'1':'0'});
+  const number=$('#convertNumber').value;
+  if(number)flags.set('number',number);
+  return {url:(c.session?'/api/convert-session?':'/api/convert-file?')+flags,
+    options:{method:'POST',headers:{'Content-Type':'application/json'},
+      body:c.session?JSON.stringify(c.session):c.file},target};
+}
+
+function conversionRange(items){
+  const sel=$('#convertNumber');
+  const before=sel.value;
+  sel.innerHTML='';
+  const add=(value,label)=>{
+    const option=document.createElement('option');
+    option.value=value;option.textContent=label;sel.appendChild(option);
+  };
+  if($('#convertTarget').value!=='gemini-session')add('',tr('ui.convert_all',{n:items.length}));
+  items.forEach((row,i)=>add(String(i+1),(i+1)+'. '+(row.title||tr('ui.convert_untitled'))+' · '+row.source));
+  sel.value=before;
+  $('#convertRange').hidden=items.length<2;
+}
+
+function renderConversion(){
+  const c=conversionState;
+  const target=$('#convertTarget').value||'markdown';
+  const panel=$('#convertReport'),report=c.report;
+  panel.innerHTML='';
+  $('#convertHint').textContent=tr(`ui.convert_hint_${target.replace('-','_')}`);
+  const name=c.session?tr('ui.convert_active',{name:AGENTS[c.session.source]||c.session.source}):c.file?.name;
+  $('#convertName').textContent=name||'';
+  $('#convertClear').disabled=$('#convertRefresh').disabled=!c.file&&!c.session;
+  $('#convertDownload').disabled=!report||c.busy;
+  for(const id of ['#convertThinking','#convertRedact'])$(id).disabled=target==='gemini-session';
+  if(!report){
+    panel.className=c.error?'conversion-error':'conversion-empty';
+    panel.textContent=c.error?tm(c.error,'error'):tr(c.busy?'ui.convert_checking':'ui.convert_wait');
+    return;
+  }
+  panel.className='conversion-ready';
+  const line=(tag,value)=>{
+    const child=document.createElement(tag);
+    child.textContent=value;panel.appendChild(child);
+  };
+  const stats=report.stats;
+  const included=report.included.map(number=>report.items[number-1]);
+  const item=included[0];
+  line('strong',tr('ui.convert_stats',{n:report.count,turns:stats.turns}));
+  line('p',report.count===1?[item.source,item.title].filter(Boolean).join(' · '):
+    [...new Set(included.map(r=>r.source))].join(' · '));
+  if(report.skipped)line('p',tr('ui.convert_skipped',{n:report.skipped}));
+  line('b',tr('ui.convert_kept'));
+  line('p',tr('ui.convert_tools',{calls:stats.tool_call,results:stats.tool_result,thinking:stats.thinking}));
+  line('b',tr('ui.convert_dropped'));
+  line('p',Object.entries(report.omitted).map(([k,n])=>tr(`ui.convert_${k}`)+' × '+n).join(' · ')||tr('ui.convert_none'));
+  conversionRange(report.items);
+}
+
+async function inspectConversion(){
+  const c=conversionState,version=++c.version;
+  c.report=null;c.error=null;c.busy=!!(c.file||c.session);
+  renderConversion();
+  if(!c.busy)return;
+  try{
+    if(c.file?.size>32*1024*1024)throw Object.assign(new Error(),{error_message:{code:'err.convert_limit',params:{}}});
+    const {url,options}=conversionRequest();
+    const result=await api(url,options);
+    if(version!==c.version)return;
+    c.report=result;
+  }catch(error){
+    if(version!==c.version)return;
+    c.error={error:error.message,error_message:error.error_message};
+  }finally{
+    if(version===c.version){c.busy=false;renderConversion();}
+  }
+}
+
+function setConversionInput(file=null,session=null){
+  const c=conversionState;
+  c.file=file;c.session=session;
+  if(!file)$('#convertFile').value='';
+  conversionRange([]);
+  $('#convertNumber').value='';
+  $('#convertThinking').checked=false;
+  $('#convertRedact').checked=true;
+  // Detect the whole file before offering Gemini's single-session format.
+  if(!session&&$('#convertTarget').value==='gemini-session')$('#convertTarget').value='markdown';
+  return inspectConversion();
+}
+
+async function exportConversion(){
+  const c=conversionState;
+  if(!c.report||c.busy)return;
+  const version=c.version;
+  const {url,options,target}=conversionRequest();
+  options.headers['X-Relay-Preview']=c.report.token;
+  c.busy=true;$('#convertDownload').disabled=true;
+  try{
+    const response=await fetch(url,options);
+    if(!response.ok){
+      const error=await response.json();
+      throw Object.assign(new Error(tm(error,'error')),{error_message:error.error_message});
+    }
+    const content=await response.text();
+    if(version!==c.version)return;
+    const ext=conversionExtensions[target];
+    download('agentrelay-'+target+'.'+ext,content,'text/plain;charset=utf-8');
+    toast(tr(target==='gemini-session'?'ui.gemini_session_downloaded':'ui.convert_done'));
+  }catch(error){
+    if(version!==c.version)return;
+    c.report=null;c.error={error:error.message,error_message:error.error_message};
+  }finally{
+    if(version===c.version){c.busy=false;renderConversion();}
+  }
+}
+
+function bindConversion(){
+  $('#btnConvert').onclick=$('#homeConvert').onclick=()=>{
+    showPage('convert');renderConversion();
+  };
+  $('#btnConvertSession').onclick=()=>{
+    const s=state.current;
+    if(!s||s.truncated)return;
+    showPage('convert');
+    return setConversionInput(null,{source:s.source,id:s.id});
+  };
+  $('#convertFile').onchange=()=>{
+    const file=$('#convertFile').files?.[0];
+    if(file)return setConversionInput(file);
+  };
+  $('#convertTarget').onchange=()=>{
+    const gemini=$('#convertTarget').value==='gemini-session';
+    if(gemini){
+      $('#convertRedact').checked=true;$('#convertThinking').checked=false;
+      if(!$('#convertNumber').value&&!$('#convertRange').hidden){
+        $('#convertNumber').value=String(conversionState.report?.included[0]||1);
+      }
+    }
+    return inspectConversion();
+  };
+  for(const id of ['#convertNumber','#convertThinking','#convertRedact'])$(id).onchange=inspectConversion;
+  $('#convertDownload').onclick=exportConversion;
+  $('#convertRefresh').onclick=inspectConversion;
+  $('#convertClear').onclick=()=>setConversionInput();
+}

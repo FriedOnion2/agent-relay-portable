@@ -120,7 +120,8 @@ class Conversation:
     def first_user_text(self, limit: int = 80) -> str:
         for t in self.turns:
             if t.role == USER:
-                s = t.text()
+                # Titles are visible even with the thinking index disabled.
+                s = "\n".join(b.text for b in t.blocks if b.kind == TEXT and b.text).strip()
                 if s:
                     return summarize_line(s, limit)
         return ""
@@ -153,6 +154,32 @@ class Conversation:
 
 
 # ---------- 通用工具 ----------
+
+def tool_payload(value, omitted):
+    """Drop media bodies and provider-only fields before serializing structured tools."""
+    if isinstance(value, list):
+        return [tool_payload(item, omitted) for item in value]
+    if not isinstance(value, dict):
+        return value
+    if value.get('type') in ('image', 'image_url', 'image_asset_pointer', 'file', 'document', 'attachment',
+                             'input_image', 'output_image', 'input_file', 'blob', 'audio', 'input_audio'):
+        omitted.append(Block(IMAGE))
+        return {}
+    if value.get('thought') is True or value.get('type') in ('reasoning', 'thinking', 'thought', 'reasoning_text'):
+        thought = value.get('text') or value.get('thinking')
+        omitted.append(Block.thinking_block(thought if isinstance(thought, str) else ''))
+        return {}
+    result = {}
+    for key, part in value.items():
+        if key in ('inlineData', 'fileData', 'inline_data', 'file_data', 'attachments', 'image_url'):
+            count = len(part) if key == 'attachments' and isinstance(part, list) else 1
+            omitted.extend(Block(IMAGE) for _ in range(count))
+        elif key in ('thinking', 'reasoning_content') and isinstance(part, str):
+            omitted.append(Block.thinking_block(part))
+        elif key not in ('thoughtSignature', 'thought_signature', 'encrypted_content', 'signature'):
+            result[key] = tool_payload(part, omitted)
+    return result
+
 
 def _trim(s: str, n: int) -> str:
     s = s or ""

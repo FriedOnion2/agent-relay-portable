@@ -219,7 +219,7 @@ class ClaudeAdapter(BaseAdapter):
                         args = json.dumps(args or {}, ensure_ascii=False)
                     blocks.append(ir.Block.tool_call(cid, b.get("name") or "unknown", args))
                 elif bt == "tool_result":
-                    out = _stringify_tool_result(b.get("content"))
+                    out = _stringify_tool_result(ir.tool_payload(b.get("content"), blocks))
                     if self.clean:
                         out = strip_scaffolding(out)
                     blk = ir.Block.tool_result(b.get("tool_use_id") or "", out,

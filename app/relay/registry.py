@@ -230,9 +230,12 @@ def export_claude_handoff(source, sid, lang='zh'):
 
 def export_gemini_session(source, sid):
     """Make a text-only recording for Gemini CLI's official --session-file importer."""
+    return gemini_recording(read_conversation(source, sid))
+
+
+def gemini_recording(conv):
     from .paths import iso, uuid7
     from . import sensitive
-    conv = read_conversation(source, sid)
     if conv.truncated:
         raise ValueError(message_text('msg.the_source_session_is_incomplete_and_cannot_be_migrated'))
     conv = sensitive.redact_conversation(conv)

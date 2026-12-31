@@ -89,13 +89,12 @@ def _parts(content):
         value = _string(content.get('text'))
         if value:
             yield ir.Block.thinking_block(value) if content.get('thought') else ir.Block.text_block(value)
-        elif isinstance(content.get('inlineData'), dict):
-            mime = _string(content['inlineData'].get('mimeType'))
-            if mime.startswith('image/'):
-                yield ir.Block(ir.IMAGE, media_type=mime)
+        for field in ('inlineData', 'fileData'):
+            if isinstance(content.get(field), dict):
+                yield ir.Block(ir.IMAGE, media_type=_string(content[field].get('mimeType')))
 
 
-def gemini_conversation(raw, path, identity):
+def gemini_conversation(raw, path, identity, *, allow_empty=False):
     doc, messages = _records(raw, Path(path).suffix)
     if not _string(doc.get('sessionId')) or not _string(doc.get('projectHash')):
         raise _invalid()
@@ -119,16 +118,17 @@ def gemini_conversation(raw, path, identity):
         for tool in message.get('toolCalls') or []:
             if not isinstance(tool, dict) or not _string(tool.get('id')) or not _string(tool.get('name')):
                 raise _invalid()
-            blocks.append(ir.Block.tool_call(tool['id'], tool['name'], json.dumps(tool.get('args', {}), ensure_ascii=False)))
+            args = ir.tool_payload(tool.get('args', {}), blocks)
+            blocks.append(ir.Block.tool_call(tool['id'], tool['name'], json.dumps(args, ensure_ascii=False)))
             if tool.get('result') is not None:
-                output = json.dumps(tool['result'], ensure_ascii=False)
+                output = json.dumps(ir.tool_payload(tool['result'], blocks), ensure_ascii=False)
                 blocks.append(ir.Block.tool_result(tool['id'], output, tool.get('status') in ('error', 'cancelled')))
         if blocks:
             model = _string(message.get('model'))
             conv.turns.append(ir.Turn(role, blocks, ts=_string(message.get('timestamp')), model=model))
             conv.model = model or conv.model
     conv.title = conv.title or conv.first_user_text() or str(doc['sessionId'])
-    if not conv.turns:
+    if not conv.turns and not allow_empty:
         raise _invalid()
     return conv
 

@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import re
+from heapq import merge
 from dataclasses import replace
 from typing import Any, Dict, List, Tuple
 
@@ -54,6 +55,10 @@ def scan_text(text: str) -> List[Dict[str, Any]]:
     found: List[Dict[str, Any]] = []
     taken: List[Tuple[int, int]] = []
     for kind, _label, pattern, group in RULES:
+        # finditer yields disjoint matches in order. Merge once per rule,
+        # preserving the precedence of earlier rules without pairwise scans.
+        cursor = 0
+        batch = []
         for match in pattern.finditer(text):
             start, end = match.span(group)
             if start < 0 or end <= start:
@@ -61,10 +66,14 @@ def scan_text(text: str) -> List[Dict[str, Any]]:
             value = text[start:end]
             if kind == "secret-assignment" and not _looks_real(value):
                 continue
-            if any(start < b and a < end for a, b in taken):
+            while cursor < len(taken) and taken[cursor][1] <= start:
+                cursor += 1
+            if cursor < len(taken) and taken[cursor][0] < end:
                 continue
-            taken.append((start, end))
+            batch.append((start, end))
             found.append({"kind": kind, "label": message_text(_LABEL_CODES[kind]), "start": start, "end": end, "length": end - start})
+        if batch:
+            taken = list(merge(taken, batch))
     found.sort(key=lambda row: row["start"])
     return found
 

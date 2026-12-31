@@ -20,6 +20,18 @@ RELAY_LANG=en python3 app/cli.py doctor
 
 `--lang` 优先于环境变量；写了不认识的语言会回退到中文。语言**不会**从系统区域设置推断，所以已有脚本的输出不会变。`--json` 输出不受影响；`export` 生成的 Markdown 跟随所选语言。
 
+## 对话历史文件转换
+
+`convert-file <文件> --preview` 列出文件内的会话和导出统计。可用 `--number N` 从 1 开始选一条，省略时转换全部。预览不会创建文件，实际转换用 `-o` 指定新文件，已有文件不会被覆盖。
+
+```bash
+python3 app/cli.py convert-file conversations.json --preview
+python3 app/cli.py convert-file conversations.json --number 2 --to markdown --redact-secrets -o handoff.md
+python3 app/cli.py convert-file history.jsonl --to agentrelay-json -o archive.json
+```
+
+自动识别 ChatGPT 当前分支、Claude 和 Grok 网页导出、OpenCode、Gemini CLI、AgentRelay 和通用消息 JSON/JSONL。可用 `--from` 限定输入。输出选项有 `markdown`、`txt`、`messages-json`、`messages-jsonl`、`agentrelay-json` 和 `gemini-session`。默认排除思考块，显式添加 `--include-thinking` 可保留可读思考。Gemini CLI 会话要求单选，始终只保留脱敏的用户和助手正文。单文件最大 32 MiB，支持最多 4096 个会话和 10 万条消息。文件转换不回写客户端目录。
+
 ## 一键搬家与阅读导出
 
 `backup` 提供三个独立模式，输出 JSON（含持久包路径、数量和错误）；不选 `--agents` 时扫描内置本机来源。失败返回非零状态，部分导出的包会保留成功项并列出错误。

@@ -4,10 +4,11 @@
 // preview token, conflict checks and operation log on the local service.
 const workflow={page:'home',pageVersion:0,carrying:false,result:null,storageRequest:0,indexJob:null,draftPath:null,draftAgent:null};
 const taskPages={home:'#homePanel',sessions:'#sessionsPanel',storage:'#storagePanel',corpus:'#corpusPanel',
-  skills:'#skillPanel',environment:'#environmentPanel',history:'#historyPanel'};
+  convert:'#convertPanel',skills:'#skillPanel',environment:'#environmentPanel',history:'#historyPanel'};
 const taskLabels={home:'ui.where_would_you_like_to_start',sessions:'ui.migrate_sessions',storage:'ui.move_between_devices',corpus:'ui.full_text_search_and_skill_drafts',
-  skills:'ui.skill_assets',environment:'ui.environment',history:'ui.history'};
+  convert:'ui.convert_heading',skills:'ui.skill_assets',environment:'ui.environment',history:'ui.history'};
 const taskDescriptions={home:'ui.choose_a_task_local_records_and_portable_packages_are_processed_by_the_local_ser',
+  convert:'ui.convert_intro',
   sessions:'ui.choose_a_source_and_session_then_set_the_target_preserved_degraded_and_unknown_c',
   storage:'ui.save_on_the_original_device_restore_on_the_new_one_choose_the_local_project_dire',
   corpus:'ui.update_the_index_then_search_repeated_workflows_can_become_skill_drafts_requirin',
@@ -15,6 +16,8 @@ const taskDescriptions={home:'ui.choose_a_task_local_records_and_portable_packag
   environment:'ui.configure_this_device_s_directories_and_review_the_limits_of_format_checks',history:'ui.review_write_operations_content_changed_by_subsequent_sessions_is_kept_by_defaul'};
 function showPage(page,focus=true){
   if(!taskPages[page])return;
+  if(workflow.page==='convert'&&page!=='convert')setConversionInput();
+  $('#moreExports').open=false;
   if(page!=='home' && (state.sourceStartup==='loading'||state.sourceStartup==='failed')) state.cancelStartupEvidence=true;
   if(workflow.page!==page)++workflow.pageVersion;
   workflow.page=page;
@@ -31,7 +34,7 @@ function showSessionsPage(){
 function renderWorkflow(){
   $('#pageTitle').textContent=tr(taskLabels[workflow.page]);
   $('#pageDescription').textContent=tr(taskDescriptions[workflow.page]);
-  for(const [id,page] of Object.entries({btnHome:'home',btnSessions:'sessions',btnStorage:'storage',btnCorpus:'corpus',btnSkillStorage:'skills',btnEnvironment:'environment',btnHistory:'history'})){
+  for(const [id,page] of Object.entries({btnHome:'home',btnSessions:'sessions',btnConvert:'convert',btnStorage:'storage',btnCorpus:'corpus',btnSkillStorage:'skills',btnEnvironment:'environment',btnHistory:'history'})){
     $('#'+id).setAttribute('aria-current',workflow.page===page?'page':'false');
   }
   const carrying=workflow.carrying&&workflow.page==='sessions';
@@ -47,13 +50,14 @@ function renderWorkflow(){
 }
 function renderHome(){
   const box=$('#sourceCards');box.innerHTML='';
+  const other=$('#otherCards');other.innerHTML='';
   for(const source of state.sources){
     const card=document.createElement('div');card.className='source-card';
     const title=document.createElement('b');title.textContent=tm(source,'label')||AGENTS[source.name]||source.name;card.appendChild(title);
     const status=document.createElement('p');status.className=source.available?'status':'missing';
     status.textContent=source.available?tr('ui.n_sessions_capability',{n:source.session_count||0,capability:source.can_write?tr('ui.read_and_write'):tr('ui.read_only_source')}):tr('ui.directory_missing_or_unreadable');card.appendChild(status);
-    const note=document.createElement('p');note.textContent=tm(source,'error')||tm(source,'read_note')||
-      (source.available?tr('ui.choose_a_session_from_this_source_and_preview_before_migrating'):tr('ui.ignore_this_if_the_client_is_not_installed_configure_its_directory_if_you_have_r'));card.appendChild(note);
+    const note=tm(source,'error')||tm(source,'read_note');
+    if(note){const detail=document.createElement('p');detail.textContent=note;card.appendChild(detail);}
     const button=document.createElement('button');button.className='btn';button.textContent=source.available?tr('ui.browse_sessions'):tr('ui.configure_directories');
     const browse=(unreadableOnly)=>{
       workflow.carrying=false;
@@ -64,9 +68,10 @@ function renderHome(){
       showPage('sessions');
       return loadSessions();
     };
-    const desktop=source.name==='gemini_apps';
-    if(desktop){
-      status.className='status';status.textContent=tr('ui.gemini_desktop_stored',{count:source.session_count||0});
+    const importable=['gemini_apps','yuanbao'].includes(source.name);
+    if(importable){
+      status.className=source.available?'status':'muted';
+      status.textContent=tr('ui.gemini_desktop_stored',{count:source.session_count||0});
       button.textContent=tr('ui.browse_sessions');
     }
     if(source.available && (source.unreadable_count || source.compressed_count)){
@@ -78,7 +83,7 @@ function renderHome(){
       card.appendChild(summary);
     }
     button.onclick=async()=>{
-      if(source.available||desktop){await browse(false);}
+      if(source.available||importable){await browse(false);}
       else{await $('#btnEnvironment').onclick();if([...$('#deviceAgent').options].some(option=>option.value===source.name))$('#deviceAgent').value=source.name;$('#deviceHome').focus?.();}
     };card.appendChild(button);
     if(source.available && source.unreadable_count){
@@ -87,8 +92,19 @@ function renderHome(){
       restricted.onclick=()=>browse(true);
       card.appendChild(restricted);
     }
-    box.appendChild(card);
+    const visible=source.available||source.error;
+    if(source.capabilities?.includes('export_restore')){
+      const badge=document.createElement('small');
+      badge.textContent=tr('ui.portable_restore');
+      card.appendChild(badge);
+    }
+    (visible?box:other).appendChild(card);
   }
+  const total=state.sources.filter(s=>s.available).length;
+  $('#homeAvailable').textContent=state.sources.length?tr('ui.home_available',{n:total}):'';
+  $('#otherSources').hidden=!other.children.length;
+  $('#otherSourcesTitle').textContent=tr('ui.home_others',{n:other.children.length});
+  $('#homeNone').hidden=!!total||!state.sources.length;
 }
 function generateId(selector){
   const id=globalThis.crypto?.randomUUID?.();
@@ -109,6 +125,7 @@ function renderSelectedPackage(){
 }
 function bindWorkflow(){
   bindBackup();
+  bindConversion();
   $('#btnHome').onclick=()=>showPage('home');
   $('#btnSessions').onclick=()=>{workflow.carrying=false;return showSessionsPage();};
   $('#homeMigrate').onclick=()=>$('#btnSessions').onclick();
@@ -150,7 +167,11 @@ function bindWorkflow(){
   };
   // Escape returns to the home task; native dialogs handle their own cancel.
   document.addEventListener?.('keydown',e=>{
+    if(e.key==='Escape'&&$('#moreExports').open){$('#moreExports').open=false;return;}
     if(e.key==='Escape'&&!$('#confirmDialog').open&&!state.transferring){showPage('home');$('#btnHome').focus?.();}
+  });
+  document.addEventListener?.('click',event=>{
+    if(!event.target.closest?.('#moreExports summary'))$('#moreExports').open=false;
   });
 }
 function showOperationResult(result,title){

@@ -84,6 +84,8 @@ function buildTabs(){
   const fullNote = [note, location ? tr('ui.read_from') + location : '', tm(sourceInfo,'error')].filter(Boolean).join('\n');
   $('#sourceNote').textContent = fullNote;
   $('#sourceNote').style.display = fullNote ? '' : 'none';
+  $('#sourceDetails').hidden=!fullNote;
+  $('#sourceDetails').open=!!sourceInfo?.error;
   for(const [source,{field}] of Object.entries(clientExports)){
     $(`#${field}Import`).style.display = state.source===source ? '' : 'none';
   }
@@ -91,12 +93,16 @@ function buildTabs(){
   if(state.source==='gemini_apps') loadGeminiDesktop();
   state.sources.forEach(s=>{ labels[s.name] = tm(s,'label') || s.name; });
   Object.keys(labels).forEach(k=>{
-    const b = document.createElement('button');
-    b.className = 'tab' + (k===state.source?' on':'');
+    const b = document.createElement('option');
+    b.value=k;
     b.textContent = labels[k];
-    b.onclick = ()=>{ if(state.source===k) return; state.source=k; buildTabs(); loadSessions(); };
     box.appendChild(b);
   });
+  box.value=state.source;
+  box.onchange=()=>{
+    if(state.source===box.value)return;
+    state.source=box.value;buildTabs();return loadSessions();
+  };
 }
 
 function buildTarget(){
@@ -270,7 +276,7 @@ function bind(){
       const r = await api('/api/export-md', {
         method:'POST', headers:{'Content-Type':'application/json'},
         body: JSON.stringify({source:selected.source, id:selected.id,
-          include_thinking:$('#think').checked, include_tools:true, lang})
+          include_thinking:$('#think').checked, include_tools:true, redact_secrets:$('#redact').checked, lang})
       });
       download(`${(selected.title||'session').slice(0,40).replace(/[<>:"/\\|?*\x00-\x1f]/g,'_')}.md`, r.markdown);
       toast(tr('ui.markdown_downloaded'));

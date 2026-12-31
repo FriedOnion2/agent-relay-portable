@@ -232,7 +232,8 @@ def cmd_list(args):
     print("-" * 100)
     for i, r in enumerate(rows, 1):
         sid = r["id"]
-        print(f"{i:>3}  {sid:<38} {r['updated']:<20} {r['turns']:>4}  {R(r['title'])[:50]}")
+        turns = r['turns'] if r['turns'] is not None else '-'
+        print(f"{i:>3}  {sid:<38} {r['updated']:<20} {turns:>4}  {R(r['title'])[:50]}")
         if r.get("variant_count", 1) > 1:
             print(T('list_variants', count=r['variant_count'], native_id=r['native_id']))
             print(T('list_file', path=r['path']))
@@ -358,6 +359,21 @@ def cmd_export(args):
         print(T('exported', path=out))
     else:
         print(md)
+
+
+def cmd_convert_file(args):
+    from relay import conversion
+    conversations = conversion.load(args.input, args.source_format)
+    if args.preview:
+        _print_json(conversion.preview(conversations, args.target_format, args.include_thinking,
+                                       args.redact_secrets, args.number, LANG))
+        return
+    if not args.output:
+        raise ValueError(message_text('err.convert_output'))
+    output = os.path.abspath(args.output)
+    count = conversion.dump(conversion.select(conversations, args.number), output, args.target_format,
+                            args.include_thinking, args.redact_secrets, LANG)
+    print(T('converted', count=count, path=output))
 
 
 def cmd_gemini_session(args):
@@ -623,6 +639,20 @@ def build_parser():
     p4.add_argument("--max-chars", type=int, default=0, help=T('h_export_max'))
     p4.add_argument("--redact-secrets", action="store_true", help=T('h_redact_export'))
     p4.set_defaults(func=cmd_export)
+
+    from relay import conversion
+    convert = sub.add_parser("convert-file", help=T('h_convert_file'))
+    convert.add_argument("input", help=T('h_convert_input'))
+    convert.add_argument("-o", "--output", help=T('h_convert_output'))
+    convert.add_argument("--from", dest="source_format", default="auto",
+                         choices=conversion.SOURCES, help=T('h_convert_from'))
+    convert.add_argument("--to", dest="target_format", default="markdown",
+                         choices=conversion.TARGETS, help=T('h_convert_to'))
+    convert.add_argument("--number", type=int, help=T('h_convert_number'))
+    convert.add_argument("--preview", action="store_true", help=T('h_convert_preview'))
+    convert.add_argument("--include-thinking", action="store_true", help=T('h_convert_thinking'))
+    convert.add_argument("--redact-secrets", action="store_true", help=T('h_redact_export'))
+    convert.set_defaults(func=cmd_convert_file)
 
     p4b = sub.add_parser("scan", help=T('h_scan'))
     p4b.add_argument("agent", choices=read_agents)

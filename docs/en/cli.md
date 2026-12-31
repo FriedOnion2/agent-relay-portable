@@ -20,6 +20,18 @@ RELAY_LANG=en python3 app/cli.py doctor
 
 `--lang` wins over the environment variable, and an unknown language falls back to Chinese. The language is **not** taken from your system locale, so existing scripts keep their output. `--json` output is unaffected; the Markdown written by `export` follows the chosen language.
 
+## Conversation file conversion
+
+`convert-file <file> --preview` lists conversations and export counts without writing a file. Select one with `--number N` (one-based) or omit it for all. Use `-o` to create a new file. Existing files are never overwritten.
+
+```bash
+python3 app/cli.py --lang en convert-file conversations.json --preview
+python3 app/cli.py --lang en convert-file conversations.json --number 2 --to markdown --redact-secrets -o handoff.md
+python3 app/cli.py --lang en convert-file history.jsonl --to agentrelay-json -o archive.json
+```
+
+The reader recognizes the current ChatGPT branch, Claude and Grok web exports, OpenCode, Gemini CLI, AgentRelay and generic message JSON/JSONL. Use `--from` to constrain detection. Targets are `markdown`, `txt`, `messages-json`, `messages-jsonl`, `agentrelay-json` and `gemini-session`. Readable thinking blocks require `--include-thinking`. Gemini CLI sessions always contain only redacted user and assistant text from one conversation. Each file is limited to 32 MiB, 4,096 conversations and 100,000 messages. Conversion does not write to client profiles.
+
 ## Batch backup and import
 
 `backup` exports a full native backup, sessions only, or a ZIP of Markdown reading files. All three return JSON with the archive path, counts and errors. Without `--agents`, it scans built-in local sources. Partial exports return a nonzero exit code, retain successful items and list failures in the manifest.

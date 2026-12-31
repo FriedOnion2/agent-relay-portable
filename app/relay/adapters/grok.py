@@ -267,11 +267,14 @@ def _metadata(path):
     sid = validate_session_id(path.parent.name)
     if path.name == CHAT and doc.get('chat_format_version', 0) not in (0, 1):
         raise invalid()
+    counts = [doc.get(key) for key in ('num_chat_messages', 'num_messages')]
+    reported = next((n for n in counts if type(n) is int and n > 0), None)
     return ir.Conversation(source='grok', id=sid, path=str(path),
         title=_string(doc.get('generated_title')) or _string(doc.get('session_summary')) or sid,
         cwd=_string(info.get('cwd')), model=_string(doc.get('current_model_id') or info.get('current_model_id')),
         created_at=_string(doc.get('created_at')), updated_at=_string(doc.get('updated_at')),
-        meta={'source_format': 'grok-build-' + path.stem, 'notes': [text('msg.grok_read_note')]})
+        meta={'source_format': 'grok-build-' + path.stem, 'notes': [text('msg.grok_read_note')],
+              'reported_messages': reported})
 
 
 class GrokAdapter(ContextSource):
@@ -328,7 +331,7 @@ class GrokAdapter(ContextSource):
                     raise invalid()
                 yield SessionInfo(self.name, sid, conv.title, conv.cwd, conv.model or '',
                                   safe_ms(conv.created_at), safe_ms(conv.updated_at) or int(path.stat().st_mtime * 1000),
-                                  size, 0, str(path), native_id=sid), False
+                                  size, conv.meta['reported_messages'], str(path), native_id=sid), False
             except _Hidden:
                 yield SessionInfo(self.name, sid, '', '', '', None, None, 0, 0, str(path)), True
             except (OSError, ValueError, TypeError, RecursionError, OverflowError) as exc:

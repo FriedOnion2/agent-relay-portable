@@ -1688,3 +1688,93 @@ test('search marks original Unicode text, follows the submitted query and return
   assert.equal(t.document.activeElement,button);
   assert.equal(panel.children.length,0);
 });
+
+function conversionFixture(fields={}){
+  return {ok:true,token:'original',count:1,skipped:1,included:[2],
+    items:[{title:'Empty',source:'chatgpt-export',turns:0},{title:'Atlas',source:'opencode',turns:2}],
+    stats:{turns:2,tool_call:1,tool_result:1,thinking:0},omitted:{thinking:1,image:2},...fields};
+}
+
+test('conversion previews the exported conversation, preserves selection and binds the download to the preview',async()=>{
+  const t=setup();t.app.bind();t.el('#homeConvert').onclick();
+  assert.equal(t.app.workflow.page,'convert');
+  const file={name:'export.json',size:124};t.el('#convertFile').files=[file];
+  const opening=t.el('#convertFile').onchange();
+  assert.equal(t.requests[0].options.body,file);
+  assert.match(t.requests[0].url,/^\/api\/convert-file\?target=markdown&lang=zh&redact=1&thinking=0$/);
+  assert.equal(t.el('#convertDownload').disabled,true);
+  t.response(0,conversionFixture());await opening;
+  assert.equal(t.el('#convertReport').children[1].textContent,'opencode · Atlas');
+  assert.match(t.el('#convertReport').children[2].textContent,/跳过 1/);
+  t.app.setLang('en');
+  assert.match(t.el('#convertReport').children[2].textContent,/Skipped 1/);
+  assert.equal(t.el('#convertRange').hidden,false);
+  t.el('#convertTarget').value='gemini-session';
+  const changing=t.el('#convertTarget').onchange();
+  assert.match(t.requests[1].url,/target=gemini-session&lang=en&redact=1&thinking=0&number=2$/);
+  assert.equal(t.el('#convertThinking').disabled,true);
+  assert.equal(t.el('#convertRedact').disabled,true);
+  t.response(1,conversionFixture({token:'gemini',skipped:0}));await changing;
+  assert.equal(t.el('#convertNumber').children.length,2);
+  assert.equal(t.el('#convertNumber').value,'2');
+  t.el('#convertTarget').value='messages-jsonl';
+  const changingBack=t.el('#convertTarget').onchange();
+  t.response(2,conversionFixture({skipped:0}));await changingBack;
+  assert.equal(t.el('#convertNumber').children.length,3);
+  assert.equal(t.el('#convertRedact').disabled,false);
+  t.el('#convertThinking').checked=true;t.el('#convertRedact').checked=false;
+  const updated=t.el('#convertThinking').onchange();
+  assert.match(t.requests[3].url,/redact=0&thinking=1&number=2$/);
+  t.response(3,conversionFixture({token:'checked',skipped:0}));await updated;
+  const download=t.el('#convertDownload').onclick();
+  assert.equal(t.requests[4].options.headers['X-Relay-Preview'],'checked');
+  assert.equal(t.requests[4].options.body,file);
+  assert.equal(t.requests[4].url,t.requests[3].url);
+  await t.el('#convertDownload').onclick();assert.equal(t.requests.length,5);
+  t.requests[4].resolve({ok:true,text:async()=>'{"content":"fixture"}'});await download;
+  assert.match(t.el('#toast').children.at(-1).textContent,/Download requested/);
+  await t.el('#convertClear').onclick();
+  assert.equal(t.el('#convertRedact').checked,true);
+  assert.equal(t.el('#convertThinking').checked,false);
+  assert.equal(t.el('#convertDownload').disabled,true);
+  assert.equal(t.el('#convertName').textContent,'');
+  assert.equal(t.el('#convertRange').hidden,true);
+});
+
+test('leaving conversion clears the local session and ignores stale previews and completed downloads',async()=>{
+  const t=setup();t.app.bind();
+  t.app.state.current={source:'grok',id:'synthetic'};
+  const opening=t.el('#btnConvertSession').onclick();
+  assert.match(t.requests[0].url,/^\/api\/convert-session\?/);
+  assert.deepEqual(JSON.parse(t.requests[0].options.body),{source:'grok',id:'synthetic'});
+  t.app.showPage('home');
+  t.response(0,conversionFixture());await opening;
+  assert.equal(t.el('#convertName').textContent,'');
+  assert.equal(t.el('#convertDownload').disabled,true);
+  const next=t.el('#btnConvertSession').onclick();
+  t.response(1,conversionFixture());await next;
+  const download=t.el('#convertDownload').onclick();
+  t.app.showPage('sessions');
+  t.requests[2].resolve({ok:true,text:async()=>'stale data'});await download;
+  assert.equal(t.el('#toast').children.length,0);
+  t.app.state.current.truncated=true;
+  await t.el('#btnConvertSession').onclick();
+  assert.equal(t.requests.length,3);
+});
+
+test('old conversion checks cannot enable download after an error or rejected file',async()=>{
+  const t=setup();t.app.bind();t.el('#btnConvert').onclick();
+  t.el('#convertFile').files=[{name:'first.json',size:100}];
+  const stale=t.el('#convertFile').onchange();
+  t.el('#convertFile').files=[{name:'second.json',size:100}];
+  const latest=t.el('#convertFile').onchange();
+  t.response(1,{ok:false,error:'Invalid export'},400);await latest;
+  t.response(0,conversionFixture());await stale;
+  assert.equal(t.el('#convertName').textContent,'second.json');
+  assert.equal(t.el('#convertReport').textContent,'Invalid export');
+  assert.equal(t.el('#convertDownload').disabled,true);
+  t.el('#convertFile').files=[{name:'large.json',size:32*1024*1024+1}];
+  await t.el('#convertFile').onchange();
+  assert.equal(t.requests.length,2);
+  assert.match(t.el('#convertReport').textContent,/32/);
+});
