@@ -13,6 +13,7 @@ from pathlib import Path
 from .. import archive, ir
 from ..messages import error_text, text
 from ..paths import iso, safe_ms, validate_session_id
+from . import grok_display
 from .base import SessionInfo
 from .context import ContextSource, _string
 
@@ -170,7 +171,8 @@ def _live_updates(items):
         else:
             in_user = False
         if not extension and meta.get('hostTurn') is not True:
-            live.append((item.get('timestamp'), update, start))
+            prompt_id = _string((params.get('_meta') or {}).get('promptId'))
+            live.append((item.get('timestamp'), update, start, prompt_id))
     return live, cleared
 
 
@@ -187,17 +189,30 @@ def _replay(items):
             fragments.clear()
 
     live, cleared = _live_updates(items)
-    for stamp, event, start in live:
+    skip_skill_body = False
+    for stamp, event, start, prompt_id in live:
         tag = event['sessionUpdate']
         ts = iso(safe_ms(stamp)) if type(stamp) in (float, int) else None
         if tag in ('user_message_chunk', 'agent_message_chunk', 'agent_thought_chunk'):
             role = ir.USER if tag == 'user_message_chunk' else ir.ASSISTANT
             content = event.get('content')
-            interjection = role == ir.USER and (event.get('_meta') or {}).get('interjection') is True
-            if interjection and isinstance(content, dict) and content.get('type') == 'text':
-                start = True
-                content = _string((content.get('_meta') or {}).get('displayText') or
-                                  content.get('displayText') or event.get('_meta', {}).get('displayText'))
+            meta = event.get('_meta') or {}
+            interjection = role == ir.USER and meta.get('interjection') is True
+            if role == ir.USER:
+                if skip_skill_body:
+                    skip_skill_body = False
+                    continue
+                visible, skip_skill_body = grok_display.prompts(content, meta, prompt_id)
+                if visible is not None:
+                    flush()
+                    last = None
+                    if len(visible) + len(turns) > MAX_ITEMS:
+                        raise invalid()
+                    cleared |= not visible
+                    for segment in visible:
+                        turns.append(ir.Turn(role, [ir.Block.text_block(segment)], ts=ts, source_type=tag))
+                    continue
+                start |= interjection
             blocks = _blocks(content)
             if not blocks:
                 continue
@@ -286,8 +301,9 @@ def _metadata(path):
         raise invalid()
     counts = [doc.get(key) for key in ('num_chat_messages', 'num_messages')]
     reported = next((n for n in counts if type(n) is int and n > 0), None)
+    title = _string(doc.get('generated_title')) or _string(doc.get('session_summary')) or sid
     return ir.Conversation(source='grok', id=sid, path=str(path),
-        title=_string(doc.get('generated_title')) or _string(doc.get('session_summary')) or sid,
+        title=grok_display.skill_label(title) or title,
         cwd=_string(info.get('cwd')), model=_string(doc.get('current_model_id') or info.get('current_model_id')),
         created_at=_string(doc.get('created_at')), updated_at=_string(doc.get('updated_at')),
         meta={'source_format': 'grok-build-' + path.stem, 'notes': [text('msg.grok_read_note')],

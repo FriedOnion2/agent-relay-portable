@@ -35,8 +35,16 @@ def main():
                    'current_model_id': 'fixture', 'session_summary': 'Atlas'}
         (session / 'summary.json').write_text(json.dumps(summary), encoding='utf-8')
         rows = []
-        for tag, value in [('user', 'Review the deployment'), ('agent', 'Build '), ('agent', 'succeeded')]:
+        for tag, value in [('user', 'Internal expansion'), ('agent', 'Build '), ('agent', 'succeeded'),
+                           ('user', 'Internal notification'), ('user', 'Combined input'),
+                           ('agent', 'All clear')]:
             update = {'sessionUpdate': tag + '_message_chunk', 'content': {'type': 'text', 'text': value}}
+            if value == 'Internal expansion':
+                update['content']['_meta'] = {'displayText': 'Review the deployment'}
+            elif value == 'Internal notification':
+                update['_meta'] = {'hideFromScrollback': True}
+            elif value == 'Combined input':
+                update['content']['_meta'] = {'combinedDisplayTexts': ['Check signatures', 'Review rollback']}
             rows.append(json.dumps({'timestamp': 1798641000000 + len(rows), 'method': 'session/update',
                                     'params': {'sessionId': sid, 'update': update}}))
         (session / 'updates.jsonl').write_text('\n'.join(rows) + '\n', encoding='utf-8')
@@ -49,11 +57,12 @@ def main():
         exported = run('export', sid)
         local = GrokAdapter(home=str(home), restored_home=root / 'imports').read(sid)
         turns = [(turn.role, turn.text()) for turn in local.turns]
-        if turns != [('user', 'Review the deployment'), ('assistant', 'Build succeeded')]:
+        if turns != [('user', 'Review the deployment'), ('assistant', 'Build succeeded'),
+                     ('user', 'Check signatures'), ('user', 'Review rollback'), ('assistant', 'All clear')]:
             raise ValueError('Unexpected Relay transcript')
         if [line for line in exported.splitlines() if line and not line.startswith('#')] != [t[1] for t in turns]:
             raise ValueError('Grok Build and Relay exports differ')
-        print(version, 'matched 2 synthetic turns via grok export (read only, no model call)')
+        print(version, 'matched 5 synthetic turns via grok export (display overrides, hidden and combined prompts)')
     return 0
 
 

@@ -10,6 +10,49 @@ from relay.adapters.grok import GrokAdapter
 
 
 class GrokTests(unittest.TestCase):
+    def test_prompt_overrides_hidden_origins_and_skill_bodies_follow_display_history(self):
+        from relay.adapters.grok import read_log
+
+        def user(body, info=None, meta=None, origin=''):
+            content = {'type': 'text', 'text': body, '_meta': info or {}}
+            return {'params': {'_meta': {'promptId': origin}, 'update': {
+                'sessionUpdate': 'user_message_chunk', 'content': content, '_meta': meta or {}}}}
+
+        command = '<command-name>implement</command-name>\n<command-args>fix checkout</command-args>'
+        events = [
+            user('PRIVATE', {'displayText': 'Visible'}),
+            user('PRIVATE', {'displayText': ''}),
+            user('PRIVATE', {'combinedDisplayTexts': ['First', '', None, 'Next']}),
+            user('PRIVATE', meta={'hideFromScrollback': True}),
+            user(command), user('PRIVATE skill body'),
+            user(command, {'displayText': '/custom'}), user('PRIVATE skill body'),
+            user('# /loop -- PRIVATE\r\n## Input\r\n5m deploy'),
+            user('<system-reminder>PRIVATE</system-reminder>'),
+            user('<system-reminder>scheduled task execution PRIVATE</system-reminder>\ncheck deploy'),
+            user('<monitor-event name="test">PRIVATE</monitor-event>'),
+            user('1 monitor events from PRIVATE (use test)'),
+            user('PRIVATE', origin='task-completed-1'),
+            user('PRIVATE', origin='notifications-2'),
+            user('Real follow-up', origin='parent-message-3'),
+        ]
+        turns = read_log('\n'.join(map(json.dumps, events)).encode(), True)
+        self.assertEqual([t.text() for t in turns], ['Visible', 'First', 'Next', '/implement fix checkout',
+                          '/custom', '/loop 5m deploy', 'check deploy', 'Real follow-up'])
+        self.assertFalse(read_log(json.dumps(events[1]).encode(), True))
+
+    def test_rewind_counts_wire_prompts_before_hiding_and_expanding_display_segments(self):
+        from relay.adapters.grok import read_log
+        events = []
+        for index, hidden in enumerate((False, True, False)):
+            events.append({'update': {'sessionUpdate': 'user_message_chunk',
+                'content': {'type': 'text', 'text': 'PRIVATE', '_meta': {
+                    'combinedDisplayTexts': ['A', 'B'] if index == 0 else []}},
+                '_meta': {'promptIndex': index, 'hideFromScrollback': hidden}}})
+        events.append({'method': '_x.ai/session/update', 'update': {
+            'sessionUpdate': 'rewind_marker', 'target_prompt_index': 2}})
+        turns = read_log('\n'.join(map(json.dumps, events)).encode(), True)
+        self.assertEqual([turn.text() for turn in turns], ['A', 'B'])
+
     def write_session(self, root, sid="fixture-session"):
         directory = Path(root) / "sessions" / "C--fixture-project" / sid
         directory.mkdir(parents=True)
