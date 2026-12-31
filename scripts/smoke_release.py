@@ -14,7 +14,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'app'))
-from relay import ir
+from relay import ir, registry
 from relay.adapters.workbuddy import WorkBuddyAdapter
 from relay.adapters.workbuddy_ai import WorkBuddyAIAdapter
 
@@ -23,7 +23,7 @@ def smoke(binary):
     binary = Path(binary).resolve()
     with tempfile.TemporaryDirectory(prefix='AgentRelay release 中文 ') as folder:
         root = Path(folder)
-        homes = {name: str(root / name) for name in ('workbuddy', 'workbuddy_ai', 'dsh', 'codebuddy', 'claude', 'claude_sdk', 'codex', 'yuanbao', 'gemini', 'antigravity', 'gemini_apps')}
+        homes = {name: str(root / name) for name in registry._ADAPTERS}
         for home in homes.values():
             Path(home).mkdir()
         (root / 'config.json').write_text(json.dumps({'agent_homes': homes, 'open_browser': False}), encoding='utf-8')
@@ -322,8 +322,7 @@ def smoke_relocation(binary):
         parent = Path(temporary).resolve()
         root = parent / 'before'
         shutil.copytree(distribution, root, symlinks=True)
-        homes = {name: 'fixtures/' + name for name in
-                 ('workbuddy', 'workbuddy_ai', 'dsh', 'codebuddy', 'claude', 'claude_sdk', 'codex', 'yuanbao', 'gemini', 'antigravity', 'gemini_apps')}
+        homes = {name: 'fixtures/' + name for name in registry._ADAPTERS}
         for home in homes.values():
             (root / home).mkdir(parents=True, exist_ok=True)
         (root / 'config.json').write_text(json.dumps({'agent_homes': homes, 'open_browser': False}), encoding='utf-8')

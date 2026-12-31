@@ -278,6 +278,8 @@ class BackupTests(unittest.TestCase):
 
         def seed(n):
             from relay.gemini_apps import import_file
+            from relay.health import _dsh_sqlite_fixture
+            _dsh_sqlite_fixture(registry.get('dsh_sqlite').database, n, str(self.project))
             takeout = self.root / 'MyActivity.json'
             takeout.write_text(json.dumps([{
                 'header': 'Gemini Apps', 'title': 'Prompted Gemini activity %d' % n,

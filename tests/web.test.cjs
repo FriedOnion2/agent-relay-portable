@@ -903,7 +903,7 @@ test('source tabs and only supported writable targets are offered',()=>{
   const t=setup();
   t.app.buildTabs();
   assert.deepEqual(t.el('#tabs').children.map(x=>x.textContent),
-    ['WorkBuddy','WorkBuddy AI (International)','DeepSeek Harness','CodeBuddy','Claude Code','Claude Agent SDK','OpenAI Codex','Tencent Yuanbao','Gemini CLI','Google Antigravity','Gemini Apps','Grok Build']);
+    ['WorkBuddy','WorkBuddy AI (International)','DeepSeek Harness','CodeBuddy','Claude Code','Claude Agent SDK','OpenAI Codex','Tencent Yuanbao','Gemini CLI','Google Antigravity','Gemini Apps','Grok Build','DeepSeek Harness · SQLite']);
   t.app.state.source='dsh';
   t.app.buildTarget();
   assert.deepEqual(t.el('#target').children.map(x=>x.value),['workbuddy','workbuddy_ai','claude','codex']);
@@ -952,7 +952,7 @@ test('Windows sources appear separately with paths and never become writable tar
   t.app.state.source='windows_codex';
   t.app.buildTabs();
   t.app.buildTarget();
-  assert.equal(t.el('#tabs').children.length,13);
+  assert.equal(t.el('#tabs').children.length,14);
   assert.equal(t.el('#tabs').children.at(-1).textContent,'Windows · OpenAI Codex');
   assert.match(t.el('#sourceNote').textContent,/\/media\/Win/);
   assert.deepEqual(t.el('#target').children.map(x=>x.value),['workbuddy','workbuddy_ai','dsh','claude','codex']);

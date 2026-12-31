@@ -113,8 +113,8 @@ def export(mode='all', agents=None, include_thinking=True, progress=None, cancel
     def add(agent, kind, source):
         nonlocal total, unchanged, finding_unscanned
         path = source.path if kind == 'session' else source
-        # Yuanbao can expose several logical sessions from one JSON file.
-        entry = source.id if kind == 'session' and agent == 'yuanbao' else None
+        # One physical JSON export or SQLite database may hold many sessions.
+        entry = source.id if kind == 'session' and agent in ('yuanbao', 'dsh_sqlite') else None
         identity = (kind, str(Path(path).resolve()), entry)
         if identity in seen:
             return

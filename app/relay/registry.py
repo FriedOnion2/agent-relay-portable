@@ -14,6 +14,7 @@ from .adapters.claude import ClaudeAdapter
 from .adapters.claude_sdk import ClaudeSdkAdapter
 from .adapters.codex import CodexAdapter
 from .adapters.dsh import DshAdapter
+from .adapters.dsh_sqlite import DshSqliteAdapter
 from .adapters.workbuddy import WorkBuddyAdapter
 from .adapters.workbuddy_ai import WorkBuddyAIAdapter
 from .adapters.codebuddy import CodeBuddyAdapter
@@ -29,7 +30,7 @@ _ADAPTERS = {"workbuddy": WorkBuddyAdapter, "workbuddy_ai": WorkBuddyAIAdapter, 
              "codebuddy": CodeBuddyAdapter, "claude": ClaudeAdapter,
              "claude_sdk": ClaudeSdkAdapter, "codex": CodexAdapter, "yuanbao": YuanbaoAdapter,
              "gemini": GeminiAdapter, "antigravity": AntigravityAdapter, "gemini_apps": GeminiAppsAdapter,
-             "grok": GrokAdapter}
+             "grok": GrokAdapter, "dsh_sqlite": DshSqliteAdapter}
 
 _CACHE: Dict[str, BaseAdapter] = {}
 

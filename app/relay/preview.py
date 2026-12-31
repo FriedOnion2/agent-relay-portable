@@ -35,6 +35,10 @@ def source_files(conv):
     if not conv.path or not Path(conv.path).is_file():
         return {}
     path = Path(conv.path)
+    if conv.source == 'dsh_sqlite' and path.suffix == '.sqlite':
+        # The report already fingerprints the selected, normalized session.
+        # Never read the entire multi-session database into a preview.
+        return {}
     files = [path]
     if conv.source == 'grok' and path.suffix == '.jsonl':
         files.append(path.parent / 'summary.json')

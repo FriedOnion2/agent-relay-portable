@@ -187,91 +187,106 @@ class DshAdapter(BaseAdapter):
 
     def _parse(self, path):
         records = read_records(path)
-        header = records[0]
-        actual = header.get("version")
-        if header.get("type") != "session" or not isinstance(header.get("id"), str) or not header["id"] or type(actual) is not int:
-            raise ValueError(message_text('err.not_a_dsh_session_header_select_workbuddy_as_a_separate_source'))
-        filename = GENERATION.fullmatch(os.path.basename(path))
-        expected = int(filename.group(1) or 0) if filename else None
-        if actual not in range(5) or (expected is not None and actual != expected):
-            raise ValueError(message_text('err.dsh_header_version_does_not_match_the_file_generation_or_is_unsupported'))
-        conv = ir.Conversation(source=self.name, id=str(header["id"]), path=path,
-                               cwd=header.get("cwd") or "", created_at=iso(safe_ms(header.get("createdAt"))),
-                               meta={"format_version":actual, "header":header,
-                                     "notes":[message_text('msg.dsh_export_preserves_event_history_it_does_not_represent_the_current_context_after_compact')],
-                                     "export_mode":"historical-events; not active surface replay"})
-        seen_calls = set()
-        final_steps = {(r["data"].get("turn"), r["data"].get("step")) for r in records[1:]
-                       if r.get("type") == "assistant/message" and isinstance(r.get("data"), dict)}
-        chunk_turns = {}
-        final_calls = {b.get("id") for r in records[1:] if r.get("type") == "assistant/message"
-                       for b in ((r.get("data") or {}).get("message") or {}).get("content", [])
-                       if isinstance(b, dict) and b.get("type") == "tool-call"}
-        for seq, rec in enumerate(records[1:]):
-            if type(rec.get("seq")) is not int or rec["seq"] != seq or not isinstance(rec.get("data"), dict):
-                raise ValueError(message_text('err.dsh_event_sequence_is_discontinuous_or_data_is_invalid'))
-            kind, data = rec.get("type"), rec["data"]
-            ts = iso(safe_ms(rec.get("time")))
-            if ts:
-                conv.updated_at = ts
-            if kind == "session/title":
-                conv.title = data.get("title") or conv.title
-            elif kind == "assistant/chunk":
-                key = (data.get("turn"), data.get("step"))
-                if key in final_steps:
-                    continue
-                if key not in chunk_turns:
-                    turn = ir.Turn(ir.ASSISTANT, ts=ts, source_type="assistant/chunk")
-                    conv.turns.append(turn)
-                    chunk_turns[key] = (turn, {})
-                turn, indices = chunk_turns[key]
-                chunk = data.get("chunk") or {}
-                index = chunk.get("index", 0)
-                if index not in indices:
-                    kind_map = {"text-delta":ir.TEXT, "reasoning-delta":ir.THINKING, "tool-call-delta":ir.TOOL_CALL}
-                    block = ir.Block(kind_map.get(chunk.get("type"), ir.RAW), call_id=chunk.get("id", ""),
-                                     name=chunk.get("name", ""))
-                    indices[index] = block
-                    turn.blocks = [indices[i] for i in sorted(indices)]
-                block = indices[index]
-                block.text += chunk.get("text", "")
-                block.arguments += chunk.get("argumentsDelta", "")
-                block.name = chunk.get("name") or block.name
-                if block.call_id:
+        return parse_records(records, path, self.name)
+
+
+def parse_records(records, path, source):
+    """Decode logical session events shared by JSONL and the SQLite reader."""
+    header = records[0]
+    actual = header.get("version")
+    if header.get("type") != "session" or not isinstance(header.get("id"), str) or not header["id"] or type(actual) is not int:
+        raise ValueError(message_text('err.not_a_dsh_session_header_select_workbuddy_as_a_separate_source'))
+    filename = GENERATION.fullmatch(os.path.basename(path))
+    expected = int(filename.group(1) or 0) if filename else None
+    if actual not in range(5) or (expected is not None and actual != expected):
+        raise ValueError(message_text('err.dsh_header_version_does_not_match_the_file_generation_or_is_unsupported'))
+    created = safe_ms(header.get("createdAt"))
+    conv = ir.Conversation(source=source, id=str(header["id"]), path=path,
+                           cwd=header.get("cwd") or "", created_at=iso(created) if created is not None else None,
+                           meta={"format_version":actual, "header":header,
+                                 "notes":[message_text('msg.dsh_export_preserves_event_history_it_does_not_represent_the_current_context_after_compact')],
+                                 "export_mode":"historical-events; not active surface replay"})
+    seen_calls = set()
+    final_steps = {(r["data"].get("turn"), r["data"].get("step")) for r in records[1:]
+                   if r.get("type") == "assistant/message" and isinstance(r.get("data"), dict)}
+    chunk_turns = {}
+    final_calls = {b.get("id") for r in records[1:] if r.get("type") == "assistant/message"
+                   for b in ((r.get("data") or {}).get("message") or {}).get("content", [])
+                   if isinstance(b, dict) and b.get("type") == "tool-call"}
+    for seq, rec in enumerate(records[1:]):
+        if type(rec.get("seq")) is not int or rec["seq"] != seq or not isinstance(rec.get("data"), dict):
+            raise ValueError(message_text('err.dsh_event_sequence_is_discontinuous_or_data_is_invalid'))
+        kind, data = rec.get("type"), rec["data"]
+        when = safe_ms(rec.get("time"))
+        ts = iso(when) if when is not None else None
+        if ts:
+            conv.updated_at = ts
+        if kind == "session/title":
+            conv.title = data.get("title") or conv.title
+        elif kind == "assistant/chunk":
+            key = (data.get("turn"), data.get("step"))
+            if key in final_steps:
+                continue
+            if key not in chunk_turns:
+                turn = ir.Turn(ir.ASSISTANT, ts=ts, source_type="assistant/chunk")
+                conv.turns.append(turn)
+                chunk_turns[key] = (turn, {})
+            turn, indices = chunk_turns[key]
+            chunk = data.get("chunk") or {}
+            index = chunk.get("index", 0)
+            if index not in indices:
+                kind_map = {"text-delta":ir.TEXT, "reasoning-delta":ir.THINKING, "tool-call-delta":ir.TOOL_CALL}
+                block = ir.Block(kind_map.get(chunk.get("type"), ir.RAW), call_id=chunk.get("id", ""),
+                                 name=chunk.get("name", ""))
+                indices[index] = block
+                turn.blocks = [indices[i] for i in sorted(indices)]
+            block = indices[index]
+            block.text += chunk.get("text", "")
+            block.arguments += chunk.get("argumentsDelta", "")
+            block.name = chunk.get("name") or block.name
+            if block.call_id:
+                seen_calls.add(block.call_id)
+        elif kind in ("user/message", "assistant/message", "tool/result", "system/message", "developer/message"):
+            message = data if kind == "user/message" else data.get("message", {})
+            if not isinstance(message, dict):
+                raise ValueError(message_text('err.dsh_message_must_be_a_json_object'))
+            parsed = blocks(message.get("content"))
+            if kind == "tool/result" and actual == 4:
+                if message.get("role") != "tool" or not message.get("toolCallId"):
+                    raise ValueError(message_text('err.dsh_v4_tool_results_require_tool_role_and_toolcallid'))
+                parsed = [ir.Block.tool_result(message.get("toolCallId", ""),
+                          content_text(message.get("content")), bool(message.get("isError")))]
+                parsed[0].meta["content"] = message.get("content", [])
+            role = ir.ASSISTANT if kind in ("assistant/message", "tool/result") else (
+                   ir.USER if kind == "user/message" and (message.get("source") or {}).get("kind", "user") == "user"
+                   else ir.SYSTEM)
+            model = (message.get("source") or {}).get("model")
+            if model:
+                conv.model = model
+            filtered = []
+            for block in parsed:
+                if block.kind == ir.TOOL_CALL:
+                    if block.call_id in seen_calls:
+                        continue
                     seen_calls.add(block.call_id)
-            elif kind in ("user/message", "assistant/message", "tool/result", "system/message", "developer/message"):
-                message = data if kind == "user/message" else data.get("message", {})
-                if not isinstance(message, dict):
-                    raise ValueError(message_text('err.dsh_message_must_be_a_json_object'))
-                parsed = blocks(message.get("content"))
-                if kind == "tool/result" and actual == 4:
-                    if message.get("role") != "tool" or not message.get("toolCallId"):
-                        raise ValueError(message_text('err.dsh_v4_tool_results_require_tool_role_and_toolcallid'))
-                    parsed = [ir.Block.tool_result(message.get("toolCallId", ""),
-                              content_text(message.get("content")), bool(message.get("isError")))]
-                    parsed[0].meta["content"] = message.get("content", [])
-                role = ir.ASSISTANT if kind in ("assistant/message", "tool/result") else (
-                       ir.USER if kind == "user/message" and (message.get("source") or {}).get("kind", "user") == "user"
-                       else ir.SYSTEM)
-                model = (message.get("source") or {}).get("model")
-                if model:
-                    conv.model = model
-                filtered = []
-                for block in parsed:
-                    if block.kind == ir.TOOL_CALL:
-                        if block.call_id in seen_calls:
-                            continue
-                        seen_calls.add(block.call_id)
-                    filtered.append(block)
-                if filtered:
-                    conv.turns.append(ir.Turn(role, filtered, ts=ts, model=model, source_type=kind,
-                                             meta={"surfaceOp":rec.get("surfaceOp"), "source":message.get("source")}))
-            elif kind == "tool/call" and data.get("callId") not in seen_calls | final_calls:
-                seen_calls.add(data.get("callId"))
-                conv.turns.append(ir.Turn(ir.ASSISTANT, [ir.Block.tool_call(data.get("callId", ""),
-                                  data.get("name", ""), json_text(data.get("arguments", {})))], ts=ts,
-                                  source_type=kind))
-            else:
-                conv.meta.setdefault("events", []).append(rec)
-        conv.title = conv.title or conv.first_user_text(60)
-        return conv
+                filtered.append(block)
+            if filtered:
+                conv.turns.append(ir.Turn(role, filtered, ts=ts, model=model, source_type=kind,
+                                         meta={"surfaceOp":rec.get("surfaceOp"), "source":message.get("source")}))
+        elif kind == "tool/call" and data.get("callId") not in seen_calls and data.get("callId") not in final_calls:
+            seen_calls.add(data.get("callId"))
+            conv.turns.append(ir.Turn(ir.ASSISTANT, [ir.Block.tool_call(data.get("callId", ""),
+                              data.get("name", ""), json_text(data.get("arguments", {})))], ts=ts,
+                              source_type=kind))
+        else:
+            conv.meta.setdefault("events", []).append(rec)
+    fields = [conv.title, conv.cwd]
+    for turn in conv.turns:
+        if turn.model is not None:
+            fields.append(turn.model)
+        for block in turn.blocks:
+            fields.extend((block.text, block.name, block.call_id, block.arguments, block.output))
+    if not all(isinstance(value, str) for value in fields):
+        raise ValueError(message_text('err.dsh_event_sequence_is_discontinuous_or_data_is_invalid'))
+    conv.title = conv.title or conv.first_user_text(60)
+    return conv

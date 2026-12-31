@@ -1274,5 +1274,8 @@
   "ui.session_source_more": "查看目录与格式说明",
   "ui.home_attention": "需要检查",
   "ui.convert_skipped": "已跳过 {n} 条没有可导出内容的会话。",
-  "err.codex_rollback": "Codex 撤回记录中的轮数无效，无法确定应保留的对话。"
+  "err.codex_rollback": "Codex 撤回记录中的轮数无效，无法确定应保留的对话。",
+  "err.dsh_db_record": "无法完整读取 DSH 会话。请检查数据库、分段、冷归档和文件完整性。",
+  "err.dsh_db_schema": "仅支持 DeepSeek Harness 的 SQLite 第 3 版数据库，未修改原文件。",
+  "msg.dsh_sqlite_read_note": "读取 DSH 的 SQLite 分段历史和冷归档。备份只包含所选会话，恢复到 AgentRelay。"
 }

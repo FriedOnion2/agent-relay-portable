@@ -180,6 +180,8 @@ DEFAULT_CONFIG = {
         "claude_sdk": "",
         "codex": "",
         "dsh": "",
+        "dsh_sqlite": "",
+        "grok": "",
         "workbuddy": "",
         "workbuddy_ai": "",
         "codebuddy": "",

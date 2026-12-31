@@ -63,7 +63,7 @@ function createSessionRow(s){
       ${s.readable===false?'<span>'+esc(tr('ui.restricted'))+'</span>':s.turns==null?'':'<span>'+esc(s.turns===1?tr('ui.step_1_turn'):tr('ui.n_turns',{n:s.turns}))+'</span>'}
       ${s.shared_store?'<span>'+esc(tr('ui.shared_claude_records'))+'</span>':''}
       ${s.variant_count>1?'<span>'+esc(tr('ui.n_records_with_the_same_native_id',{n:s.variant_count}))+'</span>':''}
-      <span>${esc(s.size_str)}</span>
+      ${s.size?'<span>'+esc(s.size_str)+'</span>':''}
     </div>
     ${s.variant_count>1?'<div class="meta">'+esc(tr('ui.native_id_id',{id:s.native_id}))+'</div><div class="meta">'+esc(tr('ui.file_path',{path:s.path}))+'</div>':''}`;
   el.appendChild(selectionCheckbox('sessions',s));

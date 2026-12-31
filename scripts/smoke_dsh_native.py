@@ -21,6 +21,8 @@ SESSION_ID = '0199aaaa-0000-7000-8000-0000000000b1'
 
 
 def dsh_modules():
+    if os.environ.get('RELAY_DSH_MODULES'):
+        return Path(os.environ['RELAY_DSH_MODULES']).resolve()
     dsh = shutil.which('dsh')
     if not dsh:
         return None
@@ -50,13 +52,24 @@ def main():
         return 77
     from relay.adapters.dsh import DshAdapter
     from test_dsh_write import conversation
-    version = subprocess.run([shutil.which('dsh'), '--version'], capture_output=True,
-                             text=True, encoding='utf-8').stdout.strip()
+    import json
+    package = modules / '@deepseek-ai' / 'dsh-session' / 'package.json'
+    version = json.loads(package.read_text(encoding='utf-8'))['version']
     with tempfile.TemporaryDirectory() as home:
         adapter = DshAdapter(home=home)
         adapter.write(conversation(), session_id=SESSION_ID, remap_tools=False)
+        env = dict(os.environ, HOME=home, USERPROFILE=home, DSH_HOME=home)
         result = subprocess.run(['node', str(ROOT / 'tests' / 'dsh_native_smoke.mjs'), str(modules), home, SESSION_ID],
-                                capture_output=True, text=True, encoding='utf-8', timeout=120)
+                                cwd=home, env=env, capture_output=True, text=True, encoding='utf-8', timeout=120)
+        sqlite_plugin = modules / '@deepseek-ai' / 'dsh-session-persistence-sqlite' / 'lib' / 'index.js'
+        if not result.returncode and sqlite_plugin.is_file():
+            from relay.adapters.dsh_sqlite import DshSqliteAdapter
+            source = DshSqliteAdapter(home=home, restored_home=Path(home) / 'imports')
+            restored = source.read(SESSION_ID)
+            assert restored.turns[0].text() == '请读取文件'
+            assert restored.turns[-1].text() == '继续导入的会话'
+            assert restored.stats()['tool_call'] == restored.stats()['tool_result'] == 1
+            assert [b.output for t in restored.turns for b in t.blocks if b.kind == 'tool_result'] == ['你好\n第二行']
     if result.returncode != 0:
         print('FAIL (dsh %s):\n%s%s' % (version, result.stdout[-1500:], result.stderr[-1500:]))
         return 1

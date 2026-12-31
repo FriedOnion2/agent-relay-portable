@@ -18,12 +18,15 @@ SOURCES = {
     "antigravity": ("Google Antigravity", ""),
     "gemini_apps": ("Gemini Apps (Desktop / Web)", ""),
     "grok": ("Grok Build", "sessions"),
+    "dsh_sqlite": ("DeepSeek Harness · SQLite", "sessions/.segments"),
 }
 
 CROSS_ACCOUNT_SOURCES = ('windows_workbuddy_ai', 'ubuntu_workbuddy_ai')
 
 
 def default_home(source: str) -> str:
+    if source == "dsh_sqlite":
+        return default_home("dsh")
     if source in ("yuanbao", "gemini_apps"):
         from .runtime import project_root
         return str(project_root() / "imports" / source)
@@ -45,6 +48,8 @@ def default_home(source: str) -> str:
 
 
 def resolve_home(source: str, explicit: str | None = None) -> str:
+    if source == "dsh_sqlite":
+        return resolve_home("dsh", explicit or os.environ.get("RELAY_DSH_SQLITE_HOME", "").strip())
     agent_env = {"dsh":"DSH_HOME", "workbuddy":"WORKBUDDY_HOME", "workbuddy_ai":"WORKBUDDY_AI_HOME",
                  "codebuddy":"CODEBUDDY_HOME", "claude":"CLAUDE_CONFIG_DIR", "claude_sdk":"CLAUDE_CONFIG_DIR",
                  "codex":"CODEX_HOME", "yuanbao":"YUANBAO_EXPORT_HOME",

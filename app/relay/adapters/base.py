@@ -52,9 +52,11 @@ class SessionInfo:
     shared_store: bool = False
     native_id: str = ""
     variant_count: int = 1
+    dependencies: tuple = ()  # Internal files used by the index. Never expose these in list results.
 
     def to_dict(self) -> Dict[str, Any]:
         d = asdict(self)
+        d.pop("dependencies", None)
         d["created"] = local_str(self.created_ms)
         d["updated"] = local_str(self.updated_ms)
         d["size_str"] = human_size(self.size)

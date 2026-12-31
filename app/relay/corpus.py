@@ -57,10 +57,12 @@ def _stamp(paths):
 
 def _dependencies(adapter, row):
     native = getattr(adapter, 'adapter', adapter)
-    paths = [row.path]
+    paths = [row.path, *getattr(row, 'dependencies', ())]
     if native.name == 'grok' and Path(row.path).suffix == '.jsonl':
         folder = Path(row.path).parent
         paths.extend((folder / 'summary.json', folder / 'updates.jsonl'))
+    if native.name == 'dsh_sqlite' and Path(row.path).suffix == '.sqlite':
+        paths.append(row.path + '-wal')
     # Codex discovery has already resolved this thread's title. The shared
     # file is checked for concurrent edits, not hashed into every rollout.
     if hasattr(native, 'index_path') and not isinstance(native, registry.CodexAdapter):
@@ -426,7 +428,7 @@ class Corpus:
                         relative = path.relative_to(storage).as_posix()
                         key = digest([scope, relative])
                         try:
-                            stamp = digest([_stamp([path]), include_thinking])
+                            stamp = digest(['replay-v2', _stamp([path]), include_thinking])
                             old = db.execute('SELECT stamp FROM docs WHERE key=?', (key,)).fetchone()
                             if old and old['stamp'] == stamp:
                                 state['unchanged'] += 1
@@ -441,12 +443,16 @@ class Corpus:
                             data = session_store.SessionPackage.read(path)
                             with data.open_source() as source:
                                 conv = source.read(data.session['id'])
-                                if stamp != digest([_stamp([path]), include_thinking]):
+                                if stamp != digest(['replay-v2', _stamp([path]), include_thinking]):
                                     raise ValueError(message_text('err.source_file_is_changing_update_the_index_again'))
-                                self._put(db, key, scope, data.agent, data.session['id'], 'package', '', locator + '/' + relative,
-                                          stamp, conv, include_thinking, fts)
+                                if not conv.turns and conv.meta.get('history_cleared'):
+                                    with db:
+                                        _delete_document(db, fts, key)
+                                else:
+                                    self._put(db, key, scope, data.agent, data.session['id'], 'package', '', locator + '/' + relative,
+                                              stamp, conv, include_thinking, fts)
+                                    state['indexed'] += 1
                             online.add(key)
-                            state['indexed'] += 1
                         except Exception as exc:
                             complete = False
                             state['errors'].append(dict(source='package', id=relative, error=error_text(exc)))
