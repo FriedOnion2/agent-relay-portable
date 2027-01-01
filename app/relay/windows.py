@@ -133,8 +133,10 @@ class WindowsSource(ReadOnlyAdapter):
             yield replace(row, source=self.name)
 
     def read(self, sid):
-        conv = self.adapter.read(sid)
+        return self.with_profile(self.adapter.read(sid))
+
+    def with_profile(self, conv):
         # Do not alter the delegate's cached object or its provenance metadata.
         return replace(conv, source=self.name, meta={**conv.meta,
-                       "windows_profile": self.profile,
+                       self.profile_prefix + "_profile": self.profile,
                        "notes": [*conv.meta.get("notes", []), self.read_note]})

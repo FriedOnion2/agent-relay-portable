@@ -11,6 +11,7 @@ import zipfile
 from pathlib import Path, PurePosixPath
 
 from .runtime import project_root
+from .paths import read_bounded
 
 MAX_FILE = 32 * 1024 * 1024
 MAX_TOTAL = 256 * 1024 * 1024
@@ -48,8 +49,8 @@ def read_file(path):
     if is_link(path) or not path.is_file():
         raise ValueError(message_text('err.only_regular_files_can_be_packaged_symbolic_links_are_excluded'))
     with path.open("rb") as stream:
-        data = stream.read(MAX_FILE + 1)
-    if len(data) > MAX_FILE:
+        data = read_bounded(stream, MAX_FILE)
+    if data is None:
         raise ValueError(message_text('err.a_file_exceeds_32_mib'))
     return data
 

@@ -75,6 +75,7 @@ def export(mode='all', agents=None, include_thinking=True, progress=None, cancel
     unchanged = 0
     finding_sessions, finding_total, finding_unscanned = 0, 0, 0
     files, items, errors, seen = {}, [], [], set()
+    codex_titles = None
     total = 0
 
     def _record_findings(hits):
@@ -110,7 +111,7 @@ def export(mode='all', agents=None, include_thinking=True, progress=None, cancel
         except (zstd.ZstdError, ValueError):
             return '', True
 
-    def add(agent, kind, source, read=None):
+    def add(agent, kind, source, read=None, *, adapter=None):
         nonlocal total, unchanged, finding_unscanned
         path = source.path if kind == 'session' else source
         # One physical JSON export or SQLite database may hold many sessions.
@@ -137,14 +138,17 @@ def export(mode='all', agents=None, include_thinking=True, progress=None, cancel
             if redact_secrets:
                 item.update(title=sensitive.redact_text(conv.title), id=sensitive.redact_text(source.id))
         else:
-            _, manifest, native = (session_store.collect_session(agent, source.id, read=read) if kind == 'session'
-                                   else skill_store.collect_skill(agent, source))
             if kind == 'session':
+                titles = codex_titles if agent == 'codex' else None
+                _, manifest, native = session_store.collect_session(
+                    agent, source.id, read=read, source=adapter, codex_titles=titles)
                 source.check_current()
                 if scope and scope not in (manifest['session'].get('cwd') or '').replace('\\', '/').casefold():
                     raise ValueError(message_text('err.session_changed_during_scan'))
+            else:
+                _, manifest, native = skill_store.collect_skill(agent, source)
             metadata, _ = archive.prepare_manifest(manifest, native)
-            origin = preview.fingerprint(str(Path(path).resolve()) if kind == 'skill' else str(registry.get(agent).home))
+            origin = preview.fingerprint(str(Path(path).resolve()) if kind == 'skill' else str(adapter.home))
             entry_key, stamp = _item_fingerprint(metadata, origin)
             legacy_key, _ = _item_fingerprint(metadata)
             if previous.get(entry_key, previous.get(legacy_key)) == stamp:
@@ -186,8 +190,13 @@ def export(mode='all', agents=None, include_thinking=True, progress=None, cancel
         if cancel and cancel.is_set():
             return {'ok': False, 'canceled': True, 'processed': len(items), 'errors': errors}
         try:
+            # A directory change in another tab applies to the next scan. Keep
+            # this scan, its native files, Skills and incremental origin together.
             source = registry.get(agent)
-            for row, read in registry.session_readers(source, lambda: cancel and cancel.is_set()):
+            if agent == 'codex' and mode != 'markdown':
+                codex_titles = session_store.title_snapshot(source)
+            names = codex_titles.names if agent == 'codex' and codex_titles else None
+            for row, read in registry.session_readers(source, lambda: cancel and cancel.is_set(), codex_names=names):
                 if cancel and cancel.is_set():
                     return {'ok': False, 'canceled': True, 'processed': len(items), 'errors': errors}
                 project_path = (row.cwd or '').replace('\\', '/').casefold()
@@ -199,7 +208,7 @@ def export(mode='all', agents=None, include_thinking=True, progress=None, cancel
                 try:
                     if not row.readable:
                         raise ValueError(row.error or message_text('msg.session_unreadable'))
-                    add(agent, 'session', row, read)
+                    add(agent, 'session', row, read, adapter=source)
                 except (OSError, ValueError, KeyError) as exc:
                     # Capacity errors abort instead of labelling a truncated
                     # archive as a complete backup.
@@ -209,7 +218,7 @@ def export(mode='all', agents=None, include_thinking=True, progress=None, cancel
             if cancel and cancel.is_set():
                 return {'ok': False, 'canceled': True, 'processed': len(items), 'errors': errors}
             if mode == 'all' and 'skill_store' in source.info().get('capabilities', []):
-                discovered = skill_store.discover_skills(agent)
+                discovered = skill_store.discover_skills(agent, source=source)
                 errors.extend(dict(row, agent=agent) for row in discovered['errors'])
                 for row in discovered['skills']:
                     if cancel and cancel.is_set():
@@ -224,6 +233,12 @@ def export(mode='all', agents=None, include_thinking=True, progress=None, cancel
             if exc.args and getattr(exc.args[0], 'code', '') == 'msg.backup_limit':
                 raise
             errors.append({'agent': agent, 'error': error_text(exc)})
+    if codex_titles:
+        try:
+            codex_titles.check_current()
+        except (OSError, ValueError) as exc:
+            errors.append({'agent': 'codex', 'error': error_text(exc)})
+            return {'ok': False, 'processed': 0, 'errors': errors, 'unchanged': unchanged}
     if not items:
         return {'ok': bool(baseline and not errors), 'processed': 0, 'errors': errors, 'empty': True, 'unchanged': unchanged}
     if cancel and cancel.is_set():

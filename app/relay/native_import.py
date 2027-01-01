@@ -21,13 +21,14 @@ import shutil
 import tempfile
 import uuid
 from contextlib import contextmanager
+from io import BytesIO
 from pathlib import Path, PureWindowsPath
 from types import SimpleNamespace
 
 from .adapters.base import _norm_cwd
 from .adapters.codebuddy import _CodeBuddyCliWriter
 from .adapters.dsh import read_records
-from .paths import read_jsonl, atomic_write, ensure_directory, validate_session_id
+from .paths import read_bounded, read_jsonl, atomic_write, ensure_directory, validate_session_id
 from . import oplog
 from .windows import WindowsSource
 
@@ -51,18 +52,31 @@ def _jsonl(path, *, allow_final_record=False):
             raise ValueError(message_text('err.invalid_codex_session_metadata'))
         return records
     with Path(path).open('rb') as stream:
-        raw = stream.read(MAX_BYTES + 1)
-    if not raw or len(raw) > MAX_BYTES:
+        raw = read_bounded(stream, MAX_BYTES)
+    return list(_jsonl_objects(raw, allow_final_record=allow_final_record))
+
+
+def _jsonl_objects(raw, *, allow_final_record=False):
+    """Validate native JSONL one line at a time, without retaining all decoded objects."""
+    if not raw:
         raise ValueError(message_text('err.native_session_is_empty_or_exceeds_32_mib_complete_migration_is_not_possible'))
     if not raw.endswith(b"\n") and not allow_final_record:
         raise ValueError(message_text('err.native_session_last_line_is_incomplete_close_the_source_app_and_retry'))
-    try:
-        rows = [json.loads(line) for line in raw.decode("utf-8-sig").split("\n") if line.strip()]
-    except (ValueError, UnicodeError) as exc:
-        raise ValueError(message_text('err.native_session_contains_corrupt_records_migration_stopped')) from exc
-    if not rows or any(not isinstance(row, dict) for row in rows):
+    found = False
+    for index, line in enumerate(BytesIO(raw)):
+        try:
+            value = line.decode('utf-8' if index else 'utf-8-sig')
+            if not value.strip():
+                continue
+            row = json.loads(value)
+        except (ValueError, RecursionError) as exc:
+            raise ValueError(message_text('err.native_session_contains_corrupt_records_migration_stopped')) from exc
+        if not isinstance(row, dict):
+            raise ValueError(message_text('err.every_native_jsonl_line_must_be_an_object'))
+        found = True
+        yield row
+    if not found:
         raise ValueError(message_text('err.every_native_jsonl_line_must_be_an_object'))
-    return rows
 
 
 def _project_key(cwd):

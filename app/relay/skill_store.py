@@ -39,14 +39,15 @@ def skill_name(value):
     return value
 
 
-def skill_roots(agent, skills_dir=None):
+def skill_roots(agent, skills_dir=None, *, source=None):
     native = _agent(agent)
     if skills_dir:
         path = Path(skills_dir).expanduser()
         if not path.is_absolute():
             raise ValueError(message_text('err.skill_directory_must_be_an_absolute_path_accessible_from_this_device'))
         return [path.resolve()]
-    source = registry.get(agent)
+    if source is None:
+        source = registry.get(agent)
     adapter = getattr(source, "adapter", source)
     roots = [Path(adapter.root) / "skills"]
     if native == "codex":
@@ -55,8 +56,8 @@ def skill_roots(agent, skills_dir=None):
     return list(dict.fromkeys(path.resolve() for path in roots))
 
 
-def discover_skills(agent, skills_dir=None):
-    roots = skill_roots(agent, skills_dir)
+def discover_skills(agent, skills_dir=None, *, source=None):
+    roots = skill_roots(agent, skills_dir, source=source)
     skills, errors = [], []
     for root in roots:
         try:

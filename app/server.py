@@ -264,6 +264,7 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError(message_text('err.convert_format'))
                 identity = hashlib.sha256(raw).hexdigest()
                 items = conversion.parse(raw)
+                del raw
             else:
                 if not selected.get('source') or not selected.get('id'):
                     raise ValueError(message_text('err.missing_source_session_id'))
@@ -284,8 +285,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(dict(report, token=token))
             if confirmation != token:
                 raise ValueError(message_text('err.convert_changed'))
-            content = conversion.render(conversion.select(items, chosen), *options, lang=language)
-            return self._send(200, content.encode('utf-8'), 'text/plain; charset=utf-8')
+            content = conversion.render_bytes(conversion.select(items, chosen), *options, lang=language)
+            return self._send(200, content, 'text/plain; charset=utf-8')
         except (KeyError, OSError, ValueError, TypeError, RecursionError) as exc:
             return self._error(error_text(exc))
 

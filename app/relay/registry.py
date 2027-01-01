@@ -126,8 +126,12 @@ def sources_info() -> List[Dict[str, Any]]:
     return out
 
 
-def session_readers(adapter, stopped=lambda: False, *, indexing=False):
+def session_readers(adapter, stopped=lambda: False, *, indexing=False, codex_names=None):
     """Use the sessions selected by this scan, with bounded, source-specific readers."""
+    if isinstance(adapter, WindowsSource) and codex_names is not None and isinstance(adapter.adapter, CodexAdapter):
+        for row, read in session_readers(adapter.adapter, stopped, codex_names=codex_names):
+            yield replace(row, source=adapter.name), partial(_read_mounted, adapter, read)
+        return
     if isinstance(adapter, YuanbaoAdapter):
         yield from adapter.session_readers(stopped)
         return
@@ -157,7 +161,8 @@ def session_readers(adapter, stopped=lambda: False, *, indexing=False):
     options = {}
     if isinstance(adapter, CodexAdapter):
         from .adapters.codex_history import RolloutLookup
-        options = {'names': adapter._name_index(), 'lookup': RolloutLookup(adapter)}
+        options = {'names': adapter._name_index() if codex_names is None else codex_names,
+                   'lookup': RolloutLookup(adapter)}
     rows = []
     discovery = adapter.discover(stopped=stopped, **options) if isinstance(adapter, CodexAdapter) else adapter.discover()
     for row in discovery:
@@ -170,6 +175,10 @@ def session_readers(adapter, stopped=lambda: False, *, indexing=False):
             row = replace(row, readable=False, error=message_text(
                 'msg.several_records_share_this_session_id_use_a_distinct_selection_id_from_the_list'))
         yield row, partial(_read_discovered, adapter, row, options)
+
+
+def _read_mounted(source, read):
+    return source.with_profile(read())
 
 
 def _read_context(row, read):

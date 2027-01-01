@@ -5,11 +5,12 @@ import json
 import math
 import uuid
 from collections import Counter
+from io import BytesIO
 from pathlib import Path
 from typing import List
 
 from . import archive, history_files, ir
-from .adapters.markdown import render as render_markdown
+from .adapters.markdown import render_lines
 from .history_files import invalid
 from .messages import Message, lang_text, text
 from .paths import atomic_write, now_ms, parse_iso
@@ -18,6 +19,8 @@ from .sensitive import redact_text, redacted_call_ids
 MAX_CONVERSATIONS = 4096
 MAX_MESSAGES = 100000
 MAX_DEPTH = 64
+_CHUNK = 64 * 1024
+_encode_scalar = json.JSONEncoder(ensure_ascii=False).encode
 SOURCES = ('auto', 'chatgpt', 'claude', 'grok', 'opencode', 'gemini', 'agentrelay', 'messages', 'jsonl')
 TARGETS = ('markdown', 'txt', 'messages-json', 'messages-jsonl', 'agentrelay-json', 'gemini-session', 'opencode-session')
 SUFFIX = dict(zip(TARGETS, ('md', 'txt', 'json', 'jsonl', 'json', 'json', 'json')))
@@ -28,11 +31,19 @@ def _limit():
     return ValueError(text('err.convert_limit'))
 
 
+def _chunks(value):
+    for start in range(0, len(value), _CHUNK):
+        yield value[start:start + _CHUNK]
+
+
 def _bounded(value, depth=0):
     if depth > MAX_DEPTH:
         raise _limit()
     if isinstance(value, str):
-        value.encode('utf-8')  # reject unpaired surrogate escapes
+        # ASCII is always valid. Reject unpaired surrogate escapes in other strings.
+        if not value.isascii():
+            for chunk in _chunks(value):
+                chunk.encode('utf-8')
     elif isinstance(value, (list, dict)):
         if isinstance(value, dict):
             for key in value:
@@ -247,7 +258,7 @@ def preview(items, target='markdown', include_thinking=False, redact_secrets=Fal
     """Summary only. Do not return raw content, thought snippets or private paths."""
     chosen = select(items, number)
     projected, omitted, included = _prepare(chosen, target, include_thinking, redact_secrets)
-    _render_projected(projected, target, lang)
+    _validate_output(projected, target, lang)
     stats = Counter()
     for conv in projected:
         stats.update(conv.stats())
@@ -337,21 +348,58 @@ def _opencode_session(conv):
     return {'info': info, 'messages': messages}
 
 
-def _serialize(items, target, lang):
-    if target == 'markdown':
-        return '\n\n'.join(render_markdown(conv, lang=lang) for conv in items)
-    if target == 'txt':
-        return '\n\n'.join('\n'.join(_plain(conv, lang)) for conv in items)
+def _json_parts(value, *, pretty=True, depth=0):
+    # JSONEncoder.iterencode still escapes a whole string at once. Our exports
+    # contain only lists, dictionaries with fixed string keys, and JSON scalars.
+    # Keep the stdlib's escaping, splitting long values before it allocates.
+    if isinstance(value, str) and len(value) > _CHUNK:
+        yield '"'
+        for chunk in _chunks(value):
+            yield _encode_scalar(chunk)[1:-1]
+        yield '"'
+    elif isinstance(value, (dict, list)) and value:
+        mapping = isinstance(value, dict)
+        yield '{' if mapping else '['
+        newline = '\n' + '  ' * (depth + 1) if pretty else ''
+        for i, key in enumerate(value if mapping else range(len(value))):
+            if i:
+                yield ',' if pretty else ', '
+            if pretty:
+                yield newline
+            if mapping:
+                yield _encode_scalar(key) + ': '
+            yield from _json_parts(value[key], pretty=pretty, depth=depth + 1)
+        if pretty:
+            yield '\n' + '  ' * depth
+        yield '}' if mapping else ']'
+    else:
+        yield _encode_scalar(value)
+
+
+def _parts(items, target, lang):
+    if target in ('markdown', 'txt'):
+        for index, conv in enumerate(items):
+            if index:
+                yield '\n\n'
+            lines = render_lines(conv, lang=lang) if target == 'markdown' else _plain(conv, lang)
+            for n, line in enumerate(lines):
+                if n:
+                    yield '\n'
+                if len(line) > _CHUNK:
+                    yield from _chunks(line)
+                else:
+                    yield line
+        return
     if target == 'messages-jsonl':
-        lines = []
         for index, conv in enumerate(items, 1):
             for n, row in enumerate(_messages(conv, lang)):
                 if len(items) > 1:
                     row['conversation_index'] = index
                 if not n and conv.title:
                     row['conversation_title'] = conv.title
-                lines.append(json.dumps(row, ensure_ascii=False))
-        return '\n'.join(lines)
+                yield from _json_parts(row, pretty=False)
+                yield '\n'
+        return
     if target == 'gemini-session':
         from .registry import gemini_recording
         data = gemini_recording(items[0])
@@ -361,26 +409,59 @@ def _serialize(items, target, lang):
         docs = [_structured(conv) if target == 'agentrelay-json' else
                 {'title': conv.title, 'messages': list(_messages(conv, lang))} for conv in items]
         data = docs[0] if len(docs) == 1 else {'conversations': docs}
-    return json.dumps(data, ensure_ascii=False, indent=2)
+    yield from _json_parts(data)
 
 
-def _render_projected(items, target_format, lang):
-    result = _serialize(items, target_format, lang).rstrip('\n') + '\n'
-    if len(result.encode('utf-8')) > archive.MAX_FILE:
+def _encoded(items, target, lang):
+    """Bound UTF-8 output, preserving interior newlines and exactly one final LF."""
+    remaining = archive.MAX_FILE - 1
+    pending = 0
+    for part in _parts(items, target, lang):
+        body = part.rstrip('\n')
+        if body:
+            remaining -= pending
+            if len(body) > remaining:
+                raise _limit()
+            data = body.encode('utf-8')
+            remaining -= len(data)
+            if remaining < 0:
+                raise _limit()
+            while pending:
+                count = min(pending, _CHUNK)
+                yield b'\n' * count
+                pending -= count
+            yield data
+        pending += len(part) - len(body)
+    if remaining < 0:
         raise _limit()
-    return result
+    yield b'\n'
+
+
+def _validate_output(items, target, lang):
+    """Apply the download byte limit without retaining the rendered transcript."""
+    for _ in _encoded(items, target, lang):
+        pass
+
+
+def render_bytes(conversations, target_format='markdown', include_thinking=False, redact_secrets=False, lang='zh'):
+    items, _, _ = _prepare(list(conversations), target_format, include_thinking, redact_secrets)
+    output = BytesIO()
+    output.writelines(_encoded(items, target_format, lang))
+    return output.getvalue()
 
 
 def render(conversations, target_format='markdown', include_thinking=False, redact_secrets=False, lang='zh'):
-    items, _, _ = _prepare(list(conversations), target_format, include_thinking, redact_secrets)
-    return _render_projected(items, target_format, lang)
+    return render_bytes(conversations, target_format, include_thinking, redact_secrets, lang).decode('utf-8')
 
 
 def dump(conversations, path, target_format='markdown', include_thinking=False, redact_secrets=False, lang='zh'):
     items, _, _ = _prepare(list(conversations), target_format, include_thinking, redact_secrets)
-    content = _render_projected(items, target_format, lang)
+    # Avoid creating an empty directory tree for rejected exports. For existing
+    # directories the atomic writer removes its own temporary file on failure.
+    if not Path(path).parent.exists():
+        _validate_output(items, target_format, lang)
     try:
-        atomic_write(str(path), [content], overwrite=False, journal=False)
+        atomic_write(str(path), _encoded(items, target_format, lang), encoding=None, overwrite=False, journal=False)
     except FileExistsError:
         raise FileExistsError(text('err.convert_exists')) from None
     return len(items)

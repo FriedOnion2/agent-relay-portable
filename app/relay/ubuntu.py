@@ -39,9 +39,3 @@ class UbuntuSource(WindowsSource):
         if "error" in result:
             result["error"] = message_text('msg.ubuntu_user_directory_is_unreadable_check_backup_shared_directory_path_and_permissions')
         return result
-
-    def read(self, sid):
-        conv = super().read(sid)
-        conv.meta.pop("windows_profile", None)
-        conv.meta["ubuntu_profile"] = self.profile
-        return conv
