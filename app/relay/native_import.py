@@ -204,9 +204,7 @@ def _native_jsonl(source, target, conv, cwd, requested_id):
     if native == "codebuddy":
         writer = _CodeBuddyCliWriter(home=target.root)
         path = Path(writer.home) / writer.project_dir_for(cwd) / (sid + ".jsonl")
-        # CodeBuddy exposes path-prefixed IDs, so check native file basenames.
-        if any(Path(row.path).stem == sid for row in target.discover() if row.id.startswith("cli:")):
-            raise FileExistsError(message_text('err.target_codebuddy_cli_session_id_already_exists_choose_a_new_session_id'))
+        target.require_new_cli_id(sid)
     else:
         if target.find_path(sid):
             raise FileExistsError(message_text('err.target_session_id_already_exists_choose_a_new_session_id'))

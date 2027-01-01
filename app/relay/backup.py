@@ -1,5 +1,6 @@
 """Portable multi-agent backups built from the existing verified native packages."""
 import hashlib
+import os
 import re
 import tempfile
 import uuid
@@ -8,10 +9,10 @@ from datetime import date
 from io import BytesIO
 from pathlib import Path
 
-from . import archive, preview, registry, sensitive, session_store, skill_store
+from . import archive, native_import, preview, registry, sensitive, session_store, skill_store
 from .adapters.markdown import render as render_markdown
 from .messages import text as message_text, error_text
-from .paths import _zstd_lines, iso, parse_iso
+from .paths import _zstd_lines, iso, parse_iso, validate_session_id
 
 KIND = 'agentrelay-backup'
 READING_KIND = 'agentrelay-reading'
@@ -435,6 +436,7 @@ def _plan(manifest, files, options):
                         row['session_id'] = str(uuid.uuid5(uuid.NAMESPACE_URL, preview.fingerprint(manifest) + key + target.home))
                     else:
                         row['session_id'] = None
+                    is_cli = agent == 'codebuddy' and session['id'].startswith('cli:')
                     if agent == 'dsh':
                         from .adapters.dsh import read_records
                         entry = archive.safe_name(inner.get('entry'))
@@ -443,12 +445,25 @@ def _plan(manifest, files, options):
                         path.write_bytes(data)
                         header = read_records(str(path))[0]
                         row.update(native_id=header['id'], parent=header.get('parentSession'), origin=header.get('origin'))
-                    if agent not in existing:
-                        existing[agent] = ({target.read(r.id).meta['header']['id'] for r in target.discover() if r.readable}
-                                           if agent == 'dsh' else {key for r in target.discover()
-                                                                   for key in (r.id, r.native_id) if key})
+                    elif is_cli and not row['session_id']:
+                        # v1 packages store a path-qualified selector in native_id.
+                        # Apply the same ID precedence as native restore, even after a project move.
+                        entry = archive.safe_name(inner.get('entry'))
+                        raw, _ = files['items/%s/%s' % (key, entry)]
+                        records = native_import._jsonl_objects(raw, allow_final_record=True)
+                        row['native_id'] = validate_session_id(native_import._find_native_id(records, Path(entry).stem))
+                    bucket = 'codebuddy-cli' if is_cli else agent
+                    if bucket not in existing:
+                        if is_cli:
+                            existing[bucket] = target.existing_cli_ids()
+                        elif agent == 'dsh':
+                            existing[bucket] = {target.read(r.id).meta['header']['id'] for r in target.discover() if r.readable}
+                        else:
+                            existing[bucket] = {value for r in target.discover() for value in (r.id, r.native_id) if value}
                     sid = row['session_id'] or row.get('native_id') or session.get('native_id') or session['id']
-                    if sid in existing[agent] or (session['id'] in existing[agent] and not row['session_id']):
+                    if is_cli:
+                        sid = os.path.normcase(sid)
+                    if sid in existing[bucket] or (session['id'] in existing[bucket] and not row['session_id']):
                         row['status'] = 'skip'
                         row['reason'] = message_text('msg.backup_exists')
                     else:
@@ -460,7 +475,7 @@ def _plan(manifest, files, options):
                         plan = preview.package_report(data, row['cwd'], row['session_id'], 'none')
                         if plan['blockers']:
                             raise ValueError(plan['blockers'][0])
-                        existing[agent].add(sid)
+                        existing[bucket].add(sid)
                 else:
                     row['title'] = inner['skill']['name']
                     row['skills_dir'] = options.get('skills', {}).get(agent) or None

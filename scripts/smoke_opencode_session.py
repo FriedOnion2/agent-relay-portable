@@ -17,7 +17,7 @@ def main():
     if not client:
         print('skip: OpenCode 2 CLI not installed')
         return 77
-    with tempfile.TemporaryDirectory(prefix='relay-opencode-') as temp:
+    with tempfile.TemporaryDirectory(prefix='relay-private-opencode-') as temp:
         root = Path(temp)
         env = {k: v for k, v in os.environ.items() if k.upper() in (
             'PATH', 'PATHEXT', 'SYSTEMROOT', 'PROGRAMFILES', 'WINDIR', 'COMSPEC', 'PROCESSOR_ARCHITECTURE')}
@@ -39,8 +39,11 @@ def main():
         if not version.split()[-1].lstrip('v').startswith('2.'):
             print('skip: requires OpenCode 2')
             return 77
+        # OpenCode includes the destination path, e.g. /private/var on macOS.
+        # Use a unique marker so we still check for leakage anywhere in the export.
+        hidden = 'relay-omitted-thought-9b04318f'
         sample = {'messages': [{'role': 'user', 'content': '检查 Atlas'},
-                               {'role': 'assistant', 'content': 'Verified build.', 'thinking': 'private'}]}
+                               {'role': 'assistant', 'content': 'Verified build.', 'thinking': hidden}]}
         data = conversion.parse(json.dumps(sample).encode())
         path = root / 'source.json'
         conversion.dump(data, path, 'opencode-session')
@@ -50,7 +53,9 @@ def main():
             raise ValueError('Import failed')
         exported = run('--standalone', 'session', 'export', sid)
         rows = conversion.parse(exported.encode('utf-8'), 'opencode')
-        if len(rows) != 1 or 'private' in exported or [(t.role, t.text()) for t in rows[0].turns] != [
+        if hidden in exported:
+            raise ValueError('OpenCode export contains the omitted thinking block')
+        if len(rows) != 1 or [(t.role, t.text()) for t in rows[0].turns] != [
                 ('user', '检查 Atlas'), ('assistant', 'Verified build.')]:
             raise ValueError('OpenCode and Relay transcripts differ')
         print(version, 'imported and re-exported 2 synthetic messages without a model call')

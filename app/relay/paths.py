@@ -104,6 +104,26 @@ def local_str(ms: int | None) -> str:
 
 # ---------------- 路径 slug ----------------
 
+def compressed_workspace_name(cwd: str) -> str:
+    """CodeBuddy Code and WorkBuddy AI share this case-preserving workspace naming scheme."""
+    # A transcript may name a remote or unrelated directory. Only the caller
+    # validating an explicitly selected local project should resolve paths.
+    value = re.sub(r'-+', '-', re.sub(r'[/\\:]', '-', os.fspath(cwd))).strip('-')
+    if value in ('.', '..'):
+        return 'unknown'
+    raw = value.encode('utf-8')
+    if len(raw) <= 255:
+        return value
+    hashed = 5381
+    for byte in raw:
+        hashed = ((hashed * 33) ^ byte) & 0xffffffff
+    suffix = ''
+    while hashed:
+        hashed, digit = divmod(hashed, 36)
+        suffix = '0123456789abcdefghijklmnopqrstuvwxyz'[digit] + suffix
+    return raw[:180].decode('utf-8', errors='ignore') + '-' + (suffix or '0')
+
+
 def slug_for(cwd: str) -> str:
     """工作目录 -> 项目目录名（启发式，仅在反查表没命中时兜底）。
 

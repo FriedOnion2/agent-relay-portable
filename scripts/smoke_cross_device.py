@@ -22,7 +22,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'app'))
 from relay import preview, registry, session_store  # noqa: E402
 from relay.adapters.codex import CodexAdapter  # noqa: E402
-from smoke_codex_resume import AppServer, SESSION_ID, synthetic  # noqa: E402
+from smoke_codex_resume import AppServer, SESSION_ID, codex_binary, codex_version, synthetic  # noqa: E402
 
 
 class Responses(BaseHTTPRequestHandler):
@@ -148,7 +148,7 @@ def snapshot(folder):
 
 
 def run(phase, incoming, output):
-    if not shutil.which('codex'):
+    if not codex_binary():
         raise RuntimeError('Codex is required; missing clients cannot pass the release gate')
     expected_os = 'Linux' if phase == 'ubuntu' else 'Windows'
     assert platform.system() == expected_os, (phase, platform.system())
@@ -193,15 +193,10 @@ def run(phase, incoming, output):
         shutil.copyfile(package, output / 'codex.zip')
         receipt = {'platform': platform.system(), 'package': 'codex.zip', 'markers': markers,
                    'sha256': hashlib.sha256(package.read_bytes()).hexdigest(),
-                   'client': subprocess_version(), 'phase': phase}
+                   'client': codex_version(str(home), str(cwd)), 'phase': phase}
         (output / 'receipt.json').write_text(json.dumps(receipt, ensure_ascii=False, indent=2), encoding='utf-8')
         print('PASS: %s; native package, mapped project, preserved tools/reasoning, '
               'real Codex continuation + restart persistence, conflict no-overwrite; %s' % (phase, receipt['client']))
-
-
-def subprocess_version():
-    import subprocess
-    return subprocess.check_output([shutil.which('codex'), '--version'], encoding='utf-8').strip()
 
 
 if __name__ == '__main__':

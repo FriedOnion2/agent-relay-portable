@@ -62,6 +62,17 @@ class CodexSmokeTests(unittest.TestCase):
         self.assertNotIn('OPENAI_API_KEY', env)
         self.assertEqual(env['GIT_ALLOW_PROTOCOL'], 'file')
         self.assertEqual(env['GIT_TERMINAL_PROMPT'], '0')
+        self.assertEqual(env['NO_PROXY'].split(','), ['127.0.0.1', 'localhost', '::1'])
+
+    def test_version_uses_the_same_client_and_isolated_profile(self):
+        with patch.dict(smoke.os.environ, {'RELAY_CODEX_BIN': 'fixture-codex', 'OPENAI_API_KEY': 'unused'}), \
+                patch.object(smoke.subprocess, 'check_output', return_value='codex-cli 0.1.0\n') as run:
+            self.assertEqual(smoke.codex_version('fixture-home', 'fixture-project'), 'codex-cli 0.1.0')
+        self.assertEqual(run.call_args.args[0], ['fixture-codex', '--version'])
+        self.assertEqual(run.call_args.kwargs['cwd'], 'fixture-project')
+        env = run.call_args.kwargs['env']
+        self.assertEqual(env['CODEX_HOME'], 'fixture-home')
+        self.assertNotIn('OPENAI_API_KEY', env)
 
     def test_shutdown_closes_input_waits_and_joins_reader_before_closing_output(self):
         server = self.server()
