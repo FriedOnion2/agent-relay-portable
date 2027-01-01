@@ -1,6 +1,6 @@
 # Compatibility summary
 
-This page covers the **2026-12-31 development build**. See the [Chinese evidence log](../reference/compatibility.md) for details and the [changelog](../../CHANGELOG.md) for published releases.
+This page covers **v1.7.0** and the client checks from December 31, 2026. See the [Chinese evidence log](../reference/compatibility.md) for details and the [changelog](../../CHANGELOG.md) for published releases.
 
 ## Current support
 
@@ -34,6 +34,8 @@ These Windows checks used temporary synthetic data without a real account, onlin
 | CodeBuddy Code | `2.192.0` | `--resume` rejected a missing ID, then accepted the same ID after import. The file stayed unchanged. Signed-in display and continuation remain untested |
 | Gemini CLI core | `0.74.1` | Generated JSON, JSONL patch and rewind |
 | OpenCode | `2.7.0` | Import one session and export it again to compare the text |
+
+[Cross-platform checks](https://github.com/FriedOnion2/agent-relay-portable/actions/runs/53046393066) also passed for Codex CLI 0.180.0 and DSH 0.4.0-rc.2 on Windows, macOS and Linux. A native Codex archive traveled from Windows to Ubuntu 22.04 and back to Windows. After each move, the client continued the session with a local test response and read it back after a restart.
 
 Claude desktop continuation, both WorkBuddy editions after restore, signed-in CodeBuddy continuation and real xAI web archives still need validation. In earlier WorkBuddy AI 5.8.4 checks, native reading and ZIP roundtrip passed but the restored copy was absent from the sidebar and global search.
 
