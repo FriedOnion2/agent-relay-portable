@@ -17,8 +17,12 @@ SCRIPTS = Path(__file__).resolve().parent
 CLIENTS = [
     ('Codex', 'smoke_codex_resume.py'),
     ('DSH', 'smoke_dsh_native.py'),
-    ('Claude Code', '需要登录才能续聊，且无法无头驱动'),
-    ('CodeBuddy', 'AgentRelay 只读取 CodeBuddy，没有写入路径可测'),
+    ('Grok Build', 'smoke_grok_export.py'),
+    ('Gemini CLI core', 'smoke_gemini_recording.py'),
+    ('OpenCode 2', 'smoke_opencode_session.py'),
+    ('Claude Agent SDK', 'smoke_claude_sdk.py'),
+    ('Claude Code', 'smoke_claude_code.py'),
+    ('CodeBuddy', 'smoke_codebuddy_resume.py'),
     ('WorkBuddy', '桌面应用，无法在无界面环境启动'),
     ('WorkBuddy AI (International)', '已覆盖隔离 JSONL 传输；桌面侧栏与真实续聊未验证'),
 ]

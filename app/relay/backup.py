@@ -110,17 +110,19 @@ def export(mode='all', agents=None, include_thinking=True, progress=None, cancel
         except (zstd.ZstdError, ValueError):
             return '', True
 
-    def add(agent, kind, source):
+    def add(agent, kind, source, read=None):
         nonlocal total, unchanged, finding_unscanned
         path = source.path if kind == 'session' else source
-        # Yuanbao can expose several logical sessions from one JSON file.
-        entry = source.id if kind == 'session' and agent == 'yuanbao' else None
+        # One physical JSON export or SQLite database may hold many sessions.
+        entry = source.id if kind == 'session' and agent in ('yuanbao', 'dsh_sqlite') else None
         identity = (kind, str(Path(path).resolve()), entry)
         if identity in seen:
             return
         key = uuid.uuid4().hex
         if mode == 'markdown':
-            conv = registry.get(agent).read(source.id)
+            conv = read()
+            if scope and scope not in (conv.cwd or '').replace('\\', '/').casefold():
+                raise ValueError(message_text('err.session_changed_during_scan'))
             if conv.truncated:
                 _fail('incomplete')
             if redact_secrets:
@@ -131,12 +133,16 @@ def export(mode='all', agents=None, include_thinking=True, progress=None, cancel
             if redact_secrets:
                 text = sensitive.redact_text(text)
             content = {'conversations/%s/%s.md' % (agent, key): (text.encode('utf-8'), False)}
-            item = {'key': key, 'agent': agent, 'title': source.title, 'id': source.id}
+            item = {'key': key, 'agent': agent, 'title': conv.title, 'id': source.id}
             if redact_secrets:
-                item.update(title=sensitive.redact_text(source.title), id=sensitive.redact_text(source.id))
+                item.update(title=sensitive.redact_text(conv.title), id=sensitive.redact_text(source.id))
         else:
-            _, manifest, native = (session_store.collect_session(agent, source.id) if kind == 'session'
+            _, manifest, native = (session_store.collect_session(agent, source.id, read=read) if kind == 'session'
                                    else skill_store.collect_skill(agent, source))
+            if kind == 'session':
+                source.check_current()
+                if scope and scope not in (manifest['session'].get('cwd') or '').replace('\\', '/').casefold():
+                    raise ValueError(message_text('err.session_changed_during_scan'))
             metadata, _ = archive.prepare_manifest(manifest, native)
             origin = preview.fingerprint(str(Path(path).resolve()) if kind == 'skill' else str(registry.get(agent).home))
             entry_key, stamp = _item_fingerprint(metadata, origin)
@@ -181,7 +187,7 @@ def export(mode='all', agents=None, include_thinking=True, progress=None, cancel
             return {'ok': False, 'canceled': True, 'processed': len(items), 'errors': errors}
         try:
             source = registry.get(agent)
-            for row in source.discover():
+            for row, read in registry.session_readers(source, lambda: cancel and cancel.is_set()):
                 if cancel and cancel.is_set():
                     return {'ok': False, 'canceled': True, 'processed': len(items), 'errors': errors}
                 project_path = (row.cwd or '').replace('\\', '/').casefold()
@@ -191,13 +197,17 @@ def export(mode='all', agents=None, include_thinking=True, progress=None, cancel
                 if cutoff is not None and stamp is not None and stamp < cutoff:
                     continue
                 try:
-                    add(agent, 'session', row)
+                    if not row.readable:
+                        raise ValueError(row.error or message_text('msg.session_unreadable'))
+                    add(agent, 'session', row, read)
                 except (OSError, ValueError, KeyError) as exc:
                     # Capacity errors abort instead of labelling a truncated
                     # archive as a complete backup.
                     if exc.args and getattr(exc.args[0], 'code', '') == 'msg.backup_limit':
                         raise
                     errors.append({'agent': agent, 'id': row.id, 'error': error_text(exc)})
+            if cancel and cancel.is_set():
+                return {'ok': False, 'canceled': True, 'processed': len(items), 'errors': errors}
             if mode == 'all' and 'skill_store' in source.info().get('capabilities', []):
                 discovered = skill_store.discover_skills(agent)
                 errors.extend(dict(row, agent=agent) for row in discovered['errors'])
@@ -428,11 +438,13 @@ def _plan(manifest, files, options):
                         row['reason'] = message_text('msg.backup_exists')
                     else:
                         data = session_store.SessionPackage(inner, _members(item, files))
-                        if data.google_conversation is None and not Path(row['cwd']).is_absolute():
+                        if data.context_conversation is None and not Path(row['cwd']).is_absolute():
                             _fail('project_required')
                         # The shared native preview validates directory existence
                         # and Windows path rules before any target writes.
-                        preview.package_report(data, row['cwd'], row['session_id'], 'none')
+                        plan = preview.package_report(data, row['cwd'], row['session_id'], 'none')
+                        if plan['blockers']:
+                            raise ValueError(plan['blockers'][0])
                         existing[agent].add(sid)
                 else:
                     row['title'] = inner['skill']['name']

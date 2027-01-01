@@ -20,13 +20,39 @@ def check_token(expected, actual):
         raise ValueError(message_text('msg.the_source_target_directory_or_options_changed_preview_again_and_confirm'))
 
 
-def prepare(conv, new_title=None):
-    result = replace(conv, turns=[replace(turn, blocks=[
-        ir.Block.text_block('[原始内容块]\n' + json.dumps(block.meta, ensure_ascii=False))
-        if block.kind == ir.RAW else block for block in turn.blocks]) for turn in conv.turns])
-    if new_title:
-        result.title = new_title
-    return result
+def _can_write(role, block, target, options):
+    if target != 'dsh' and role not in (ir.USER, ir.ASSISTANT):
+        return False
+    if block.kind == ir.RAW:
+        return bool(block.meta) and not options.get('redact_secrets')
+    if block.kind == ir.IMAGE:
+        return target == 'dsh'
+    if block.kind == ir.TEXT:
+        return bool(block.text.strip())
+    if target != 'dsh' and role != ir.ASSISTANT:
+        return False
+    if block.kind == ir.THINKING:
+        return options.get('include_thinking', True) and bool(block.text.strip())
+    return block.kind in (ir.TOOL_CALL, ir.TOOL_RESULT)
+
+
+def prepare(conv, target, options):
+    turns = []
+    for turn in conv.turns:
+        blocks = []
+        for block in turn.blocks:
+            if not _can_write(turn.role, block, target, options):
+                continue
+            if block.kind == ir.RAW:
+                value = ir.tool_payload(block.meta, [])
+                block = ir.Block.text_block('[原始内容块]\n' + json.dumps(value, ensure_ascii=False))
+            elif block.kind == ir.IMAGE:
+                block = ir.Block(ir.IMAGE)
+            blocks.append(block)
+        if blocks:
+            turns.append(replace(turn, blocks=blocks))
+    result = replace(conv, turns=turns, title=options.get('new_title') or conv.title)
+    return sensitive.redact_conversation(result) if options.get('redact_secrets') else result
 
 
 def source_files(conv):
@@ -35,7 +61,13 @@ def source_files(conv):
     if not conv.path or not Path(conv.path).is_file():
         return {}
     path = Path(conv.path)
+    if conv.source == 'dsh_sqlite' and path.suffix == '.sqlite':
+        # The report already fingerprints the selected, normalized session.
+        # Never read the entire multi-session database into a preview.
+        return {}
     files = [path]
+    if conv.source == 'grok' and path.suffix == '.jsonl':
+        files.append(path.parent / 'summary.json')
     if conv.meta.get('source_format') == 'codebuddy-ide-manifest':
         manifest = json.loads(archive.read_file(path).decode('utf-8'))
         for row in manifest.get('messages', []):
@@ -74,11 +106,14 @@ def report(conv, target, options, destination, native=False):
     if not conv.turns and not native:
         blockers.append(message_text('msg.the_source_session_has_nothing_to_migrate_the_file_is_empty_or_cannot_be_parsed'))
     if native:
+        if conv.meta.get('native_blocker'):
+            blockers.append(conv.meta['native_blocker'])
         counts['preserved'][message_text('msg.native_records_original_format_kept')] = len(conv.turns)
         counts['degraded'][message_text('msg.project_metadata_mapped_to_the_new_directory')] = 1
         counts['unknown'][message_text('msg.attachments_side_channel_subagents_app_databases_and_full_resume_state')] = 1
         warnings += [message_text('msg.old_paths_inside_history_text_and_tool_arguments_are_not_rewritten_automatically'), message_text('msg.an_existing_id_is_never_overwritten_resuming_in_the_target_app_must_be_checked_s')]
     else:
+        writable = False
         pending, paired, used = {}, set(), set()
         if target == 'dsh':
             for turn in conv.turns:
@@ -91,24 +126,28 @@ def report(conv, target, options, destination, native=False):
                         paired.add(id(b))
         for turn in conv.turns:
             for b in turn.blocks:
+                supported = _can_write(turn.role, b, target, options)
+                writable |= supported
                 category, label = 'preserved', {ir.TEXT:message_text('msg.text'), ir.TOOL_CALL:message_text('msg.tool_calls'),
                     ir.TOOL_RESULT:message_text('ui.tool_result'), ir.THINKING:message_text('msg.thinking'), ir.IMAGE:message_text('msg.images'), ir.RAW:message_text('msg.raw_blocks')}.get(b.kind, b.kind)
                 if target != 'dsh' and turn.role not in (ir.USER, ir.ASSISTANT):
                     category, label = 'dropped', message_text('msg.source_system_context')
-                elif b.kind == ir.RAW:
+                elif b.kind == ir.RAW and supported:
                     category, label = 'degraded', message_text('msg.unknown_content_blocks_turned_into_annotated_text')
                 elif target != 'dsh' and turn.role == ir.USER and b.kind not in (ir.TEXT, ir.IMAGE):
                     category, label = 'dropped', message_text('msg.kind_in_user_turns', kind=b.kind)
                 elif b.kind == ir.THINKING:
-                    if not options.get('include_thinking', True):
+                    if not supported:
                         category, label = 'dropped', message_text('msg.thinking_excluded_by_option')
                     else:
                         category, label = 'degraded', message_text('msg.readable_thinking_text_signatures_and_encrypted_state_are_not_kept')
                 elif b.kind == ir.IMAGE:
-                    if target == 'dsh' or (turn.role == ir.USER and b.text):
+                    if supported:
                         category, label = 'degraded', message_text('msg.image_description_metadata_native_image_features_are_not_kept')
                     else:
                         category, label = 'dropped', message_text('msg.images_and_binary_image_content')
+                elif not supported:
+                    category = 'dropped'
                 elif target == 'dsh' and b.kind in (ir.TOOL_CALL, ir.TOOL_RESULT) and id(b) not in paired:
                     category, label = 'degraded', message_text('msg.unpaired_or_duplicate_tool_records_turned_into_history_text')
                 elif target == 'dsh' and turn.role == ir.SYSTEM:
@@ -118,6 +157,8 @@ def report(conv, target, options, destination, native=False):
                 elif b.kind not in (ir.TEXT, ir.TOOL_CALL, ir.TOOL_RESULT):
                     category, label = 'unknown', message_text('msg.unknown_block_kind', kind=b.kind)
                 counts[category][label] += 1
+        if conv.turns and not writable:
+            blockers.append(message_text('err.migration_empty_selection'))
         enc = (conv.meta or {}).get('encrypted_reasoning', 0)
         if enc:
             counts['dropped'][message_text('msg.encrypted_thinking_encrypted_at_the_source_cannot_be_read')] += enc
@@ -137,7 +178,8 @@ def report(conv, target, options, destination, native=False):
             warnings.append(message_text('msg.detected_value_suspected_secrets_value2_migration_copies_them_into_the_target_app_unchange', value=findings['total'], value2=sensitive.summary_line(findings)))
     evidence = conv.to_dict()
     return dict(ok=True, mode='native' if native else 'convert', source=conv.source, id=conv.id, target=target,
-                title=conv.title, findings=findings, target_cwd=options.get('cwd') or conv.cwd, blockers=blockers,
+                title=sensitive.redact_text(conv.title) if options.get('redact_secrets') else conv.title,
+                findings=findings, target_cwd=options.get('cwd') or conv.cwd, blockers=blockers,
                 token=fingerprint({'conversation':evidence, 'files':source_files(conv), 'options':options, 'target':target, 'destination':destination}),
                 warnings=list(dict.fromkeys(warnings)),
                 **{key:[{'item':label, 'count':count} for label,count in values.items()] for key,values in counts.items()})
@@ -184,9 +226,9 @@ def package(package_path, cwd, session_id=None, dsh_compression='zstd'):
 
 def package_report(data, cwd, session_id=None, dsh_compression='zstd'):
     from . import session_store, registry
-    if data.google_conversation is not None:
-        from . import google_context
-        return google_context.report(data, cwd, session_id)
+    if data.context_conversation is not None:
+        from . import context_store
+        return context_store.report(data, cwd, session_id)
     if data.yuanbao_row is not None:
         from . import yuanbao
         return yuanbao.package_report(data.manifest, data.yuanbao_row, cwd, session_id, dsh_compression)

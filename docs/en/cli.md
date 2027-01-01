@@ -20,6 +20,28 @@ RELAY_LANG=en python3 app/cli.py doctor
 
 `--lang` wins over the environment variable, and an unknown language falls back to Chinese. The language is **not** taken from your system locale, so existing scripts keep their output. `--json` output is unaffected; the Markdown written by `export` follows the chosen language.
 
+## Conversation history conversion
+
+`convert-session <source> <ID>` reads one local session into a new file. Use the full ID from `list`. Source-specific read limits apply and output is limited to 32 MiB. Use `--preview` to check what will be kept and omitted.
+
+```bash
+python3 app/cli.py --lang en list grok
+python3 app/cli.py --lang en convert-session grok SESSION_ID --to messages-jsonl --redact-secrets --preview
+python3 app/cli.py --lang en convert-session grok SESSION_ID --to messages-jsonl --redact-secrets -o grok.jsonl
+```
+
+`convert-file <file> --preview` lists conversations and export counts without writing a file. Select one with `--number N` (one-based) or omit it for all. Use `-o` to create a new file. Existing files are never overwritten.
+
+```bash
+python3 app/cli.py --lang en convert-file conversations.json --preview
+python3 app/cli.py --lang en convert-file conversations.json --number 2 --to markdown --redact-secrets -o handoff.md
+python3 app/cli.py --lang en convert-file history.jsonl --to agentrelay-json -o archive.json
+```
+
+The reader recognizes the active ChatGPT branch, Claude and Grok web exports, OpenCode, Gemini CLI, AgentRelay and generic message JSON/JSONL. Use `--from` to constrain detection. Targets are `markdown` (default), `txt`, `messages-json`, `messages-jsonl`, `agentrelay-json`, `gemini-session` and `opencode-session`.
+
+Both commands accept `--include-thinking` for readable thinking and `--redact-secrets` for redaction. Gemini CLI and OpenCode 2 require one conversation and always keep only redacted user and assistant text. For `convert-file`, input and output are each limited to 32 MiB, with at most 4,096 conversations, 100,000 messages and 64 levels of nesting. Conversion leaves client profiles untouched. See the [format guide and working examples](convert-history.md).
+
 ## Batch backup and import
 
 `backup` exports a full native backup, sessions only, or a ZIP of Markdown reading files. All three return JSON with the archive path, counts and errors. Without `--agents`, it scans built-in local sources. Partial exports return a nonzero exit code, retain successful items and list failures in the manifest.
@@ -40,11 +62,12 @@ In `list`, `show`, `transfer` and similar commands, a "source" is one of:
 
 | Name | Meaning |
 |---|---|
-| `workbuddy` `dsh` `codebuddy` `claude` `claude_sdk` `codex` `yuanbao` | Sessions of that tool on this machine |
+| `workbuddy` `workbuddy_ai` `dsh` `codebuddy` `claude` `claude_sdk` `codex` | Read and write. Cross-client writes to CodeBuddy use the CLI format |
+| `yuanbao` `gemini` `antigravity` `gemini_apps` `grok` `dsh_sqlite` | Read-only sources. Migrate out to a writable target |
 | `windows_<name>` | The same tool's sessions on a mounted Windows partition (Ubuntu dual boot, read-only) |
 | `ubuntu_<name>` | Sessions in a backed-up Ubuntu user directory that Windows can access (read-only) |
 
-`yuanbao` is only available from export files brought in with `import-yuanbao`. **Migration targets** (`--to`) are limited to `workbuddy`, `dsh`, `claude` and `codex`; CodeBuddy, Claude Agent SDK and Yuanbao can only be read and exported.
+Only the seven names in the first row accept `transfer --to` or the cross-system prefixes. `grok` reads local Grok Build logs. For Grok web exports use `convert-file`. `dsh_sqlite` reads the database. Write DSH sessions with `--to dsh`. Yuanbao reads compatible JSON exports.
 
 Use the full session id from `list` (CodeBuddy and DSH ids may carry a path prefix); an abbreviation that matches several sessions is an error.
 

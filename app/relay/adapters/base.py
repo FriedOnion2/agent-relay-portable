@@ -9,9 +9,11 @@ from __future__ import annotations
 from ..messages import text as message_text
 
 import fnmatch
+import hashlib
 import os
 import ntpath
 import posixpath
+import stat
 from dataclasses import dataclass, asdict, replace
 from collections import OrderedDict
 from typing import Any, Dict, Iterable, Optional
@@ -33,9 +35,30 @@ def _norm_cwd(cwd: str) -> str:
     return normalized.lower() if windows else normalized
 
 
+def _file_stamp(path, content_limit=0, *, prefix=False):
+    st = os.stat(path)
+    digest = ''
+    if content_limit:
+        # A synced journal may change just one branch pointer while
+        # retaining its original size, creation time and modification time.
+        from .. import archive
+        if (prefix or st.st_size <= content_limit) and stat.S_ISREG(st.st_mode) and not archive.is_link(path):
+            hasher = hashlib.sha256()
+            with open(path, 'rb') as stream:
+                remaining = min(st.st_size, content_limit)
+                while remaining:
+                    chunk = stream.read(min(1024 * 1024, remaining))
+                    if not chunk:
+                        raise ValueError(message_text('err.session_changed_during_scan'))
+                    hasher.update(chunk)
+                    remaining -= len(chunk)
+            digest = hasher.hexdigest()
+    return st.st_size, st.st_mtime_ns, st.st_ctime_ns, st.st_ino, min(st.st_size, content_limit), digest
+
+
 @dataclass
 class SessionInfo:
-    """列表用的轻量会话信息（不读取全文）。"""
+    """列表缓存仅保留会话摘要和用于识别源文件变化的标记。"""
 
     source: str
     id: str
@@ -45,16 +68,29 @@ class SessionInfo:
     created_ms: Optional[int]
     updated_ms: Optional[int]
     size: int
-    turns: int
+    turns: Optional[int]  # Native summaries may omit a count.
     path: str
     readable: bool = True
     error: str = ""
     shared_store: bool = False
     native_id: str = ""
     variant_count: int = 1
+    dependencies: tuple = ()  # Internal files used by the index. Never expose these in list results.
+    dependency_digest: str = ""  # Content already read while resolving shared histories.
+    file_stamp: tuple = ()
+
+    def check_current(self):
+        if not self.file_stamp:
+            return
+        limit = max(1, self.file_stamp[-2]) if self.file_stamp[-1] else 0
+        if _file_stamp(self.path, limit, prefix=True) != self.file_stamp:
+            raise ValueError(message_text('err.session_changed_during_scan'))
 
     def to_dict(self) -> Dict[str, Any]:
         d = asdict(self)
+        d.pop("dependencies", None)
+        d.pop("dependency_digest", None)
+        d.pop("file_stamp", None)
         d["created"] = local_str(self.created_ms)
         d["updated"] = local_str(self.updated_ms)
         d["size_str"] = human_size(self.size)
@@ -118,10 +154,9 @@ class BaseAdapter:
         """本机的这个 agent 是否有数据目录。"""
         return bool(self.home and os.path.isdir(self.home))
 
-    def _cached_summary(self, path, load):
+    def _cached_summary(self, path, load, *, content_limit=0, prefix=False):
         """Cache small list rows only; changed files and failed reads are retried."""
-        st = os.stat(path)
-        stamp = (st.st_size, st.st_mtime_ns, st.st_ctime_ns)
+        stamp = _file_stamp(path, content_limit, prefix=prefix)
         cache = getattr(self, "_summary_cache", None)
         if cache is None:
             cache = self._summary_cache = OrderedDict()
@@ -130,8 +165,15 @@ class BaseAdapter:
             cache.move_to_end(path)
             return replace(cached[1])
         row = load()
+        if row is not None:
+            row.file_stamp = stamp
+            if stamp[-1]:
+                # Keep the digest of the visible parent prefix for Codex forks.
+                row.dependency_digest = (row.dependency_digest + ':' + stamp[-1]
+                                         if row.dependency_digest else stamp[-1])
         cache.pop(path, None)
-        if row is not None and row.readable:
+        # Shared histories can change or become ambiguous without a leaf edit.
+        if row is not None and row.readable and not row.dependencies:
             cache[path] = (stamp, replace(row))
             while len(cache) > self._summary_cache_limit:
                 cache.popitem(last=False)
@@ -237,18 +279,22 @@ class BaseAdapter:
 
     @staticmethod
     def _iter_files(root: str, pattern: str):
-        if not os.path.isdir(root):
+        from ..archive import is_link
+        if not os.path.isdir(root) or is_link(root):
             return
         def failed(exc):
             raise exc
         # An unreadable subtree is not an empty/deleted store. Indexing callers
         # must retain cached records when enumeration cannot complete.
         for dirpath, _dirnames, filenames in os.walk(root, onerror=failed):
-            _dirnames[:] = [name for name in _dirnames if not (name.startswith(".relay-") and name.endswith(".partial"))]
+            _dirnames[:] = [name for name in _dirnames
+                            if not (name.startswith(".relay-") and name.endswith(".partial"))
+                            and not is_link(os.path.join(dirpath, name))]
             for fn in filenames:
                 if fnmatch.fnmatch(fn, pattern):
                     p = os.path.join(dirpath, fn)
-                    yield p
+                    if not is_link(p) and os.path.isfile(p):
+                        yield p
 
     @staticmethod
     def _stat(path: str) -> Dict[str, Any]:

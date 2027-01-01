@@ -1,6 +1,6 @@
 # AgentRelay Portable documentation (English)
 
-AgentRelay Portable is a local tool for migrating, exporting, searching and storing conversations from AI coding assistants (WorkBuddy, DeepSeek Harness, CodeBuddy, Claude Code, Claude Agent SDK, Codex, Tencent Yuanbao). It listens only on the local machine, does not upload data and does not call models. Back to the [project home](../../README.en.md).
+AgentRelay Portable moves, converts and searches AI conversations offline. The development build has 13 built-in sources, seven native write targets and seven output formats. Start with a [sample export](../samples/conversations.json) or return to the [project home](../../README.en.md).
 
 > **About these pages.** The English documentation is a translation of selected Chinese pages and is **not complete**. The Chinese pages are the source of truth: when they differ, the Chinese text wins. Pages not translated yet are linked in Chinese.
 
@@ -14,6 +14,7 @@ The web interface is available in full in English and Chinese. On first load it 
 |---|---|
 | [Install and launch](install.md) | Release bundle, running from source, pip / pipx, ports, quitting |
 | [Tutorial: migrate one session](migrate-a-session.md) | Find, scan, dry-run, migrate, verify and undo, with the CLI |
+| [Convert conversation history](convert-history.md) | Convert a file or a local session, review omissions and import into Gemini CLI or OpenCode 2 |
 | [Configuration](configuration.md) | Where conversations are looked up, `config.json`, per-device settings |
 | [Troubleshooting](troubleshooting.md) | Launch problems, switching devices, search issues |
 

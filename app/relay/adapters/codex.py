@@ -24,6 +24,7 @@ from .. import ir
 from ..clean import strip_scaffolding, looks_like_system_prompt
 from ..paths import ensure_directory, iso, parse_jsonl_lines, read_jsonl, safe_ms, atomic_write, uuid7, now_ms, validate_session_id
 from .base import BaseAdapter, SessionInfo, ToolNameMap
+from .codex_history import History, RolloutLookup
 
 NAME_CACHE_BYTES = 2 * 1024 * 1024
 MAX_INDEX_BYTES = 32 * 1024 * 1024
@@ -51,6 +52,172 @@ def _content_to_text(items: Any) -> str:
     if isinstance(items, dict):
         return items.get("text") or json.dumps(items, ensure_ascii=False)
     return ""
+
+
+_CONTEXT_MARKERS = (
+    ("# AGENTS.md instructions", "</INSTRUCTIONS>"),
+    ("<hook_prompt ", "</hook_prompt>"),
+    ("<codex_internal_context", "</codex_internal_context>"),
+    *((f"<{tag}>", f"</{tag}>") for tag in (
+        "environment_context", "skill", "user_shell_command", "turn_aborted",
+        "subagent_notification", "recommended_plugins", "goal_context")),
+)
+
+
+def _context_text(value):
+    value = value.strip()
+    if value.startswith(("Another language model started to solve this problem and produced a summary of its thinking process.",
+                         "Warning: The maximum number of unified exec processes you can keep open is",
+                         "Warning: Your account was flagged for potentially high-risk cyber activity")):
+        return True
+    if value.startswith("Warning: apply_patch was requested via ") and value.endswith(
+            "Use the apply_patch tool instead of exec_command."):
+        return True
+    if value.startswith("<external_"):
+        tag, sep, _ = value.partition(">")
+        return bool(sep and value.endswith("</" + tag[1:] + ">"))
+    return any(value.startswith(start) and value.endswith(end) for start, end in _CONTEXT_MARKERS)
+
+
+def _instruction(record, payload):
+    """Cold-resume boundary for historical thread_rolled_back events."""
+    if (record.get("metadata") or {}).get("realtime_session_end_input") is True:
+        return False
+    if payload.get("type") == "agent_message":
+        return True
+    if payload.get("type") != "message":
+        return False
+    content = payload.get("content")
+    if payload.get("role") == ir.USER:
+        if isinstance(content, str):
+            return not _context_text(content)
+        return not any(_context_text(p.get("text", "")) for p in content or []
+                       if isinstance(p, dict) and p.get("type") == "input_text")
+    # Some client versions persisted inter-agent instructions as JSON text.
+    if payload.get("role") != ir.ASSISTANT or not isinstance(content, list) or len(content) != 1:
+        return False
+    part = content[0]
+    if not isinstance(part, dict) or part.get("type") not in ("input_text", "output_text"):
+        return False
+    raw = part.get("text") or ""
+    if not raw.lstrip().startswith("{") or '"trigger_turn"' not in raw:
+        return False
+    try:
+        item = json.loads(raw)
+    except (ValueError, RecursionError):
+        return False
+    return (isinstance(item, dict) and type(item.get("trigger_turn")) is bool
+            and all(isinstance(item.get(key), str) for key in ("author", "recipient", "content")))
+
+
+def _same_user_event(content, event):
+    """Only an adjacent matching event describes the same user instruction."""
+    if isinstance(content, str):
+        content = [{"type": "input_text", "text": content}]
+    parts, images, file_ids, order, audio = [], [], [], [], []
+    for part in content or ():
+        if not isinstance(part, dict):
+            return False
+        kind = part.get("type")
+        if kind == "input_text":
+            parts.append(part.get("text", ""))
+        elif kind == "input_image" and "image_url" in part:
+            images.append(part["image_url"])
+            order.append("inline")
+        elif kind == "input_image" and "file_id" in part:
+            file_ids.append(part["file_id"])
+            order.append("file")
+        elif kind == "input_audio" and ("audio_url" in part or "file_id" in part):
+            key = "audio_url" if "audio_url" in part else "file_id"
+            audio.append({key: part[key]})
+        else:
+            return False
+    if (event.get("local_images") or event.get("local_audio") or "".join(parts) != event.get("message")
+            or images != (event.get("images") or []) or file_ids != (event.get("file_ids") or [])):
+        return False
+    recorded = event.get("image_order") or []
+    if len(recorded) == len(order) and order != recorded:
+        return False
+    inline, refs = event.get("audio") or [], event.get("audio_references")
+    kinds = event.get("audio_order") or []
+    if kinds and len(kinds) == len(inline) + len(refs or []):
+        urls, files = iter(inline), iter(refs or [])
+        expected = [{"audio_url": next(urls, None)} if k == "inline" else next(files, None) for k in kinds]
+    else:
+        expected = refs if refs is not None else [{"audio_url": url} for url in inline]
+    return audio == expected
+
+
+class _Replay:
+    """Store small instruction checkpoints. Listing does not retain whole transcripts."""
+
+    def __init__(self, conv=None):
+        self.conv = conv
+        self.count = self.encrypted = 0
+        self.last_role = None
+        self.first_user = ""
+        self.checkpoints = []
+        self.rewound = False
+        self.pending_user = None
+        self.pending_delivery = False
+
+    def rollback(self, count):
+        if type(count) is not int or not 0 <= count <= 0xffffffff:
+            raise ValueError(message_text('err.codex_rollback'))
+        if not count or not self.checkpoints:
+            return
+        cut = max(0, len(self.checkpoints) - count)
+        self.count, self.last_role, self.first_user, self.encrypted, block_count = self.checkpoints[cut]
+        del self.checkpoints[cut:]
+        self.rewound = True
+        if self.conv is not None:
+            del self.conv.turns[self.count:]
+            if self.count:
+                del self.conv.turns[-1].blocks[block_count:]
+
+    def _checkpoint(self):
+        last = len(self.conv.turns[-1].blocks) if self.conv is not None and self.count else 0
+        self.checkpoints.append((self.count, self.last_role, self.first_user, self.encrypted, last))
+
+    def observe(self, record, payload, ts, response_blocks):
+        kind, event = record.get("type"), payload.get("type")
+        user, delivery = self.pending_user, self.pending_delivery
+        self.pending_user, self.pending_delivery = None, False
+        if kind == "event_msg":
+            if event == "thread_rolled_back":
+                self.rollback(payload.get("num_turns"))
+            elif event == "user_message" and (user is None or not _same_user_event(user, payload)):
+                self._checkpoint()
+                value = payload.get("message")
+                if isinstance(value, str) and value:
+                    role, blocks = response_blocks({"role": "user", "type": "message", "content": value})
+                    self.append(payload, role, blocks, ts)
+        elif kind in ("inter_agent_communication", "inter_agent_communication_metadata"):
+            self._checkpoint()
+            self.pending_delivery = kind == "inter_agent_communication_metadata"
+        elif kind == "response_item":
+            if not (delivery and event == "agent_message") and _instruction(record, payload):
+                self._checkpoint()
+                if event == "message" and payload.get("role") == ir.USER:
+                    self.pending_user = payload.get("content")
+            role, blocks = response_blocks(payload)
+            self.append(payload, role, blocks, ts)
+
+    def append(self, payload, role, blocks, ts):
+        if not blocks:
+            if payload.get("type") == "reasoning" and payload.get("encrypted_content"):
+                self.encrypted += 1
+            return
+        if role == ir.USER or self.last_role != ir.ASSISTANT:
+            self.count += 1
+            if self.conv is not None:
+                self.conv.turns.append(ir.Turn(role=role, ts=iso(ts) if ts is not None else None,
+                    source_type="response_item/message" if role == ir.USER else "codex-turn"))
+        if self.conv is not None:
+            self.conv.turns[-1].blocks.extend(blocks)
+        if role == ir.USER and not self.first_user:
+            self.first_user = ir.summarize_line(blocks[0].text, 60)
+        self.last_role = role
 
 
 class CodexAdapter(BaseAdapter):
@@ -104,8 +271,12 @@ class CodexAdapter(BaseAdapter):
             self._name_cache = (snapshot, out)
         return out
 
-    def discover(self) -> Iterable[SessionInfo]:
-        rows = list(self._rollouts())
+    def discover(self, *, names=None, lookup=None, stopped=None) -> Iterable[SessionInfo]:
+        rows = []
+        for row in self._rollouts(names, lookup):
+            if stopped and stopped():
+                return
+            rows.append(row)
         counts = Counter(row.id for row in rows)
         for row in rows:
             row.native_id = row.id
@@ -114,8 +285,10 @@ class CodexAdapter(BaseAdapter):
                 row.id = self._selector(row)
             yield row
 
-    def _rollouts(self) -> Iterable[SessionInfo]:
-        names = self._name_index()
+    def _rollouts(self, names=None, lookup=None) -> Iterable[SessionInfo]:
+        lookup = lookup or RolloutLookup(self)
+        if names is None:
+            names = self._name_index()
         for path in self._iter_files(self.home, "rollout-*.jsonl*"):
             if path.endswith(".jsonl.zst"):
                 # Codex prefers the plain sibling while materializing a rollout.
@@ -124,8 +297,9 @@ class CodexAdapter(BaseAdapter):
             elif not path.endswith(".jsonl"):
                 continue
             try:
-                info = self._cached_summary(path, lambda path=path: self._peek(path))
-            except (ValueError, AttributeError, TypeError) as exc:
+                info = self._cached_summary(path, lambda path=path: self._peek(path, lookup),
+                                            content_limit=MAX_SCAN_BYTES)
+            except (ValueError, AttributeError, TypeError, OSError, OverflowError, RecursionError) as exc:
                 stem = os.path.basename(path).rsplit(".jsonl", 1)[0]
                 sid = stem[-36:] if len(stem) >= 36 else stem
                 stat = self._stat(path)
@@ -154,17 +328,16 @@ class CodexAdapter(BaseAdapter):
             return matches[0] if matches else None
         return super().find_path(sid)
 
-    def _peek(self, path: str) -> Optional[SessionInfo]:
+    def _peek(self, path: str, lookup=None) -> Optional[SessionInfo]:
         st = self._stat(path)
         sid = None
         cwd = ""
         model = ""
         created_ms = None
         updated_ms = None
-        turns = 0
-        last_role = None
-        first_user = ""
-        for rec, _trunc in read_jsonl(path, MAX_SCAN_BYTES, strict=path.endswith(".zst")):
+        replay = _Replay()
+        history = History(lookup or RolloutLookup(self), MAX_SCAN_BYTES)
+        for rec in history.records(path):
             rt = rec.get("type")
             pl = rec.get("payload") or {}
             ts = safe_ms(rec.get("timestamp"))
@@ -174,14 +347,7 @@ class CodexAdapter(BaseAdapter):
                 model = pl.get("model") or pl.get("model_provider") or ""
             elif rt == "turn_context":
                 cwd = cwd or pl.get("cwd") or ""
-            elif rt == "response_item":
-                role, blocks = self._response_blocks(pl)
-                if blocks:
-                    if role == ir.USER or last_role != ir.ASSISTANT:
-                        turns += 1
-                    last_role = role
-                    if role == ir.USER and not first_user:
-                        first_user = ir.summarize_line(blocks[0].text, 60)
+            replay.observe(rec, pl, ts, self._response_blocks)
             if ts is not None:
                 created_ms = ts if created_ms is None else min(created_ms, ts)
                 updated_ms = ts if updated_ms is None else max(updated_ms, ts)
@@ -193,10 +359,11 @@ class CodexAdapter(BaseAdapter):
         if not sid:
             sid = os.path.splitext(os.path.basename(path))[0]
         return SessionInfo(
-            source=self.name, id=str(sid), title=first_user or message_text('ui.untitled_session'),
+            source=self.name, id=str(sid), title=replay.first_user or message_text('ui.untitled_session'),
             cwd=cwd.replace("\\", "/"), model=model,
             created_ms=created_ms, updated_ms=updated_ms or st["updated_ms"],
-            size=st["size"], turns=turns, path=path,
+            size=st["size"], turns=replay.count, path=path, dependencies=tuple(history.dependencies),
+            dependency_digest=history.parent_digest.hexdigest() if history.dependencies else "",
         )
 
     # ---------------- 读取 ----------------
@@ -233,8 +400,11 @@ class CodexAdapter(BaseAdapter):
         if kind in ("function_call_output", "custom_tool_call_output"):
             # Relay's lossless error annotation is separate from Codex's native
             # text output. Do not infer failure from arbitrary output strings.
-            return role, [ir.Block.tool_result(payload.get("call_id") or "", message_text(payload.get("output")) or "",
-                                              payload.get("relay_is_error") is True)]
+            parts = []
+            output = ir.tool_payload(payload.get("output"), parts)
+            parts.append(ir.Block.tool_result(payload.get("call_id") or "", message_text(output) or "",
+                                              payload.get("relay_is_error") is True))
+            return role, parts
         if kind == "web_search_call":
             return role, [ir.Block.tool_call(payload.get("call_id") or payload.get("id") or "", "WebSearch",
                                              json.dumps(payload.get("action") or {}, ensure_ascii=False))]
@@ -246,25 +416,17 @@ class CodexAdapter(BaseAdapter):
             raise FileNotFoundError(message_text('err.codex_session_not_found_sid', sid=sid))
         return self._parse(path)
 
-    def _parse(self, path: str) -> ir.Conversation:
-        names = self._name_index()
+    def _parse(self, path: str, *, names=None, lookup=None) -> ir.Conversation:
+        if names is None:
+            names = self._name_index()
         conv = ir.Conversation(source=self.name, path=path,
                                truncated=os.path.getsize(path) > MAX_SCAN_BYTES)
-        pending_assistant: Optional[ir.Turn] = None
-
-        def flush():
-            nonlocal pending_assistant
-            if pending_assistant and pending_assistant.blocks:
-                conv.turns.append(pending_assistant)
-            pending_assistant = None
-
-        def ensure_assistant(ts_ms):
-            nonlocal pending_assistant
-            if pending_assistant is None:
-                pending_assistant = ir.Turn(role=ir.ASSISTANT, ts=iso(ts_ms), source_type="codex-turn")
-
-        for rec, truncated in read_jsonl(path, MAX_SCAN_BYTES, strict=path.endswith(".zst")):
-            conv.truncated = conv.truncated or truncated
+        if conv.truncated:
+            # A partial replay could include content later removed by a rollback.
+            return conv
+        replay = _Replay(conv)
+        history = History(lookup or RolloutLookup(self), MAX_SCAN_BYTES)
+        for rec in history.records(path):
             rt = rec.get("type")
             pl = rec.get("payload") or {}
             ts = safe_ms(rec.get("timestamp"))
@@ -272,7 +434,7 @@ class CodexAdapter(BaseAdapter):
             if rt == "session_meta":
                 conv.id = str(pl.get("id") or pl.get("session_id") or conv.id)
                 conv.cwd = (pl.get("cwd") or "").replace("\\", "/")
-                conv.created_at = conv.created_at or iso(ts)
+                conv.created_at = conv.created_at or (iso(ts) if ts is not None else None)
                 conv.meta.update({
                     "originator": pl.get("originator"),
                     "cli_version": pl.get("cli_version"),
@@ -289,30 +451,26 @@ class CodexAdapter(BaseAdapter):
                 if not conv.model and pl.get("model"):
                     conv.model = pl["model"]
 
-            elif rt == "response_item":
-                role, blocks = self._response_blocks(pl)
-                if blocks:
-                    if role == ir.USER:
-                        flush()
-                        conv.turns.append(ir.Turn(role=role, blocks=blocks, ts=iso(ts),
-                                                  source_type="response_item/message"))
-                    else:
-                        ensure_assistant(ts)
-                        pending_assistant.blocks.extend(blocks)
-                elif pl.get("type") == "reasoning" and pl.get("encrypted_content"):
-                    conv.meta["encrypted_reasoning"] = conv.meta.get("encrypted_reasoning", 0) + 1
+            replay.observe(rec, pl, ts, self._response_blocks)
 
-            # event_msg / token_usage_record 与迁移无关，忽略
-
-            if ts:
+            if ts is not None:
                 conv.updated_at = iso(ts)
 
-        flush()
+        if history.has_parent or history.has_hidden_prefix:
+            conv.meta["native_blocker"] = message_text('err.codex_dependent_native')
+            if not conv.turns:
+                conv.meta["history_cleared"] = True
+        if history.external_images:
+            conv.meta.setdefault("notes", []).append(message_text('msg.codex_external_images'))
+        if replay.encrypted:
+            conv.meta["encrypted_reasoning"] = replay.encrypted
+        if replay.rewound and not conv.turns:
+            conv.meta["history_cleared"] = True
         if not conv.id:
             conv.id = os.path.splitext(os.path.basename(path))[0]
         if not conv.title:
-            conv.title = conv.first_user_text(60)
-        return conv
+            conv.use_display_title(conv.first_user_text(60))
+        return ir.filter_tool_payloads(conv)
 
     # ---------------- 写入 ----------------
 

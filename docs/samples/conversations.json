@@ -1,0 +1,27 @@
+{
+  "conversations": [
+    {
+      "title": "Atlas · Offline launch",
+      "messages": [
+        {"role": "user", "content": "What should we test on a clean machine?"},
+        {"role": "assistant", "content": "Disconnect the network, start the app and open a sample conversation."}
+      ]
+    },
+    {
+      "title": "Atlas · Release checklist",
+      "messages": [
+        {"role": "user", "content": "Did the package verification pass?", "timestamp": "2026-12-30T09:00:00Z"},
+        {
+          "role": "assistant",
+          "timestamp": "2026-12-30T09:01:00Z",
+          "content": [
+            {"type": "thinking", "thinking": "Synthetic example of an optional thinking block."},
+            {"type": "tool_call", "id": "verify-1", "name": "check_package", "arguments": {"package": "atlas.zip"}},
+            {"type": "tool_result", "tool_call_id": "verify-1", "content": "Three files verified.", "is_error": false},
+            {"type": "text", "text": "Yes. All three files match the release manifest."}
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -48,6 +48,226 @@ class CorpusTests(unittest.TestCase):
         self.assertEqual(self.store.search('发布')['results'],[])
         self.assertFalse((self.root/'index').exists())
 
+    def trace_update(self, **kwargs):
+        statements = []
+        connect = self.store._connect
+
+        def traced(write=False):
+            db = connect(write=write)
+            db.set_trace_callback(statements.append)
+            return db
+
+        with patch.object(self.store, '_connect', side_effect=traced):
+            result = self.store.update(sources=['workbuddy'], **kwargs)
+        self.assertTrue(result['ok'], result['errors'])
+        return result, statements
+
+    def test_unchanged_local_and_package_scans_have_no_per_document_writes(self):
+        for sid in ('two', 'three', 'four'):
+            self.source.write(workflow(), session_id=sid)
+        with patch.dict(registry._CACHE, {'workbuddy': self.source}, clear=True):
+            session_store.store_session('workbuddy', 'one', self.root / 'storage')
+        self.assertEqual(self.store.update(sources=['workbuddy'])['indexed'], 5)
+        stamp = self.store.path.stat().st_mtime_ns
+        result, sql = self.trace_update()
+        self.assertEqual(result['unchanged'], 5)
+        self.assertEqual([s for s in sql if s.startswith(('UPDATE ', 'INSERT ', 'DELETE ', 'COMMIT'))], [])
+        self.assertEqual(self.store.path.stat().st_mtime_ns, stamp)
+
+    def test_one_discovery_pass_and_no_fts_scan_for_every_insert(self):
+        for i in range(8):
+            self.source.write(workflow(), session_id='row-%d' % i)
+        with patch.object(registry, 'get', return_value=self.source), \
+                patch.object(self.source, 'discover', wraps=self.source.discover) as scans:
+            result, sql = self.trace_update(packages=False)
+        self.assertEqual(result['indexed'], 9)
+        self.assertEqual(scans.call_count, 1)
+        self.assertFalse(any(s.startswith('DELETE FROM search_fts WHERE key=') for s in sql))
+
+    def test_duplicate_ids_are_never_silently_bound_to_a_path(self):
+        self.update()
+        row = next(self.source.discover())
+        other = Path(self.source.home) / 'other' / 'one.jsonl'
+        other.parent.mkdir()
+        shutil.copyfile(row.path, other)
+        result = self.update()
+        self.assertFalse(result['ok'])
+        self.assertEqual(result['indexed'], 0)
+        self.assertTrue(self.store.search()['results'][0]['offline'])
+
+    def test_failed_source_keeps_undiscovered_records_until_next_clean_scan(self):
+        self.source.write(workflow(), session_id='two')
+        self.update()
+        paths = {row.id: Path(row.path) for row in self.source.discover()}
+        paths['one'].unlink()
+        with paths['two'].open('a', encoding='utf-8') as handle:
+            handle.write('\n')
+        with patch.object(registry, 'get', return_value=self.source), \
+                patch.object(self.source, '_parse', side_effect=PermissionError('busy')):
+            self.assertFalse(self.update()['ok'])
+        rows = self.store.search()['results']
+        self.assertEqual({row['sid'] for row in rows}, {'one', 'two'})
+        self.assertTrue(all(row['offline'] for row in rows))
+        self.assertTrue(self.update()['ok'])
+        self.assertEqual([row['sid'] for row in self.store.search()['results']], ['two'])
+        self.assertFalse(self.store.search()['results'][0]['offline'])
+
+    def test_canceled_scan_never_purges_even_when_canceled_after_last_row(self):
+        self.source.write(workflow(), session_id='two')
+        self.update()
+        Path(next(row.path for row in self.source.discover() if row.id == 'two')).unlink()
+        cancel = threading.Event()
+        result = self.update(cancel=cancel, progress=lambda state: cancel.set() if state['processed'] else None)
+        self.assertTrue(result['canceled'])
+        self.assertEqual(self.store.status()['documents'], 2)
+        self.assertEqual({r['sid']: r['offline'] for r in self.store.search()['results']},
+                         {'one': False, 'two': True})
+
+    def test_misaligned_v1_fts_rowids_survive_replacement_purge_and_cleanup(self):
+        self.source.write(workflow(prompt='secondmarker'), session_id='two')
+        self.update(include_thinking=True)
+        with closing(self.store._connect(write=True)) as db, db:
+            db.execute('UPDATE search_fts SET rowid=rowid+100')
+        paths = {row.id: Path(row.path) for row in self.source.discover()}
+        paths['one'].write_text(paths['one'].read_text(encoding='utf-8').replace('portable', 'newmarker'),
+                                encoding='utf-8')
+        changed, sql = self.trace_update(packages=False, include_thinking=True)
+        self.assertEqual(changed['indexed'], 1)
+        self.assertEqual([r['sid'] for r in self.store.search('newmarker')['results']], ['one'])
+        self.assertFalse(any(s.startswith('DELETE FROM search_fts WHERE key=') for s in sql))
+        paths['one'].unlink()
+        self.assertTrue(self.update()['ok'])
+        self.assertEqual([r['sid'] for r in self.store.search('secondmarker')['results']], ['two'])
+        with closing(self.store._connect()) as db:
+            self.assertEqual(db.execute('SELECT COUNT(*) FROM search_fts').fetchone()[0], 1)
+            self.assertEqual(db.execute('SELECT thinking FROM search_fts').fetchone()[0], '')
+
+    def test_codex_rewind_removes_the_old_document_even_with_an_unreadable_neighbor(self):
+        agent = registry.get('codex', clean=True)
+        root = Path(agent.home)
+        root.mkdir(parents=True, exist_ok=True)
+        log = root / 'rollout-rewind.jsonl'
+        log.write_text('{"type":"session_meta","payload":{"id":"rewind"}}\n'
+                       '{"type":"response_item","payload":{"type":"message","role":"user","content":"removedmarker"}}\n',
+                       encoding='utf-8')
+        self.store.update(sources=['codex'], packages=False)
+        self.assertEqual(len(self.store.search('removedmarker')['results']), 1)
+        with log.open('a', encoding='utf-8') as output:
+            output.write('{"type":"event_msg","payload":{"type":"thread_rolled_back","num_turns":1}}\n')
+        (root / 'rollout-broken.jsonl.zst').write_bytes(b'invalid')
+        self.assertTrue(self.store.update(sources=['codex'], packages=False)['errors'])
+        self.assertFalse(self.store.search('removedmarker')['results'])
+
+    def test_cancellation_stops_codex_discovery_before_parsing_the_next_file(self):
+        agent = registry.get('codex', clean=True)
+        for _ in range(4):
+            agent.write(workflow(), session_id=str(uuid.uuid4()))
+        cancel = threading.Event()
+        peek = agent._peek
+        def stop_after_first(*args):
+            cancel.set()
+            return peek(*args)
+        with patch.object(registry, 'get', return_value=agent), \
+                patch.object(agent, '_peek', side_effect=stop_after_first) as reads:
+            result = self.store.update(sources=['codex'], packages=False, cancel=cancel)
+        self.assertTrue(result['canceled'])
+        self.assertEqual(reads.call_count, 1)
+
+    def test_codex_only_reindexes_the_renamed_thread(self):
+        agent = registry.get('codex', clean=True)
+        ids = [str(uuid.uuid4()) for _ in range(3)]
+        for sid in ids:
+            agent.write(workflow(), session_id=sid)
+        self.store.update(sources=['codex'], packages=False)
+        with Path(agent.index_path).open('a', encoding='utf-8') as titles:
+            titles.write(json.dumps({'id': ids[0], 'thread_name': 'renamedmarker'}) + '\n')
+        result = self.store.update(sources=['codex'], packages=False)
+        self.assertEqual((result['indexed'], result['unchanged']), (1, 2))
+        self.assertEqual([r['sid'] for r in self.store.search('renamedmarker')['results']], ids[:1])
+
+    def test_tool_payloads_only_index_ordinary_arguments_and_enabled_readable_thoughts(self):
+        doc = workflow()
+        doc.turns[1].blocks[-1].arguments = json.dumps({
+            'normal': 'publicmarker', 'nested': json.dumps({
+                'media': {'type': 'document', 'source': {'data': 'attachmentmarker'}},
+                'reasoning_content': 'privatemarker',
+                'cipher': {'type': 'redacted_thinking', 'data': 'encryptedmarker'},
+            })
+        })
+        doc.turns[2].blocks[0].output = json.dumps({'type': 'image', 'data': 'picturemarker'})
+        self.source.write(doc, session_id='payloads')
+        for enable in (False, True, False):
+            self.assertTrue(self.update(include_thinking=enable)['ok'])
+            self.assertTrue(self.store.search('publicmarker')['results'])
+            self.assertEqual(bool(self.store.search('privatemarker', include_thinking=True)['results']), enable)
+            for word in ('attachmentmarker', 'encryptedmarker', 'picturemarker'):
+                self.assertFalse(self.store.search(word, include_thinking=True)['results'])
+
+    def test_codex_reads_one_title_snapshot_and_rejects_mid_scan_edits(self):
+        agent = registry.get('codex', clean=True)
+        for _ in range(4):
+            agent.write(workflow(), session_id=str(uuid.uuid4()))
+        with patch.object(registry, 'get', return_value=agent), \
+                patch.object(agent, '_name_index', wraps=agent._name_index) as titles:
+            first = self.store.update(sources=['codex'], packages=False)
+            self.assertEqual((first['indexed'], titles.call_count), (4, 1))
+
+        def touch_index(state):
+            if state['processed'] == 1:
+                with Path(agent.index_path).open('a', encoding='utf-8') as handle:
+                    handle.write('{}\n')
+
+        hot = self.store.update(sources=['codex'], packages=False, progress=touch_index)
+        self.assertFalse(hot['ok'])
+        self.assertEqual(hot['unchanged'], 4)
+        changed = self.store.update(sources=['codex'], packages=False, include_thinking=True, progress=touch_index)
+        self.assertFalse(changed['ok'])
+        self.assertEqual(changed['indexed'], 1)
+        self.assertEqual(self.store.status()['documents'], 4)
+
+    def test_missing_package_root_is_offline_not_empty(self):
+        storage = self.root / 'storage'
+        with patch.dict(registry._CACHE, {'workbuddy': self.source}, clear=True):
+            session_store.store_session('workbuddy', 'one', storage)
+        self.assertEqual(self.store.update(sources=[])['indexed'], 1)
+        (storage / 'conversations').rename(storage / 'removed')
+        result = self.store.update(sources=[])
+        self.assertTrue(result['warnings'])
+        self.assertTrue(self.store.search()['results'][0]['offline'])
+        (storage / 'removed').rename(storage / 'conversations')
+        self.assertEqual(self.store.update(sources=[])['unchanged'], 1)
+        self.assertFalse(self.store.search()['results'][0]['offline'])
+
+    def test_package_enumeration_error_preserves_cache_and_reports_failure(self):
+        storage = self.root / 'storage'
+        with patch.dict(registry._CACHE, {'workbuddy': self.source}, clear=True):
+            session_store.store_session('workbuddy', 'one', storage)
+        self.store.update(sources=[])
+        with patch('os.scandir', side_effect=PermissionError('unreadable storage')):
+            result = self.store.update(sources=[])
+        self.assertFalse(result['ok'])
+        self.assertIn('unreadable storage', str(result['errors']))
+        self.assertTrue(self.store.search()['results'][0]['offline'])
+
+    def test_other_writer_moving_fts_rows_between_commits_does_not_mix_documents(self):
+        self.source.write(workflow(prompt='beforetwo'), session_id='two')
+        self.update()
+        for row in self.source.discover():
+            path = Path(row.path)
+            path.write_text(path.read_text(encoding='utf-8').replace('ready', 'updated' + row.id), encoding='utf-8')
+
+        def move_after_first_commit(state):
+            if state['processed'] == 1:
+                with closing(self.store._connect(write=True)) as db, db:
+                    db.execute('UPDATE search_fts SET rowid=rowid+1000')
+
+        result = self.update(progress=move_after_first_commit)
+        self.assertEqual(result['indexed'], 2)
+        with closing(self.store._connect()) as db:
+            self.assertEqual(db.execute('SELECT count(*) FROM search_fts').fetchone()[0], 2)
+        for sid in ('one', 'two'):
+            self.assertEqual([r['sid'] for r in self.store.search('updated' + sid)['results']], [sid])
+
     def test_title_metadata_survives_index_restart_without_guessing_user_titles(self):
         from relay.messages import text, annotate
         conv = workflow()
@@ -161,6 +381,55 @@ class CorpusTests(unittest.TestCase):
         self.assertNotIn('hiddenreason', row['snippet'])
         row = self.store.search('hiddenreason', include_thinking=True)['results'][0]
         self.assertIn('hiddenreason', row['snippet'])
+
+    def test_query_pages_sort_keys_and_verify_contiguous_phrases_before_paging(self):
+        with closing(self.store._connect(write=True)) as db:
+            for key, text in [('a', '甲乙 乙丙'), ('b', '甲乙丙'), ('c', '甲乙丙')]:
+                conv = workflow(text)
+                conv.id = key
+                self.store._put(db, key, '', 'workbuddy', key, 'local', '', '', '', conv, False)
+        statements = []
+        reader = self.store._connect()
+        reader.set_trace_callback(statements.append)
+        with patch.object(self.store, '_connect', return_value=reader):
+            result = self.store.search('甲乙丙', offset=1, limit=1)
+        self.assertEqual([r['key'] for r in result['results']], ['c'])
+        self.assertFalse(result['more'])
+        self.assertTrue(any(s.startswith('SELECT key,canonical ') for s in statements))
+        self.assertFalse(any(s.startswith('SELECT *') and 'ORDER BY' in s for s in statements))
+
+    def test_highlight_and_document_use_original_offsets_and_whole_words(self):
+        prompt = 'redeployment ' + 'x ' * 200 + '🙂 ß Straße deploy发布'
+        self.source.write(workflow(prompt), session_id='offset')
+        self.update(include_thinking=True)
+        row = self.store.search('deploy')['results'][0]
+        self.assertIn('deploy发布', row['snippet'])
+        self.assertEqual([row['snippet'][a:b] for a,b in row['highlights']], ['deploy'])
+        doc = self.store.document(row['key'], query='STRASSE deploy Read hiddenreason')
+        hits = doc['matches']
+        self.assertNotIn('hiddenreason', json.dumps(doc))
+        self.assertEqual([h['field'] for h in hits], ['text', 'text', 'name'])
+        for h, word in zip(hits, ['Straße', 'deploy', 'Read']):
+            block = doc['conversation']['turns'][h['turn']]['blocks'][h['block']]
+            self.assertEqual(block[h['field']][h['start']:h['end']], word)
+        self.assertEqual(self.store.document(row['key'], True, 'hiddenreason')['matches'][0]['field'], 'text')
+        self.assertEqual(self.store.document(row['key'], query='fixture')['matches'][0]['field'], 'cwd')
+        with self.assertRaises(ValueError):
+            self.store.document(row['key'], query='a' * 257)
+
+    def test_document_matches_are_bounded(self):
+        self.source.write(workflow('中' * 10000), session_id='dense')
+        self.update()
+        row = self.store.search('中')['results'][0]
+        doc = self.store.document(row['key'], query='中')
+        self.assertTrue(doc['more_matches'])
+        self.assertLessEqual(len(doc['matches']), 500)
+
+    def test_long_identifier_does_not_make_one_character_search_quadratic(self):
+        from relay.search import matcher, spans
+        text = 'a' * 199950 + ' ready'
+        found = list(spans(text, matcher(['a'])))
+        self.assertEqual(found, [])
 
     def test_thinking_is_excluded_and_switch_really_purges_cached_content(self):
         self.update()
@@ -286,6 +555,99 @@ class CorpusTests(unittest.TestCase):
         index=path.parent/'index.json';value=json.loads(index.read_text(encoding='utf-8'))
         value['conversations'][0]['title']='工作区标题标记';index.write_text(json.dumps(value),encoding='utf-8')
         self.assertEqual(self.store.update(sources=['codebuddy'],packages=False)['indexed'],1)
+
+    def test_equal_size_rewrites_invalidate_index_even_with_unchanged_file_times(self):
+        from test_grok import GrokTests
+        from test_sources import CodeBuddyTests, log, write_log
+
+        def fixture(agent):
+            name = agent.name
+            home = Path(agent.home)
+            if name == 'dsh':
+                return write_log(self.root / name, log()), b'answer'
+            if name == 'codebuddy':
+                folder = CodeBuddyTests().fixture(str(home))
+                return folder / 'messages' / 't.json', b'output'
+            if name == 'grok':
+                return GrokTests().write_session(home) / 'chat_history.jsonl', b'ready'
+            if name == 'gemini':
+                path = home / 'project' / 'chats' / 'session-input.jsonl'
+                rows = [{'sessionId': 's', 'projectHash': 'p'},
+                        {'type': 'user', 'id': 'u', 'content': 'question'},
+                        {'type': 'gemini', 'id': 'a', 'content': 'removedmarker'}]
+                path.parent.mkdir(parents=True)
+                path.write_text('\n'.join(map(json.dumps, rows)), encoding='utf-8')
+                return path, b'removedmarker'
+            if name == 'yuanbao':
+                path = home / 'client.json'
+                path.parent.mkdir(parents=True)
+                path.write_text(json.dumps({'source': 'yuanbao', 'id': 'fixture', 'messages': [
+                    {'role': 'user', 'content': 'question', 'thinking': 'privatemarker'},
+                    {'role': 'assistant', 'content': 'removedmarker'}]}), encoding='utf-8')
+                return path, b'removedmarker'
+            agent.write(workflow(result='removedmarker'), session_id=str(uuid.uuid4()))
+            return Path(next(agent.discover()).path), b'removedmarker'
+
+        for name in ('gemini', 'grok', 'codex', 'claude', 'claude_sdk', 'codebuddy', 'dsh', 'yuanbao'):
+            with self.subTest(source=name):
+                agent = registry.get(name, clean=True)
+                path, token = fixture(agent)
+                path.write_bytes(path.read_bytes().replace(token, b'removedmarker'))
+                before = path.stat()
+                store = corpus.Corpus(self.root / ('index-' + name))
+                # Windows creation time can survive an in-place edit. Simulate the same
+                # metadata on platforms where ctime changes with every rewrite.
+                with patch.object(registry, 'get', return_value=agent), patch.object(corpus, '_stamp', return_value='same'):
+                    self.assertEqual(store.update(sources=[name], packages=False)['indexed'], 1)
+                    self.assertTrue(store.search('removedmarker')['results'])
+                    self.assertFalse(store.search('privatemarker')['results'])
+                    self.assertEqual(store.update(sources=[name], packages=False)['unchanged'], 1)
+                    row, read = next(registry.session_readers(agent, indexing=True))
+                    self.assertNotIn('dependency_digest', row.to_dict())
+                    self.assertNotIn('file_stamp', row.to_dict())
+                    path.write_bytes(path.read_bytes().replace(b'removedmarker', b'updatedmarker'))
+                    os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
+                    self.assertEqual(path.stat().st_size, before.st_size)
+                    if name == 'codebuddy':
+                        with self.assertRaises(ValueError):
+                            read()
+                    changed = store.update(sources=[name], packages=False)
+                    self.assertEqual(changed['indexed'], 1, changed)
+                    self.assertFalse(store.search('removedmarker')['results'])
+                    self.assertTrue(store.search('updatedmarker')['results'])
+
+    def test_partial_claude_session_tracks_content_only_in_the_readable_prefix(self):
+        agent = registry.get('claude', clean=True)
+        path = Path(agent.home) / 'fixture' / 'a.jsonl'
+        path.parent.mkdir(parents=True)
+        body = b'{"type":"user","message":{"content":"question"}}\n' \
+               b'{"type":"assistant","message":{"content":"removedmarker"}}\n'
+        path.write_bytes(body + b' ' * 30)
+        with patch('relay.adapters.claude.MAX_SCAN_BYTES', len(body)), \
+                patch.object(corpus, '_stamp', return_value='stable'):
+            self.assertEqual(self.store.update(sources=['claude'], packages=False)['indexed'], 1)
+            self.assertTrue(self.store.search('removedmarker')['results'][0]['partial'])
+            path.write_bytes(body.replace(b'removedmarker', b'updatedmarker') + b' ' * 30)
+            self.assertEqual(self.store.update(sources=['claude'], packages=False)['indexed'], 1)
+            self.assertFalse(self.store.search('removedmarker')['results'])
+            self.assertTrue(self.store.search('updatedmarker')['results'])
+
+    def test_replaced_package_manifest_invalidates_unchanged_file_metadata(self):
+        from relay import archive
+        with patch.dict(registry._CACHE, {'workbuddy': self.source}, clear=True):
+            path, manifest, files = session_store.collect_session('workbuddy', 'one', self.root / 'storage')
+        with patch.object(corpus, '_stamp', return_value='same'):
+            archive.write_package(path, manifest, files)
+            self.assertEqual(self.store.update(sources=[])['indexed'], 1)
+            self.assertTrue(self.store.search('portable')['results'])
+            with patch.object(session_store.SessionPackage, 'read', side_effect=AssertionError('unneeded full read')):
+                self.assertEqual(self.store.update(sources=[])['unchanged'], 1)
+            path.unlink()
+            files = {key: (data.replace(b'portable', b'upgraded'), mode) for key, (data, mode) in files.items()}
+            archive.write_package(path, manifest, files)
+            self.assertEqual(self.store.update(sources=[])['indexed'], 1)
+            self.assertFalse(self.store.search('portable')['results'])
+            self.assertTrue(self.store.search('upgraded')['results'])
 
     def test_dsh_new_unknown_generation_keeps_old_cache_offline(self):
         from test_sources import write_log, log

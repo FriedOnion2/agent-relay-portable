@@ -2,7 +2,6 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
 <title data-i18n="ui.agentrelay_conversation_migration">AgentRelay · 对话记录迁移</title>
 <link rel="icon" type="image/svg+xml" href="/static/icon.svg">
 <link rel="stylesheet" href="/static/app.css">
@@ -25,40 +24,45 @@
     <img src="/static/icon.svg" width="24" height="24" alt="">
     AgentRelay
   </div>
-  <span class="tagline"><span data-i18n="ui.migrate_locally_move_between_devices_reuse_experience">本地迁移 · 跨设备搬运 · 经验沉淀</span></span>
+<nav class="task-nav" aria-label="任务导航" data-i18n-aria-label="ui.task_navigation">
+  <button id="btnHome" class="nav-item"><span data-i18n="ui.home">工作台</span></button>
+  <button id="btnSessions" class="nav-item"><span data-i18n="ui.migrate_sessions">迁移会话</span></button>
+  <button id="btnConvert" class="nav-item"><span data-i18n="ui.convert_title">格式转换</span></button>
+  <button id="btnStorage" class="nav-item"><span data-i18n="ui.move_between_devices">跨设备搬运</span></button>
+  <button id="btnCorpus" class="nav-item"><span data-i18n="ui.full_text_search">全文搜索</span></button>
+  <button id="btnSkillStorage" class="nav-item"><span data-i18n="ui.skill_assets">Skill 资产</span></button>
+</nav>
   <span class="local-badge"><span data-i18n="ui.processed_locally">本地处理</span></span>
   <button class="btn" id="btnEnvironment"><span data-i18n="ui.environment">环境与兼容</span></button>
   <button class="btn" id="btnHistory"><span data-i18n="ui.history">操作记录</span></button>
   <button class="btn" id="btnLang" title="Switch language / 切换语言" aria-label="Switch language / 切换语言" data-i18n-title="ui.switch_language" data-i18n-aria-label="ui.switch_language">English</button>
   <button class="btn" id="btnExit" title="停止当前后台服务" data-i18n-title="ui.stop_the_background_service"><span data-i18n="ui.stop_service">退出服务</span></button>
 </header>
-<nav class="task-nav" aria-label="任务导航" data-i18n-aria-label="ui.task_navigation">
-  <button id="btnHome" class="nav-item"><span data-i18n="ui.home">首页</span></button>
-  <button id="btnSessions" class="nav-item"><span data-i18n="ui.migrate_sessions">迁移会话</span></button>
-  <button id="btnStorage" class="nav-item"><span data-i18n="ui.move_between_devices">跨设备搬运</span></button>
-  <button id="btnCorpus" class="nav-item"><span data-i18n="ui.full_text_search">全文搜索</span></button>
-  <button id="btnSkillStorage" class="nav-item"><span data-i18n="ui.skill_assets">Skill 资产</span></button>
-</nav>
-<div class="page-heading"><div><h1 id="pageTitle" tabindex="-1"><span data-i18n="ui.where_would_you_like_to_start">从哪里开始？</span></h1><p id="pageDescription"></p></div><span id="taskProgress" aria-live="polite"></span></div>
+<div class="page-heading"><div><h1 id="pageTitle" tabindex="-1"><span data-i18n="ui.where_would_you_like_to_start">工作台</span></h1><p id="pageDescription"></p></div><span id="taskProgress" aria-live="polite"></span></div>
 <div class="workspace">
 <section id="homePanel" class="task-panel home-panel">
   <div class="task-cards">
-    <button class="task-card" id="homeMigrate"><span class="card-icon">↔</span><strong><span data-i18n="ui.migrate_sessions">迁移会话</span></strong><span><span data-i18n="ui.switch_agents_or_continue_across_mounted_dual_boot_systems">换一个 Agent，或在已挂载的双系统之间接力。</span></span><span class="card-action"><span data-i18n="ui.choose_source_and_target">选择来源与目标 →</span></span></button>
-    <button class="task-card" id="homeMove"><span class="card-icon">↗</span><strong><span data-i18n="ui.move_to_another_device">搬到另一台设备</span></strong><span><span data-i18n="ui.save_a_native_zip_package_map_the_project_on_your_new_device_and_restore">保存会话 ZIP 包，在新设备映射项目目录并恢复。</span></span><span class="card-action"><span data-i18n="ui.save_or_restore">保存或恢复 →</span></span></button>
-    <button class="task-card" id="homeSearch"><span class="card-icon">⌕</span><strong><span data-i18n="ui.find_past_experience">找回历史经验</span></strong><span><span data-i18n="ui.search_past_sessions_inspect_evidence_and_distill_skills_for_review">全文查找历史会话，核对证据，提炼待审核 Skill。</span></span><span class="card-action"><span data-i18n="ui.search_and_distill">搜索与提炼 →</span></span></button>
-    <button class="task-card" id="homeSkills"><span class="card-icon">◇</span><strong><span data-i18n="ui.take_your_skills_with_you">携带 Skill</span></strong><span><span data-i18n="ui.package_skill_md_scripts_and_assets_to_restore_on_another_device">打包 SKILL.md、脚本和资源，在另一台设备恢复。</span></span><span class="card-action"><span data-i18n="ui.manage_skill_assets">管理 Skill 资产 →</span></span></button>
+    <button class="task-card" id="homeMigrate"><span class="card-icon"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7h17m-5-5 5 5-5 5M21 17H4m5-5-5 5 5 5"/></svg></span><strong><span data-i18n="ui.migrate_sessions">迁移会话</span></strong><span><span data-i18n="ui.switch_agents_or_continue_across_mounted_dual_boot_systems">换一个 Agent，或在已挂载的双系统之间接力。</span></span><span class="card-action"><span data-i18n="ui.choose_source_and_target">选择来源与目标 →</span></span></button>
+    <button class="task-card" id="homeConvert"><span class="card-icon"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H5v20h14V7zM14 2v6h5M9 12h6m-6 4h5"/></svg></span><strong><span data-i18n="ui.convert_heading">转换对话历史</span></strong><span><span data-i18n="ui.convert_task">从 ChatGPT、Claude、Grok 或其他工具的导出文件中提取对话。</span></span><span class="card-action"><span data-i18n="ui.convert_start">选择历史文件 →</span></span></button>
+    <button class="task-card" id="homeMove"><span class="card-icon"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v5H4zM5 10v10h14V10M10 14h4"/></svg></span><strong><span data-i18n="ui.move_to_another_device">搬到另一台设备</span></strong><span><span data-i18n="ui.save_a_native_zip_package_map_the_project_on_your_new_device_and_restore">保存会话 ZIP 包，在新设备映射项目目录并恢复。</span></span><span class="card-action"><span data-i18n="ui.save_or_restore">保存或恢复 →</span></span></button>
+    <button class="task-card" id="homeSearch"><span class="card-icon"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 20l-5-5M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0"/></svg></span><strong><span data-i18n="ui.find_past_experience">找回历史经验</span></strong><span><span data-i18n="ui.search_past_sessions_inspect_evidence_and_distill_skills_for_review">全文查找历史会话，核对证据，提炼待审核 Skill。</span></span><span class="card-action"><span data-i18n="ui.search_and_distill">搜索与提炼 →</span></span></button>
+    <button class="task-card" id="homeSkills"><span class="card-icon"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2 2 7l10 5 10-5zM2 12l10 5 10-5M2 17l10 5 10-5"/></svg></span><strong><span data-i18n="ui.take_your_skills_with_you">携带 Skill</span></strong><span><span data-i18n="ui.package_skill_md_scripts_and_assets_to_restore_on_another_device">打包 SKILL.md、脚本和资源，在另一台设备恢复。</span></span><span class="card-action"><span data-i18n="ui.manage_skill_assets">管理 Skill 资产 →</span></span></button>
   </div>
-  <div class="section-heading"><h2><span data-i18n="ui.sources_on_this_device">本机来源</span></h2><button class="btn" id="homeRescan"><span data-i18n="ui.rescan_sources">重新扫描</span></button><button class="btn" id="homeConfigure"><span data-i18n="ui.configure_directories">配置目录</span></button></div>
-  <p class="muted"><span data-i18n="ui.read_only_sources_can_be_previewed_and_migrated_out_shared_claude_logs_cannot_id">只读来源可以预览和迁出；共享 Claude 日志无法区分 Code 与 SDK 创建者。</span></p>
+  <div class="section-heading"><h2><span data-i18n="ui.sources_on_this_device">本机来源</span></h2><span id="homeAvailable" class="meta"></span><button class="btn" id="homeRescan"><span data-i18n="ui.rescan_sources">重新扫描</span></button><button class="btn" id="homeConfigure"><span data-i18n="ui.configure_directories">配置目录</span></button></div>
+  <p class="muted"><span data-i18n="ui.home_available_note">只读来源可检索和迁出。Claude Code 和 SDK 可能显示同一份记录。</span></p>
   <p id="sourceStartupStatus" class="muted" role="status"></p>
   <div id="sourceCards" class="source-cards"></div>
+  <p id="homeNone" class="muted" hidden data-i18n="ui.home_none">还没找到会话。可以配置来源目录，也可以直接转换导出的文件。</p>
+  <details id="otherSources" class="other-sources" hidden><summary id="otherSourcesTitle"></summary><div id="otherCards" class="source-cards"></div></details>
   <div id="chips" hidden></div>
 </section>
 
 <div class="wrap" id="sessionsPanel" style="display:none">
   <aside>
-    <div class="tabs" id="tabs"></div>
-    <div id="sourceNote" class="meta" style="padding:8px 12px;display:none"></div>
+    <div class="source-picker">
+      <label class="field"><span data-i18n="ui.session_source">会话来源</span><select id="tabs" class="sel"></select></label>
+      <details id="sourceDetails"><summary data-i18n="ui.session_source_more">查看目录与格式说明</summary><div id="sourceNote" class="meta"></div></details>
+    </div>
     <div id="yuanbaoImport" class="side-tools" style="display:none">
       <label class="field"><span data-i18n="ui.yuanbao_export_path">元宝 JSON 导出文件的本机绝对路径</span><input class="input" id="yuanbaoPath" aria-label="元宝 JSON 导出文件的本机绝对路径" data-i18n-aria-label="ui.yuanbao_export_path" autocomplete="off"></label>
       <button class="btn" id="importYuanbao"><span data-i18n="ui.yuanbao_import">导入元宝 JSON</span></button>
@@ -105,11 +109,14 @@
     </div>
     <div class="bar session-actions">
       <button class="btn" id="btnCopyHandoff" disabled><span data-i18n="ui.copy_handoff">复制接力文本</span></button>
+      <button class="btn" id="btnConvertSession" disabled><span data-i18n="ui.convert_title">格式转换</span></button>
+      <details class="more-exports" id="moreExports"><summary class="btn" data-i18n="ui.more_exports">其他导出与接力</summary><div>
       <button class="btn" id="btnGeminiHandoff" disabled><span data-i18n="ui.gemini_handoff">接力到 Gemini</span></button>
       <button class="btn" id="btnGeminiSession" disabled><span data-i18n="ui.gemini_session">导出 Gemini CLI 会话</span></button>
       <button class="btn" id="btnChatHandoff" disabled><span data-i18n="ui.chat_handoff">导出新聊天接力 TXT</span></button>
       <button class="btn" id="btnClaudeHandoff" disabled><span data-i18n="ui.claude_handoff">接力到 Claude 桌面</span></button>
       <button class="btn" id="btnMd" disabled><span data-i18n="ui.export_markdown">导出 Markdown</span></button>
+      </div></details>
       <button class="btn" id="btnStore" disabled><span data-i18n="ui.store_this_session">存储此会话</span></button>
       <button class="btn primary" id="btnImport" style="display:none" disabled><span data-i18n="ui.migrate_to_the_ubuntu_counterpart">迁到 Ubuntu 对应软件</span></button>
       <button class="btn primary" id="btnGo" disabled><span data-i18n="ui.migrate_to_target">迁移到目标</span></button>
@@ -234,6 +241,48 @@
   <p><span data-i18n="ui.the_self_check_only_verifies_temporary_synthetic_samples_unverified_client_versi">自检仅验证临时合成样本，客户端版本与真实续聊未验证时明确显示未知；不读取真实对话、不调用模型。</span></p>
   <div id="healthResult"></div>
 </section>
+<section id="convertPanel" class="task-panel" style="display:none" aria-labelledby="pageTitle">
+  <div class="conversion-grid">
+    <div class="conversion-form">
+      <h2 data-i18n="ui.convert_input">输入文件</h2>
+      <div class="convert-file" id="convertDrop">
+        <strong id="convertName"></strong>
+        <label class="file-button"><span class="btn" data-i18n="ui.convert_pick">选择对话文件</span>
+          <input type="file" id="convertFile" accept=".json,.jsonl,.ndjson,application/json">
+        </label>
+        <span class="muted" data-i18n="ui.convert_drop">或拖入 JSON / JSONL 文件，最大 32 MiB</span>
+        <p class="muted" data-i18n="ui.convert_file_help">支持 ChatGPT、Claude、Grok 网页导出，OpenCode、Gemini CLI、AgentRelay 和通用消息格式。</p>
+      </div>
+      <label class="field" id="convertRange" hidden><span data-i18n="ui.convert_selection">导出范围</span><select class="sel" id="convertNumber"></select></label>
+      <label class="field"><span data-i18n="ui.convert_target">输出格式</span><select class="sel" id="convertTarget">
+        <option value="markdown" data-i18n="ui.convert_format_markdown">Markdown · 阅读与分享</option>
+        <option value="txt" data-i18n="ui.convert_format_txt">纯文本 · 交接上下文</option>
+        <option value="messages-json" data-i18n="ui.convert_format_messages_json">Messages JSON · 消息数组</option>
+        <option value="messages-jsonl" data-i18n="ui.convert_format_messages_jsonl">Messages JSONL · 每行一条消息</option>
+        <option value="agentrelay-json" data-i18n="ui.convert_format_agentrelay_json">AgentRelay JSON · 保留内容块</option>
+        <option value="opencode-session" data-i18n="ui.convert_format_opencode_session">OpenCode 2 · 单会话文件</option>
+        <option value="gemini-session" data-i18n="ui.convert_format_gemini_session">Gemini CLI · 单会话文件</option>
+      </select></label>
+      <p class="muted" id="convertHint"></p>
+      <div class="conversion-options">
+        <label class="opt"><input type="checkbox" id="convertRedact" checked><span data-i18n="ui.redact_secrets">脱敏密钥</span></label>
+        <label class="opt"><input type="checkbox" id="convertThinking"><span data-i18n="ui.keep_thinking">保留思考</span></label>
+        <button class="btn" id="convertClear" data-i18n="ui.convert_reset">清空</button>
+      </div>
+    </div>
+    <div class="conversion-preview">
+      <h2 data-i18n="ui.convert_inspect">导出预览</h2>
+      <div id="convertReport" role="status" aria-live="polite"></div>
+      <p class="muted" data-i18n="ui.convert_safety">不导出本机路径字段、原始元数据或附件文件。脱敏可能漏检，分享前请复查正文。</p>
+      <div class="conversion-options">
+        <button id="convertDownload" class="btn primary" disabled data-i18n="ui.convert_download">下载转换文件</button>
+        <button id="convertRefresh" class="btn" data-i18n="ui.convert_recheck">重新预览</button>
+      </div>
+      <small data-i18n="ui.convert_local">本机处理，不保存上传副本。请先解压 ZIP。</small>
+    </div>
+  </div>
+</section>
+
 <section id="corpusPanel" class="task-panel" style="display:none" aria-label="全文搜索与 Skill 草稿" data-i18n-aria-label="ui.full_text_search_and_skill_drafts">
   <div class="bar"><b><span data-i18n="ui.full_text_search_and_skill_drafts">全文搜索与 Skill 草稿</span></b><button class="btn" id="closeCorpus"><span data-i18n="ui.close">关闭</span></button></div>
   <p><span data-i18n="ui.everything_runs_locally_no_text_is_uploaded_and_no_model_is_called_the_index_tra">在本机处理，本功能不上传正文、不调用模型。索引随 index 文件夹搬走；复制前先结束任务并退出服务。旧设备的会话缓存可离线查看，恢复时仍需选择本机目录。</span></p>
@@ -249,7 +298,7 @@
   <div class="bar"><button class="btn primary" id="updateCorpusQuick"><span data-i18n="ui.update_index">更新索引</span></button><button class="btn" id="extractDrafts"><span data-i18n="ui.distill_skill_drafts">提炼 Skill 草稿</span></button><button class="btn" id="cancelCorpus" disabled><span data-i18n="ui.cancel_job">取消任务</span></button></div>
   <p id="indexSummary" class="muted" aria-live="polite"></p>
   <pre id="corpusStatus" style="white-space:pre-wrap" aria-live="polite"></pre>
-  <div class="bar" style="flex-wrap:wrap">
+  <div class="bar" id="corpusFilters" style="flex-wrap:wrap">
     <input class="input" id="corpusQuery" aria-describedby="corpusKeyboardHelp" placeholder="中文单字、短词或英文全文搜索" style="width:300px" aria-label="全文关键词" data-i18n-placeholder="ui.full_text_search_a_chinese_character_a_short_phrase_or_english" data-i18n-aria-label="ui.full_text_keywords">
     <select class="sel" id="corpusSource" aria-label="搜索来源" data-i18n-aria-label="ui.search_source"><option value="" data-i18n="ui.all_sources">全部来源</option></select>
     <details class="advanced"><summary><span data-i18n="ui.project_tool_and_date_filters">项目、工具与日期筛选</span></summary>
@@ -265,8 +314,10 @@
   </div>
   <p id="corpusKeyboardHelp" class="muted" data-i18n="ui.search_keyboard_help">按 ↓ 进入搜索结果，↑ / ↓ 切换，Esc 返回搜索框。</p>
   <p id="searchSummary" class="muted" aria-live="polite"></p>
-  <div id="corpusResults"></div>
-  <div id="corpusDocument"></div>
+  <div id="corpusReader">
+    <div id="corpusResults"></div>
+    <article id="corpusDocument"></article>
+  </div>
   <div class="section-heading"><h2><span data-i18n="ui.turn_repeated_experience_into_skill_drafts">从重复经验生成 Skill 草稿</span></h2><button class="btn" id="showDistill"><span data-i18n="ui.go_to_skill_candidates">查看提炼区</span></button></div>
   <p><span data-i18n="ui.a_skill_candidate_needs_evidence_from_at_least_three_independent_sessions_the_ra">Skill 候选需要至少三条独立会话证据。排序分不是成功概率，非空工具返回也不证明任务成功。没有重复流程时返回空列表。</span></p>
   <div id="draftCandidates"></div>
@@ -294,6 +345,7 @@
 <script src="/static/app-transfer.js"></script>
 <script src="/static/app-history.js"></script>
 <script src="/static/app-search.js"></script>
+<script src="/static/app-convert.js"></script>
 <script src="/static/app-workflow.js"></script>
 <script src="/static/app-start.js"></script>
 </body>

@@ -1,7 +1,7 @@
 """One native session per package, grouped by agent for device-to-device transfer."""
 
 from .messages import text as message_text, error_text
-import copy
+import hashlib
 from contextlib import contextmanager
 import json
 import platform
@@ -22,19 +22,21 @@ def store_session(agent, sid, root=None):
     return archive.write_package(path, manifest, files)
 
 
-def collect_session(agent, sid, root=None):
+def collect_session(agent, sid, root=None, *, read=None):
     source = registry.get(agent)
     if getattr(source, 'portable_context', False):
-        from . import google_context
-        return google_context.collect(source, sid, root)
+        from . import context_store
+        return context_store.collect(source, sid, root, read=read)
     if source.name == 'yuanbao':
         from . import yuanbao
-        return yuanbao.collect(source, sid, root)
+        return yuanbao.collect(source, sid, root, read=read)
     if source.info().get('community'):
         raise ValueError(message_text('err.community_plugins_only_support_reading_and_conversion_native_session_packaging_is_not_avai'))
     native = getattr(source, "source", source.name)
     adapter = getattr(source, "adapter", source)
-    conv = source.read(sid)
+    conv = read() if read is not None else source.read(sid)
+    if conv.meta.get('native_blocker'):
+        raise ValueError(conv.meta['native_blocker'])
     if conv.truncated:
         raise ValueError(message_text('err.source_session_is_incomplete_cannot_save_a_native_storage_package'))
     roots = [Path(value).resolve() for value in getattr(adapter, "roots", [adapter.root])]
@@ -78,13 +80,23 @@ def collect_session(agent, sid, root=None):
         return name
     entry = add(conv.path)
     if native == "codebuddy" and conv.meta.get("source_format") == "codebuddy-ide-manifest":
+        from .adapters.codebuddy import object_value, update_digest
         path = Path(conv.path)
-        manifest = adapter._json(str(path))
-        for ref in manifest["messages"]:
-            mid = validate_session_id(ref["id"])
-            add(path.parent / "messages" / (mid + ".json"))
+        # Match exactly the bytes used to select and parse this IDE conversation.
+        # The workspace index is scoped to this session only after verification.
+        digest = hashlib.sha256()
+        update_digest(digest, files[entry][0])
+        manifest = object_value(json.loads(files[entry][0].decode('utf-8-sig')))
         workspace_index = path.parent.parent / "index.json"
-        index = copy.deepcopy(adapter._json(str(workspace_index)))
+        index = adapter._json(str(workspace_index), digest=digest)
+        if not isinstance(manifest.get('messages'), list):
+            raise ValueError(message_text('err.not_a_codebuddy_ide_session_manifest'))
+        for ref in manifest["messages"]:
+            mid = validate_session_id(object_value(ref).get('id'))
+            member = add(path.parent / "messages" / (mid + ".json"))
+            update_digest(digest, files[member][0])
+        if digest.hexdigest() != conv.source_digest:
+            raise ValueError(message_text('err.session_changed_during_scan'))
         entries = [row for row in index.get("conversations", []) if isinstance(row, dict) and row.get("id") == path.parent.name]
         if len(entries) != 1:
             raise ValueError(message_text('err.codebuddy_workspace_index_lacks_a_unique_session_entry'))
@@ -114,16 +126,31 @@ def store_sessions(agent, ids=None, all_sessions=False, root=None):
     ids = list(ids or [])
     if all_sessions and ids:
         raise ValueError(message_text('err.all_cannot_be_used_together_with_specific_session_ids'))
+    # Consume one export at a time. Holding every bound reader here would
+    # keep the contents of all multi-conversation JSON exports in memory.
     if all_sessions:
-        ids = [row.id for row in registry.get(agent).discover()]
-    if not ids:
-        raise ValueError(message_text('err.select_session_ids_or_all_no_readable_sessions_found'))
+        selected = ((row.id, row, read) for row, read in registry.session_readers(registry.get(agent)))
+    else:
+        selected = ((sid, None, None) for sid in dict.fromkeys(ids))
     results, errors = [], []
-    for sid in dict.fromkeys(ids):
+    seen = set()
+    for sid, row, read in selected:
+        if sid in seen:
+            continue
+        seen.add(sid)
         try:
-            results.append(store_session(agent, sid, root))
+            if row is not None:
+                if not row.readable:
+                    raise ValueError(row.error or message_text('msg.session_unreadable'))
+                package = collect_session(agent, sid, root, read=read)
+                row.check_current()
+                results.append(archive.write_package(*package))
+            else:
+                results.append(store_session(agent, sid, root))
         except (OSError, ValueError, KeyError) as exc:
             errors.append({"id":sid, "error":error_text(exc)})
+    if not seen:
+        raise ValueError(message_text('err.select_session_ids_or_all_no_readable_sessions_found'))
     return {"ok":not errors, "stored":results, "errors":errors}
 
 
@@ -149,10 +176,10 @@ class SessionPackage:
         prefixes = tuple("root%d/" % index for index in range(self.count))
         if self.entry not in files or any(not name.startswith(prefixes) for name in files):
             raise ValueError(message_text('msg.invalid_session_package_entry_or_agent_root_declaration'))
-        self.google_conversation = None
+        self.context_conversation = None
         if getattr(registry._ADAPTERS[self.agent], 'portable_context', False):
-            from . import google_context
-            self.google_conversation = google_context.load(self)
+            from . import context_store
+            self.context_conversation = context_store.load(self)
         self.yuanbao_row = None
         if self.agent == "yuanbao":
             from . import yuanbao
@@ -160,8 +187,8 @@ class SessionPackage:
 
     @contextmanager
     def open_source(self):
-        if self.google_conversation is not None:
-            yield SimpleNamespace(read=lambda sid: replace(self.google_conversation))
+        if self.context_conversation is not None:
+            yield SimpleNamespace(read=lambda sid: replace(self.context_conversation))
             return
         if self.yuanbao_row is not None:
             from . import yuanbao
@@ -188,9 +215,9 @@ def restore_session(package, cwd, session_id=None, dsh_compression="zstd", previ
 
 def restore_package(data, package_path, cwd, session_id=None, dsh_compression="zstd", preview_token=None):
     from . import preview
-    if data.google_conversation is not None:
-        from . import google_context
-        return google_context.restore(data, package_path, cwd, session_id, preview_token)
+    if data.context_conversation is not None:
+        from . import context_store
+        return context_store.restore(data, package_path, cwd, session_id, preview_token)
     if data.yuanbao_row is not None:
         from . import yuanbao
         return yuanbao.restore_package(data, package_path, cwd, session_id, dsh_compression, preview_token)

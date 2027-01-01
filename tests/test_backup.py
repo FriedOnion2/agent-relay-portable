@@ -266,7 +266,7 @@ class BackupTests(unittest.TestCase):
     def test_incremental_backups_cover_all_builtin_sources_and_chain(self):
         writers = {}
         portable = self.root / 'portable-imports'
-        restore_home = patch('relay.adapters.google.portable_home', side_effect=lambda agent: portable / agent)
+        restore_home = patch('relay.adapters.context.portable_home', side_effect=lambda agent: portable / agent)
         self.addCleanup(restore_home.stop)
         restore_home.start()
         for agent in registry._ADAPTERS:
@@ -278,6 +278,8 @@ class BackupTests(unittest.TestCase):
 
         def seed(n):
             from relay.gemini_apps import import_file
+            from relay.health import _dsh_sqlite_fixture
+            _dsh_sqlite_fixture(registry.get('dsh_sqlite').database, n, str(self.project))
             takeout = self.root / 'MyActivity.json'
             takeout.write_text(json.dumps([{
                 'header': 'Gemini Apps', 'title': 'Prompted Gemini activity %d' % n,
@@ -287,6 +289,12 @@ class BackupTests(unittest.TestCase):
             for writer in writers.values():
                 writer.write(sample(), cwd=str(self.project),
                              session_id='11111111-1111-4111-8111-11111111111%d' % n)
+            session = Path(registry.get('grok').home) / 'sessions' / 'project' / ('grok-%d' % n)
+            session.mkdir(parents=True, exist_ok=True)
+            (session / 'summary.json').write_text(json.dumps({'info': {'cwd': str(self.project)},
+                'created_at': '2026-01-01T10:00:00Z'}), encoding='utf-8')
+            (session / 'chat_history.jsonl').write_text(json.dumps({'type': 'user', 'content': 'fixture-%d' % n}),
+                                                       encoding='utf-8')
             chats = Path(registry.get('gemini').home) / 'sample' / 'chats'
             chats.mkdir(parents=True, exist_ok=True)
             (chats / ('session-%d.json' % n)).write_text(json.dumps({
@@ -387,7 +395,7 @@ class BackupTests(unittest.TestCase):
         self.assertTrue(backup.restore(package, self.options, report['token'])['ok'])
 
     def test_export_errors_are_embedded_and_cancellation_publishes_nothing(self):
-        with patch.object(self.sources['workbuddy'], 'read', side_effect=ValueError('fixture unreadable')):
+        with patch.object(self.sources['workbuddy'], '_parse', side_effect=ValueError('fixture unreadable')):
             result = backup.export('sessions', self.agents)
         self.assertFalse(result['ok'])
         self.assertEqual(result['processed'], 1)
@@ -398,6 +406,127 @@ class BackupTests(unittest.TestCase):
         self.assertTrue(canceled['canceled'])
         self.assertNotIn('path', canceled)
         self.assertEqual(len(list((self.root / 'storage' / 'backups').glob('*.zip'))), count)
+
+    def test_batch_uses_a_single_scan_even_when_the_listing_cache_is_too_small(self):
+        for agent, source in self.sources.items():
+            for i in range(5):
+                source.write(sample(), cwd=str(self.project), session_id='batch-%d' % i)
+            for mode in ('markdown', 'sessions', 'individual'):
+                with self.subTest(agent=agent, mode=mode), patch.object(source, '_summary_cache_limit', 2), \
+                        patch.object(source, 'discover', wraps=source.discover) as scans:
+                    if mode == 'individual':
+                        result = session_store.store_sessions(agent, all_sessions=True)
+                        self.assertEqual(len(result['stored']), 6)
+                    else:
+                        result = backup.export(mode, [agent])
+                        self.assertEqual(result['processed'], 6)
+                    self.assertTrue(result['ok'], result)
+                    self.assertEqual(scans.call_count, 1)
+
+    def test_batch_rejects_duplicate_ids_even_if_only_one_matches_a_project_filter(self):
+        source = self.sources['workbuddy']
+        source.write(sample(), cwd=str(self.local), session_id='same-id')
+        for mode in ('markdown', 'sessions'):
+            result = backup.export(mode, ['workbuddy'], project='old project')
+            self.assertFalse(result['ok'])
+            self.assertEqual(result['processed'], 0)
+            self.assertTrue(result['errors'])
+
+    def test_project_backup_does_not_mix_in_a_replaced_or_rewound_session(self):
+        source = self.sources['workbuddy']
+        source.write(sample(), cwd=str(self.project), session_id='second-id')
+        row = list(source.discover())[-1]
+        path = Path(row.path)
+        before = path.read_bytes()
+        self.assertNotIn('file_stamp', row.to_dict())
+        for mode in ('markdown', 'sessions'):
+            def replace_sibling(state, path=path):
+                path.write_text(json.dumps(dict(type='message', role='user', content='privateproject',
+                                                cwd=str(self.local))) + '\n', encoding='utf8')
+            with self.subTest(mode=mode):
+                path.write_bytes(before)
+                result = backup.export(mode, ['workbuddy'], project='old project', progress=replace_sibling)
+                self.assertFalse(result['ok'])
+                self.assertEqual(result['processed'], 1)
+                self.assertEqual(result['errors'][0]['id'], row.id)
+                _, files = archive.read_package(result['path'])
+                self.assertNotIn(b'privateproject', b''.join(data for data, _ in files.values()))
+
+    def test_workbuddy_process_metadata_supplies_the_same_project_for_read_and_backup(self):
+        for agent, source in self.sources.items():
+            log = Path(source.home) / 'fixture' / 'meta-only.jsonl'
+            log.parent.mkdir(parents=True)
+            log.write_text('{"type":"message","role":"user","content":"question"}\n', encoding='utf-8')
+            info = Path(source.sessions_meta_dir) / '123.json'
+            info.parent.mkdir(parents=True, exist_ok=True)
+            info.write_text(json.dumps({'sessionId': 'meta-only', 'cwd': '/metadata'}), encoding='utf-8')
+            self.assertEqual(source.read('meta-only').cwd, '/metadata')
+            for mode in ('markdown', 'sessions'):
+                with self.subTest(source=agent, mode=mode):
+                    result = backup.export(mode, [agent], project='/metadata')
+                    self.assertTrue(result['ok'], result)
+                    self.assertEqual(result['processed'], 1)
+
+    def test_codebuddy_package_rejects_replaced_messages_after_parsing(self):
+        from test_sources import CodeBuddyTests
+        home = self.root / 'ide'
+        folder = CodeBuddyTests().fixture(str(home))
+        agent = registry.get('codebuddy', home=str(home))
+        path = folder / 'messages' / 'z.json'
+        original = path.read_bytes()
+        registry._CACHE['codebuddy'] = agent
+        read = agent._read_selected
+
+        def replace_after_parse(*args, **kwargs):
+            conv = read(*args, **kwargs)
+            self.assertNotIn('source_digest', conv.to_dict())
+            path.write_bytes(original.replace(b'real query', b'other text'))
+            return conv
+
+        with patch.object(agent, '_read_selected', side_effect=replace_after_parse):
+            for mode in ('sessions', 'individual'):
+                with self.subTest(mode=mode):
+                    path.write_bytes(original)
+                    result = (session_store.store_sessions('codebuddy', all_sessions=True) if mode == 'individual'
+                              else backup.export(mode, ['codebuddy']))
+                    self.assertFalse(result['ok'], result)
+                    self.assertFalse(result.get('path') or result.get('stored'))
+                    self.assertEqual(len(result['errors']), 1)
+
+    def test_yuanbao_batch_uses_one_snapshot_and_only_reindexes_modified_rows(self):
+        from relay.adapters.yuanbao import decode
+        from relay.corpus import Corpus
+        home = self.root / 'yuanbao'
+        home.mkdir()
+        path = home / 'batch.json'
+        rows = [dict(id=str(i), cwd='/original', messages=[dict(role='user', content='initial%d' % i)])
+                for i in range(3)]
+        original = json.dumps(dict(exportTime='fixture', conversations=rows)).encode()
+        registry._CACHE['yuanbao'] = registry.get('yuanbao', home=str(home))
+
+        def edit(state):
+            if state['processed'] == 1:
+                path.write_bytes(original.replace(b'original', b'unlisted').replace(b'initial', b'changed'))
+
+        for mode in ('markdown', 'sessions'):
+            with self.subTest(mode=mode), patch('relay.adapters.yuanbao.decode', wraps=decode) as parses:
+                path.write_bytes(original)
+                result = backup.export(mode, ['yuanbao'], project='/original', progress=edit)
+                self.assertTrue(result['ok'], result)
+                self.assertEqual((parses.call_count, result['processed']), (1, 3))
+                _, files = archive.read_package(result['path'])
+                payload = b''.join(data for data, _ in files.values())
+                self.assertNotIn(b'changed', payload)
+                self.assertIn(b'initial2', payload)
+        store = Corpus(self.root)
+        with patch.dict(os.environ, {'RELAY_YUANBAO_HOME': str(home)}):
+            path.write_bytes(original)
+            self.assertEqual(store.update(sources=['yuanbao'], packages=False, progress=edit)['indexed'], 3)
+            self.assertFalse(store.search('changed2')['results'])
+            path.write_bytes(original.replace(b'initial2', b'changed2'))
+            result = store.update(sources=['yuanbao'], packages=False)
+            self.assertEqual((result['indexed'], result['unchanged']), (1, 2))
+            self.assertTrue(store.search('changed2')['results'])
 
     def test_limits_fail_before_publishing_a_truncated_backup(self):
         first_size = len(Path(self.sources['workbuddy'].read('same-id').path).read_bytes())

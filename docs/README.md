@@ -10,6 +10,7 @@
 |---|---|
 | [install.md](guide/install.md) | 下载、安装、启动与退出，源码与 pip 安装 |
 | [migrate-a-session.md](guide/migrate-a-session.md) | 教程：从查找、预演到核对、撤销，迁移一条会话 |
+| [convert-history.md](guide/convert-history.md) | 网页导出与本机会话转换、七种格式、[合成样例](samples/conversations.json) |
 | [web-workflow.md](guide/web-workflow.md) | 网页任务导航、恢复与草稿打包 |
 | [storage-and-migration.md](guide/storage-and-migration.md) | 批量存储、跨软件 / 双系统迁移、预览、撤销、批量迁移、脱敏、对比 |
 | [portable-storage.md](guide/portable-storage.md) | 对话 / Skill 的便携存储包与恢复 |
@@ -29,7 +30,7 @@
 | [limitations.md](reference/limitations.md) | 已知限制与未验证项 |
 | [source-formats.md](reference/source-formats.md) | 各来源的格式与识别依据 |
 | [yuanbao-compatibility.md](reference/yuanbao-compatibility.md) | 腾讯元宝接入范围与格式证据 |
-| [reference/formats/](reference/source-formats.md) | 逐个来源的格式说明（claude、claude_sdk、codebuddy、codex、dsh、workbuddy、workbuddy_ai、yuanbao） |
+| [reference/formats/](reference/source-formats.md) | 逐个来源的格式说明（claude、claude_sdk、codebuddy、codex、dsh、[dsh_sqlite](reference/formats/dsh_sqlite.md)、[grok](reference/formats/grok.md)、workbuddy、workbuddy_ai、yuanbao） |
 
 ## 开发与维护（`dev/`）
 
@@ -52,9 +53,10 @@
 | [research-competitors-2026-10-09.md](research/research-competitors-2026-10-09.md) | 2026-10-09 |
 | [product-priority-2026-10-09.md](research/product-priority-2026-10-09.md) | 2026-10-09 |
 | [collaborator-review-2026-10-12.md](research/collaborator-review-2026-10-12.md) | 2026-10-12 |
+| [从查找到迁移，八个对话历史工具的设计取舍](research/agent-history-tools-2026-12-31.md) | 2026-12-31 |
 
 ## English（`en/`）
 
-[en/README.md](en/README.md) 是英文入口：安装、迁移教程、配置、排查、命令行参考、兼容摘要、已知限制。英文页是中文页的翻译，**以中文为准**；改了对应的中文页，请同步英文页。
+[en/README.md](en/README.md) 是英文入口：安装、迁移教程、格式转换、配置、排查、命令行参考、兼容摘要、已知限制。英文页是中文页的翻译，**以中文为准**；改了对应的中文页，请同步英文页。
 
 图片放在 `images/`。新增文档请放进对应目录，并在本页加一行。

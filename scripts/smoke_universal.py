@@ -20,12 +20,16 @@ from relay.adapters.workbuddy import WorkBuddyAdapter
 
 
 def smoke(asset):
+    from smoke_release import fixture_environment, smoke as smoke_runtime
     asset = Path(asset).resolve()
     with zipfile.ZipFile(asset) as archive:
         names = archive.namelist()
         assert len([name for name in names if '/runtimes/' in name]) == 4
         assert not any('/tests/' in name or '/docs/' in name or '/.git/' in name or name.endswith('.md') for name in names)
-    with tempfile.TemporaryDirectory(prefix='AgentRelay universal 中文 ') as folder:
+    # Keep the isolated launcher cache beside the Unicode media path. Nesting
+    # both can push bundled Windows extensions past the loader's path limit.
+    with tempfile.TemporaryDirectory(prefix='ar-') as profile, \
+            tempfile.TemporaryDirectory(prefix='AgentRelay universal 中文 ') as folder:
         destination = Path(folder)
         if sys.platform == 'darwin':
             subprocess.run(['/usr/bin/ditto', '-x', '-k', str(asset), folder], check=True)
@@ -33,7 +37,8 @@ def smoke(asset):
             with zipfile.ZipFile(asset) as archive:
                 archive.extractall(destination)
         root = next(path for path in destination.iterdir() if path.is_dir()).resolve()
-        homes = {name: str(destination / 'fixtures' / name) for name in ('workbuddy', 'workbuddy_ai', 'dsh', 'codebuddy', 'claude', 'claude_sdk', 'codex', 'yuanbao', 'gemini', 'antigravity', 'gemini_apps')}
+        env = fixture_environment(Path(profile), launcher=True)
+        homes = {name: str(destination / 'fixtures' / name) for name in ('workbuddy', 'workbuddy_ai', 'dsh', 'codebuddy', 'claude', 'claude_sdk', 'codex', 'yuanbao', 'gemini', 'antigravity', 'gemini_apps', 'grok', 'dsh_sqlite')}
         for home in homes.values():
             Path(home).mkdir(parents=True)
         config = {'agent_homes': homes, 'open_browser': False}
@@ -72,7 +77,7 @@ def smoke(asset):
                 command = [str(powershell), '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', str(root / 'Start-AgentRelay.ps1')]
             else:
                 command = ['/bin/bash', str(root / ('启动_AgentRelay.command' if sys.platform == 'darwin' else '启动_AgentRelay.sh'))]
-            process = subprocess.Popen(command + ['--no-browser', '--port', str(port)], cwd=destination,
+            process = subprocess.Popen(command + ['--no-browser', '--port', str(port)], cwd=destination, env=env,
                                        stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
             try:
                 actual = None
@@ -96,7 +101,9 @@ def smoke(asset):
                 environment = request(actual, '/api/environment')
                 assert environment['runtime']['bundled'] and environment['runtime']['zstandard']
                 binary = environment['runtime']['executable']
-                assert request(actual, '/api/health')['healthy']
+                assert Path(binary).resolve().is_relative_to(Path(profile).resolve()), binary
+                health = request(actual, '/api/health')
+                assert health['healthy'], health
                 stored = request(actual, '/api/store-session', {'source':'workbuddy', 'id':'fixture'})
                 assert stored['ok']
                 assert Path(stored['path']).is_relative_to(root / 'storage'), stored
@@ -118,7 +125,6 @@ def smoke(asset):
                 process.stderr.close()
         # Reuse the cached runtime with fresh portable roots, independent of the
         # launcher cache and of any Python/Node installation on the host.
-        from smoke_release import smoke as smoke_runtime
         smoke_runtime(binary)
         if sys.platform == 'darwin':
             # The Finder entry must also retain the root config/storage instead of cache paths.
@@ -126,7 +132,7 @@ def smoke(asset):
                 free.bind(('127.0.0.1', 0)); native_port = free.getsockname()[1]
             config['port'] = native_port
             (root / 'config.json').write_text(json.dumps(config), encoding='utf-8')
-            subprocess.run(['/usr/bin/open', '-n', str(root / 'AgentRelay.app')], check=True)
+            subprocess.run(['/usr/bin/open', '-n', str(root / 'AgentRelay.app')], env=env, check=True)
             ready = False
             try:
                 wait(native_port)

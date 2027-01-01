@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ['app/relay/adapters/codex.py', 'app/relay/adapters/dsh*.py', 'scripts/smoke_*.py', 'tests/dsh_native_smoke.mjs', '.github/workflows/real-clients.yml']
+    paths: ['app/relay/adapters/codex.py', 'app/relay/adapters/dsh*.py', 'scripts/smoke_*.py', 'tests/dsh_native_smoke.mjs', '.github/actions/portable-python/**', '.github/workflows/real-clients.yml']
 permissions:
   contents: read
 jobs:
@@ -26,12 +26,10 @@ jobs:
           - {os_name: Windows, runner: windows-latest}
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
-        with:
-          python-version: '3.12'
+      - uses: ./.github/actions/portable-python
       - uses: actions/setup-node@v7
         with:
-          node-version: '22'
+          node-version: '24.x'
       - run: python -m pip install -r requirements-optional.txt
       # A client that fails to install on this system is reported as a skip by smoke_all.py, not as a failure.
       - name: Install Codex

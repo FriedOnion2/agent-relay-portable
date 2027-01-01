@@ -1,3 +1,4 @@
+import os
 import re
 import unittest
 from pathlib import Path
@@ -7,12 +8,16 @@ SECTIONS = ('guide', 'reference', 'dev', 'research')
 LINK = re.compile(r'\]\(([^)#\s]+)(?:#[^)\s]*)?\)')
 
 
-SKIP_DIRS = {'.git', 'build', 'dist', 'node_modules', '.venv', 'venv'}
+SKIP_DIRS = {'.git', 'build', 'dist', 'node_modules', '.venv', 'venv', 'site', 'work'}
 
 
 def markdown_files():
-    return sorted(p for p in ROOT.rglob('*.md')
-                  if not SKIP_DIRS.intersection(p.relative_to(ROOT).parts) and not any(x.endswith('.egg-info') for x in p.parts))
+    # Prune ignored runtime fixtures and generated sites before descending.
+    for root, dirs, files in os.walk(ROOT):
+        dirs[:] = [d for d in dirs if d not in SKIP_DIRS and not d.endswith('.egg-info')]
+        for name in sorted(files):
+            if name.endswith('.md'):
+                yield Path(root) / name
 
 
 class DocsLayoutTests(unittest.TestCase):
@@ -60,6 +65,29 @@ class SiteConfigTests(unittest.TestCase):
 
 
 class CliReferenceTests(unittest.TestCase):
+    def test_conversion_guides_and_sample_follow_the_live_format_catalogue(self):
+        import sys
+        sys.path.insert(0, str(ROOT / 'app'))
+        from relay import conversion
+        for path in ('guide/convert-history.md', 'en/convert-history.md', 'reference/cli.md', 'en/cli.md'):
+            page = (ROOT / 'docs' / path).read_text(encoding='utf-8')
+            self.assertEqual([fmt for fmt in conversion.TARGETS if '`%s`' % fmt not in page], [], path)
+        sample = conversion.load(ROOT / 'docs' / 'samples' / 'conversations.json')
+        self.assertEqual(len(sample), 2)
+        for target in conversion.TARGETS:
+            with self.subTest(target=target):
+                result = conversion.preview(sample, target=target, number=2)
+                self.assertEqual(result['stats']['turns'], 2)
+                self.assertEqual(result['omitted']['thinking'], 1)
+                self.assertEqual(result['redacted'], target in conversion.SESSION_TARGETS)
+                for key in ('tool_call', 'tool_result'):
+                    self.assertEqual(result['stats'][key], int(target not in conversion.SESSION_TARGETS))
+                    self.assertEqual(result['omitted'].get(key, 0), int(target in conversion.SESSION_TARGETS))
+        exchange = conversion.render(sample, 'messages-jsonl', redact_secrets=True)
+        restored = conversion.parse(exchange.encode('utf-8'))
+        self.assertEqual([c.title for c in restored], [c.title for c in sample])
+        self.assertEqual(restored[1].stats()['tool_result'], 1)
+
     def test_every_cli_command_is_documented(self):
         import argparse
         import sys

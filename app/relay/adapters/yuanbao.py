@@ -8,6 +8,7 @@ import threading
 from pathlib import Path
 from collections import Counter, OrderedDict
 from copy import deepcopy
+from functools import lru_cache, partial
 
 from .. import archive, ir
 from ..locations import resolve_home
@@ -100,7 +101,7 @@ def _title(row):
         return row['title']
     for message in row['messages']:
         if message['role'] == ir.USER:
-            value = '\n'.join(part for part in (message['thinking'], message['content']) if part).strip()
+            value = message['content'].strip()
             if value:
                 return ir.summarize_line(value, 60)
     return text('ui.session')
@@ -117,7 +118,8 @@ def conversation(row, path=''):
         if message['content']:
             blocks.append(ir.Block.text_block(message['content']))
         conv.turns.append(ir.Turn(message['role'], blocks, source_type=FORMAT))
-    conv.title = _title(row)
+    if not conv.title:
+        conv.use_display_title(_title(row))
     return conv
 
 
@@ -177,28 +179,71 @@ class YuanbaoAdapter(ReadOnlyAdapter):
     def _list_file(self, path):
         """Bounded LRU of detached summaries; details always read the original file."""
         stamp = self._list_stamp(path)
+        raw = archive.read_file(path)
+        checksum = hashlib.sha256(raw).hexdigest()
+        cache_key = (stamp, checksum)
         with self._list_lock:
             cached = self._list_cache.get(path)
-            if cached and cached[0] == stamp:
+            if cached and cached[0] == cache_key:
                 self._list_cache.move_to_end(path)
                 return deepcopy(list(cached[1]))
             self._list_cache.pop(path, None)
-        prefix = self._prefix(path)
-        rows = [SessionInfo(self.name, prefix + str(index), _title(row), row.get('cwd', ''),
-                            row.get('model', ''), safe_ms(row.get('created_at')),
-                            safe_ms(row.get('updated_at')) or stamp[3] // 1000000, stamp[2],
-                            len(row['messages']), path, native_id=row['id'])
-                for index, row in enumerate(decode(archive.read_file(path)))]
+        rows = [info for info, _ in self._summaries(path, stamp, decode(raw))]
         characters = sum(len(value) for row in rows for value in vars(row).values() if isinstance(value, str))
         if len(rows) <= MAX_CACHE_ROWS and characters <= MAX_CACHE_TEXT and self._list_stamp(path) == stamp:
             with self._list_lock:
-                self._list_cache[path] = (stamp, tuple(deepcopy(rows)), characters)
+                self._list_cache[path] = (cache_key, tuple(deepcopy(rows)), characters)
                 self._list_cache.move_to_end(path)
                 while (len(self._list_cache) > MAX_CACHE_FILES
                        or sum(len(entry[1]) for entry in self._list_cache.values()) > MAX_CACHE_ROWS
                        or sum(entry[2] for entry in self._list_cache.values()) > MAX_CACHE_TEXT):
                     self._list_cache.popitem(last=False)
         return rows
+
+    def _summaries(self, path, stamp, records):
+        prefix = self._prefix(path)
+        for index, row in enumerate(records):
+            yield SessionInfo(self.name, prefix + str(index), _title(row), row.get('cwd', ''),
+                              row.get('model', ''), safe_ms(row.get('created_at')),
+                              safe_ms(row.get('updated_at')) or stamp[3] // 1000000, stamp[2],
+                              len(row['messages']), path, native_id=row['id']), row
+
+    def session_readers(self, stopped):
+        """Bind every selection to one decoded export for this scan only."""
+        for path in self._files():
+            if stopped():
+                return
+            try:
+                stamp = self._list_stamp(path)
+                records = decode(archive.read_file(path))
+                if self._list_stamp(path) != stamp:
+                    raise ValueError(text('err.session_changed_during_scan'))
+            except (OSError, ValueError) as exc:
+                info = SessionInfo(self.name, self._prefix(path) + 'error', Path(path).name, '', '',
+                                   None, None, 0, 0, path, False, error_text(exc))
+                yield info, partial(self.read, info.id)
+                continue
+            for info, row in self._summaries(path, stamp, records):
+                if stopped():
+                    return
+                info.dependency_digest = hashlib.sha256(encode(row)).hexdigest()
+                yield info, partial(conversation, row, path)
+
+    def deferred_readers(self):
+        """Sorted migrations can outlive discovery. Retain at most one decoded input."""
+        @lru_cache(maxsize=1)
+        def records(path):
+            return decode(archive.read_file(path))
+
+        def read(info):
+            rows = records(info.path)
+            index = int(info.id.rsplit(':', 1)[1])
+            if index >= len(rows) or hashlib.sha256(encode(rows[index])).hexdigest() != info.dependency_digest:
+                raise ValueError(text('err.session_changed_during_scan'))
+            return conversation(rows[index], info.path)
+
+        for info, _ in self.session_readers(lambda: False):
+            yield info, partial(read, info)
 
     def read(self, sid):
         if not isinstance(sid, str) or not sid.strip():

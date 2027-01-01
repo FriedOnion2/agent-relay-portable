@@ -11,6 +11,36 @@ from . import ir
 from .paths import iso
 
 
+def _dsh_sqlite_fixture(database, segment=1, cwd='/fixture'):
+    """A single small synthetic session. No DSH client or user home needed."""
+    import sqlite3
+    from contextlib import closing
+    from .adapters.dsh_sqlite import APPLICATION, SCHEMA, OPEN_END
+    database.parent.mkdir(parents=True, exist_ok=True)
+    header = dict(version=4, id='health-session-' + str(segment), createdAt=1767225600000, isSeeded=False, cwd=cwd)
+    records = [('user/message', {'content': 'health fixture request'}),
+               ('assistant/message', {'message': {'content': [{'type': 'text', 'text': 'health fixture response'},
+                   {'type': 'tool-call', 'id': 'c', 'name': 'Read', 'arguments': {}}]}}),
+               ('tool/result', {'message': {'role': 'tool', 'toolCallId': 'c', 'content': 'fixture result'}})]
+    with closing(sqlite3.connect(str(database))) as db, db:
+        db.executescript(f"""
+            PRAGMA application_id={APPLICATION};
+            PRAGMA user_version={SCHEMA};
+            CREATE TABLE IF NOT EXISTS sessions(session_id TEXT PRIMARY KEY,header TEXT,head_segment_id INTEGER,inherited_count INTEGER);
+            CREATE TABLE IF NOT EXISTS segments(segment_id INTEGER PRIMARY KEY,parent_id INTEGER,base_seq INTEGER);
+            CREATE TABLE IF NOT EXISTS segment_paths(segment_id INTEGER,member_id INTEGER,end_seq INTEGER,PRIMARY KEY(segment_id,member_id));
+            CREATE TABLE IF NOT EXISTS cold_segments(segment_id INTEGER PRIMARY KEY,archive TEXT,sha256 TEXT,bytes INTEGER);
+            CREATE TABLE IF NOT EXISTS events(event_no INTEGER PRIMARY KEY,segment_id INTEGER,seq INTEGER,type TEXT,time INTEGER,
+                                codec INTEGER,data,surface_op TEXT,source_seqs TEXT,ignorable INTEGER,UNIQUE(segment_id,seq));
+            INSERT INTO segments VALUES({segment},NULL,0);
+            INSERT INTO segment_paths VALUES({segment},{segment},{OPEN_END});
+        """)
+        db.execute('INSERT INTO sessions VALUES(?,?,?,0)', (header['id'], json.dumps(header), segment))
+        for seq, (kind, data) in enumerate(records):
+            db.execute('INSERT INTO events(segment_id,seq,type,time,codec,data) VALUES(?,?,?,?,0,?)',
+                       (segment, seq, kind, header['createdAt'] + seq, json.dumps(data)))
+
+
 def check(agent):
     from .registry import _ADAPTERS
     cls = _ADAPTERS[agent]
@@ -43,6 +73,24 @@ def check(agent):
                         {'role': 'user', 'content': 'health fixture request'},
                         {'role': 'assistant', 'content': 'health fixture response', 'thinking': 'fixture thinking'}]}]}),
                     encoding='utf-8')
+            elif agent == 'dsh_sqlite':
+                from .adapters.dsh_sqlite import runtime_error, supports_native_schema
+                if not supports_native_schema():
+                    row.update(status='unavailable', read='not-tested', native_file_roundtrip='unsupported',
+                               error=runtime_error())
+                    return row
+                _dsh_sqlite_fixture(adapter.database)
+            elif agent == 'grok':
+                directory = home / 'sessions' / 'project' / 'health-session'
+                directory.mkdir(parents=True)
+                (directory / 'summary.json').write_text(json.dumps({'info': {'id': directory.name}}), encoding='utf-8')
+                rows = [{'sessionUpdate': tag + '_message_chunk', 'content': {'type': 'text', 'text': value}}
+                        for tag, value in [('user', 'health fixture request'), ('agent', 'health fixture response')]]
+                rows.extend([{'sessionUpdate': 'tool_call', 'toolCallId': '1', 'title': 'read'},
+                             {'sessionUpdate': 'tool_call_update', 'toolCallId': '1', 'status': 'completed',
+                              'rawOutput': 'fixture result'}])
+                (directory / 'updates.jsonl').write_text('\n'.join(json.dumps({'method': 'session/update',
+                    'params': {'sessionId': directory.name, 'update': row}}) for row in rows), encoding='utf-8')
             elif agent == 'gemini':
                 chat = home / 'sample' / 'chats' / 'session-health.jsonl'
                 chat.parent.mkdir(parents=True)
@@ -54,7 +102,7 @@ def check(agent):
                 chat.write_text('\n'.join(map(json.dumps, rows)), encoding='utf-8')
             elif agent == 'gemini_apps':
                 from .gemini_apps import activity
-                from .adapters.google import encode_context
+                from .adapters.context import encode_context
                 item = activity({'header': 'Gemini Apps', 'title': 'Prompted health fixture request',
                                  'time': '2026-01-01T00:00:00Z',
                                  'safeHtmlItem': [{'html': '<p>health fixture response</p>'}]})

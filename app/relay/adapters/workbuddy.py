@@ -10,13 +10,14 @@
 
 from __future__ import annotations
 
-from ..messages import text as message_text
+from ..messages import text as message_text, error_text
 
 import json
 import os
 from typing import Dict, Iterable, List, Optional
 
-from .. import ir
+from .. import archive, ir
+from . import codebuddy_history
 from ..clean import strip_scaffolding
 from ..locations import resolve_home
 from ..paths import iso, read_jsonl, safe_ms, atomic_write, uuid7, now_ms, native_path, validate_session_id
@@ -41,8 +42,17 @@ class WorkBuddyAdapter(BaseAdapter):
     def discover(self) -> Iterable[SessionInfo]:
         cwd_map = self._cwd_from_sessions_meta()
         for path in self._iter_files(self.home, "*.jsonl"):
-            info = self._peek(path, cwd_map)
+            if 'subagents' in os.path.relpath(path, self.home).replace('\\', '/').split('/')[1:-1]:
+                continue
+            try:
+                info = self._cached_summary(path, lambda path=path: self._peek(path), content_limit=MAX_SCAN_BYTES)
+            except (ValueError, OSError, TypeError, KeyError, AttributeError, RecursionError, OverflowError) as exc:
+                st = self._stat(path)
+                sid = os.path.splitext(os.path.basename(path))[0]
+                info = SessionInfo(self.name, sid, sid, '', '', None, st['updated_ms'], st['size'], 0, path,
+                                   False, error_text(exc))
             if info:
+                info.cwd = info.cwd or cwd_map.get(info.id, '').replace('\\', '/')
                 yield info
 
     def _cwd_from_sessions_meta(self) -> Dict[str, str]:
@@ -52,62 +62,23 @@ class WorkBuddyAdapter(BaseAdapter):
             try:
                 with open(p, "r", encoding="utf-8") as f:
                     d = json.load(f)
-                if d.get("sessionId") and d.get("cwd"):
+                if (isinstance(d.get("sessionId"), str) and isinstance(d.get("cwd"), str)
+                        and d["sessionId"] and d["cwd"]):
                     out[d["sessionId"]] = d["cwd"]
             except Exception:
                 continue
         return out
 
-    def _peek(self, path: str, cwd_map: Dict[str, str]) -> Optional[SessionInfo]:
+    def _peek(self, path: str) -> Optional[SessionInfo]:
         st = self._stat(path)
-        sid = os.path.splitext(os.path.basename(path))[0]
-        cwd = ""
-        title = ""
-        model = ""
-        created_ms = None
-        updated_ms = None
-        turns = 0
-        first_user = ""
-        recognized = False
-        for rec, _trunc in read_jsonl(path, MAX_SCAN_BYTES):
-            rt = rec.get("type")
-            if rt in ("message", "reasoning", "function_call", "function_call_result", "session-meta", "ai-title"):
-                recognized = True
-            ts = safe_ms(rec.get("timestamp"))
-            if rt == "ai-title":
-                title = rec.get("aiTitle") or title
-            elif rt == "message":
-                if not cwd:
-                    cwd = rec.get("cwd") or ""
-                if not model:
-                    model = (rec.get("providerData") or {}).get("model", "")
-                if rec.get("role") == ir.USER and not first_user:
-                    for b in rec.get("content") or []:
-                        t = b.get("text") if isinstance(b, dict) else None
-                        if t:
-                            first_user = ir.summarize_line(strip_scaffolding(t) if self.clean else t, 60)
-                            break
-                turns += 1
-            elif rt in ("reasoning", "function_call", "function_call_result"):
-                if not cwd:
-                    cwd = rec.get("cwd") or ""
-                if not model:
-                    model = (rec.get("providerData") or {}).get("model", "")
-                turns += 1
-            if ts is not None:
-                created_ms = ts if created_ms is None else min(created_ms, ts)
-                updated_ms = ts if updated_ms is None else max(updated_ms, ts)
-        if not recognized:
+        conv = self._parse(path)
+        if conv.truncated:
+            raise ValueError(message_text('err.source_session_is_incomplete_cannot_save_a_native_storage_package'))
+        if not conv.turns and not conv.title and not conv.meta.get('history_cleared'):
             return None
-        if not cwd:
-            cwd = cwd_map.get(sid, "")
-        if not title:
-            title = first_user
         return SessionInfo(
-            source=self.name, id=sid, title=title or message_text('ui.untitled_session'),
-            cwd=cwd.replace("\\", "/"), model=model,
-            created_ms=created_ms, updated_ms=updated_ms or st["updated_ms"],
-            size=st["size"], turns=turns, path=path,
+            self.name, conv.id, conv.title or message_text('ui.untitled_session'), conv.cwd, conv.model or '',
+            safe_ms(conv.created_at), safe_ms(conv.updated_at, st['updated_ms']), st['size'], len(conv.turns), path,
         )
 
     # ---------------- 读取 ----------------
@@ -116,9 +87,32 @@ class WorkBuddyAdapter(BaseAdapter):
         path = self.find_path(sid)
         if not path:
             raise FileNotFoundError(message_text('err.workbuddy_session_not_found_sid', sid=sid))
-        return self._parse(path)
+        return self._with_project(self._parse(path))
+
+    def _with_project(self, conv, selection=None):
+        if not conv.cwd:
+            conv.cwd = self._cwd_from_sessions_meta().get(conv.id, '').replace('\\', '/')
+            if selection and selection.cwd != conv.cwd:
+                raise ValueError(message_text('err.session_changed_during_scan'))
+        return conv
 
     def _parse(self, path: str) -> ir.Conversation:
+        if archive.is_link(path):
+            raise ValueError(message_text('err.only_regular_files_can_be_packaged_symbolic_links_are_excluded'))
+        if os.path.getsize(path) > MAX_SCAN_BYTES:
+            return ir.Conversation(source=self.name, path=path, truncated=True)
+        records = [row for row, _ in read_jsonl(path, MAX_SCAN_BYTES, strict=True)]
+        rows, title, cleared = codebuddy_history.replay(records)
+        conv = self._parse_records(path, rows)
+        if title:
+            conv.title = title
+        else:
+            conv.use_display_title(codebuddy_history.fallback_title(conv))
+        if cleared:
+            conv.meta['history_cleared'] = True
+        return ir.filter_tool_payloads(conv)
+
+    def _parse_records(self, path, records) -> ir.Conversation:
         conv = ir.Conversation(
             source=self.name,
             id=os.path.splitext(os.path.basename(path))[0],
@@ -137,23 +131,22 @@ class WorkBuddyAdapter(BaseAdapter):
         def ensure_assistant(ts_ms):
             nonlocal pending_assistant
             if pending_assistant is None:
-                pending_assistant = ir.Turn(role=ir.ASSISTANT, ts=iso(ts_ms), source_type=f"{self.name}-turn")
+                pending_assistant = ir.Turn(role=ir.ASSISTANT, ts=iso(ts_ms) if ts_ms is not None else None,
+                                            source_type=f"{self.name}-turn")
 
-        for rec, truncated in read_jsonl(path, MAX_SCAN_BYTES):
-            conv.truncated = conv.truncated or truncated
+        for rec in records:
             rt = rec.get("type")
             ts = safe_ms(rec.get("timestamp"))
 
+            if not conv.created_at and ts is not None:
+                conv.created_at = iso(ts)
             if rt == "session-meta":
                 conv.meta.update(rec.get("meta") or {})
-                if not conv.created_at:
-                    conv.created_at = iso(ts)
-
-            elif rt == "ai-title":
-                conv.title = rec.get("aiTitle") or conv.title
 
             elif rt == "message":
-                role = rec.get("role") or ir.USER
+                role = codebuddy_history.role(rec) or ir.USER
+                if role not in (ir.USER, ir.ASSISTANT):
+                    role = ir.SYSTEM
                 cwd = rec.get("cwd")
                 if cwd and not conv.cwd:
                     conv.cwd = cwd.replace("\\", "/")
@@ -161,25 +154,25 @@ class WorkBuddyAdapter(BaseAdapter):
                 if model and not conv.model:
                     conv.model = model
 
-                blocks: List[ir.Block] = []
-                for b in rec.get("content") or (rec.get("message") or {}).get("content") or []:
-                    if not isinstance(b, dict):
-                        continue
-                    bt = b.get("type")
-                    if bt in ("input_text", "output_text", "text"):
-                        text = b.get("text") or ""
-                        if self.clean:
-                            text = strip_scaffolding(text)
-                        if text:
-                            blocks.append(ir.Block.text_block(text))
+                content = rec.get("content") or (rec.get("message") or {}).get("content") or []
+                if isinstance(content, str):
+                    content = [{"type": "text", "text": content}]
+                parts = [b["text"] for b in content if isinstance(b, dict) and b.get("text") and
+                         (b.get("type") in ("input_text", "output_text", "text") or set(b) == {"text"})]
+                # A reminder can start in one block and end in another. Strip
+                # the complete envelope before deriving the title or indexing.
+                if self.clean and any("<" in part for part in parts):
+                    parts = [strip_scaffolding("\n".join(parts))]
+                elif self.clean:
+                    parts = [part.strip() for part in parts]
+                blocks = [ir.Block.text_block(part) for part in parts if part]
 
                 if not blocks:
                     continue
 
-                if role == ir.USER:
+                if role != ir.ASSISTANT:
                     flush()
-                    # 只有 tool_result 的用户消息也可能是工具回填，这里按纯文本处理即可
-                    conv.turns.append(ir.Turn(role=ir.USER, blocks=blocks, ts=iso(ts),
+                    conv.turns.append(ir.Turn(role=role, blocks=blocks, ts=iso(ts) if ts is not None else None,
                                               source_type="message"))
                 else:
                     ensure_assistant(ts)
@@ -219,14 +212,15 @@ class WorkBuddyAdapter(BaseAdapter):
 
             elif rt == "function_call_result":
                 cid = rec.get("callId") or ""
+                ensure_assistant(ts)
                 out = rec.get("output")
                 if isinstance(out, dict):
+                    out = ir.tool_payload(out, pending_assistant.blocks)
                     out = out["text"] if isinstance(out.get("text"), str) else json.dumps(out, ensure_ascii=False)
                 elif out is None:
                     out = ""
                 elif not isinstance(out, str):
                     out = json.dumps(out, ensure_ascii=False)
-                ensure_assistant(ts)
                 pending_assistant.blocks.append(
                     ir.Block.tool_result(cid, out or "", is_error=str(rec.get("status")) == "error")
                 )
@@ -234,9 +228,7 @@ class WorkBuddyAdapter(BaseAdapter):
 
             # file-history-snapshot 等直接忽略
 
-            if ts and not conv.updated_at:
-                conv.updated_at = iso(ts)
-            if ts:
+            if ts is not None:
                 conv.updated_at = iso(ts)
 
         flush()
@@ -274,6 +266,16 @@ class WorkBuddyAdapter(BaseAdapter):
             }, ensure_ascii=False))
 
         seq = 2 if conv.title else 1
+        previous = None
+
+        def emit(record):
+            nonlocal previous, seq
+            if previous is not None:
+                record['parentId'] = previous
+            previous = record['id']
+            lines.append(json.dumps(record, ensure_ascii=False))
+            seq += 1
+
         for turn in conv.turns:
             ts = safe_ms(turn.ts) or (base + seq)
             if turn.role == ir.USER:
@@ -285,11 +287,10 @@ class WorkBuddyAdapter(BaseAdapter):
                            if b.kind in (ir.TEXT, ir.IMAGE) and b.text]
                 if not content:
                     continue
-                lines.append(json.dumps({
+                emit({
                     "id": rid(seq), "timestamp": ts, "type": "message", "role": ir.USER,
                     "content": content, "sessionId": sid, "cwd": win_cwd,
-                }, ensure_ascii=False))
-                seq += 1
+                })
                 continue
 
             if turn.role != ir.ASSISTANT:
@@ -298,38 +299,34 @@ class WorkBuddyAdapter(BaseAdapter):
             for b in turn.blocks:
                 ts_b = ts + (seq % 1000)
                 if b.kind == ir.THINKING and include_thinking:
-                    lines.append(json.dumps({
+                    emit({
                         "id": rid(seq), "timestamp": ts_b, "type": "reasoning",
                         "providerData": {"relay.source": conv.source},
                         "content": [], "rawContent": [{"type": "reasoning_text", "text": b.text}],
                         "sessionId": sid, "cwd": win_cwd,
-                    }, ensure_ascii=False))
-                    seq += 1
+                    })
                 elif b.kind == ir.TEXT:
-                    lines.append(json.dumps({
+                    emit({
                         "id": rid(seq), "timestamp": ts_b, "type": "message", "role": ir.ASSISTANT,
                         "content": [{"type": "output_text", "text": b.text}],
                         "sessionId": sid, "cwd": win_cwd,
-                    }, ensure_ascii=False))
-                    seq += 1
+                    })
                 elif b.kind == ir.TOOL_CALL:
                     name = ToolNameMap.convert(b.name, self.name, remap_tools)
                     cid = b.call_id or f"call-{rid(seq)}"
-                    lines.append(json.dumps({
+                    emit({
                         "id": rid(seq), "timestamp": ts_b, "type": "function_call",
                         "callId": cid, "name": name, "arguments": b.arguments or "{}",
                         "sessionId": sid, "cwd": win_cwd,
-                    }, ensure_ascii=False))
-                    seq += 1
+                    })
                 elif b.kind == ir.TOOL_RESULT:
-                    lines.append(json.dumps({
+                    emit({
                         "id": rid(seq), "timestamp": ts_b, "type": "function_call_result",
                         "name": b.meta.get("name", ""), "callId": b.call_id,
                         "status": "error" if b.is_error else "completed",
                         "output": {"type": "text", "text": b.output or ""},
                         "sessionId": sid, "cwd": win_cwd,
-                    }, ensure_ascii=False))
-                    seq += 1
+                    })
 
         atomic_write(out_path, lines, overwrite=False)
         return out_path

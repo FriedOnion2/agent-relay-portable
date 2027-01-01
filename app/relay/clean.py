@@ -50,6 +50,7 @@ _STRIP_TAGS = (
     "system-reminder-data",
     "app-context",
     "environment_context",
+    "image_local_path",
 )
 
 _TAG_RE = re.compile(
@@ -78,7 +79,7 @@ _UNWRAP_RE = re.compile(
 )
 
 
-def strip_scaffolding(text: str) -> str:
+def strip_scaffolding(text: str, *, extract_query: bool = False) -> str:
     """剥掉 agent 专属的运行时注入块，只留下用户/模型的真实内容。
 
     两件事：
@@ -90,7 +91,7 @@ def strip_scaffolding(text: str) -> str:
     # Every tag pattern requires "<"; plain text only needs outer trimming.
     if type(text) is str and "<" not in text:
         return text.strip()
-    cur = _UNWRAP_RE.sub("", text)
+    cur = text
     prev = None
     # 多轮剥离，处理嵌套
     for _ in range(3):
@@ -100,6 +101,12 @@ def strip_scaffolding(text: str) -> str:
         cur = _OPEN_RE.sub("", cur)
         if cur == prev:
             break
+    if extract_query:
+        # A hidden system message can itself contain example user queries.
+        query = re.search(r"<user_query>(.*?)</user_query>", cur, re.DOTALL | re.IGNORECASE)
+        if query:
+            cur = query.group(1)
+    cur = _UNWRAP_RE.sub("", cur)
     if cur != text:
         # 只在确实剥掉了注入块之后才整理空行；没有脚手架的正文（含工具输出）原样保留
         cur = re.sub(r"\n{3,}", "\n\n", cur)

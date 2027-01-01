@@ -1,6 +1,6 @@
 // 全局状态、界面语言、API 调用、勾选与按钮状态、toast
 // 经典脚本，由 index.html 按顺序加载并共享全局作用域。
-const AGENTS = {workbuddy:'WorkBuddy', workbuddy_ai:'WorkBuddy AI (International)', dsh:'DeepSeek Harness', codebuddy:'CodeBuddy', claude:'Claude Code', claude_sdk:'Claude Agent SDK', codex:'OpenAI Codex', yuanbao:'Tencent Yuanbao', gemini:'Gemini CLI', antigravity:'Google Antigravity', gemini_apps:'Gemini Apps'};
+const AGENTS = {workbuddy:'WorkBuddy', workbuddy_ai:'WorkBuddy AI (International)', dsh:'DeepSeek Harness', codebuddy:'CodeBuddy', claude:'Claude Code', claude_sdk:'Claude Agent SDK', codex:'OpenAI Codex', yuanbao:'Tencent Yuanbao', gemini:'Gemini CLI', antigravity:'Google Antigravity', gemini_apps:'Gemini Apps', grok:'Grok Build', dsh_sqlite:'DeepSeek Harness · SQLite'};
 const state = {source:'workbuddy', target:'claude', sources:[], sessions:[], current:null, turnLimit:40,
   listRequest:0, sessionRequest:0, unreadableOnly:false, transferring:false, detail:null, clientImportResults:{}};
 
@@ -28,9 +28,11 @@ function tms(row,field){return (row?.[field+'_messages'] ?? row?.[field] ?? []).
 function applyStatic(){RelayI18n.apply(lang,document);}
 function setLang(next){
   if(next !== 'zh' && next !== 'en') return;
+  const changed=lang!==next;
   lang = next;
   try{globalThis.localStorage?.setItem(LANG_KEY, lang);}catch(e){}
   applyLang();
+  if(changed&&(conversionState.file||conversionState.session))return inspectConversion();
 }
 function applyLang(){
   document.title = tr('ui.agentrelay_conversation_migration');
@@ -45,9 +47,11 @@ function applyLang(){
   updateActions();
   renderHome();renderSourceStartup();renderWorkflow();renderOperationResult();renderClientImportResults();renderSelectedPackage();
   renderBackupReport();
+  renderConversion();
   if(corpusState.indexStatus)renderIndexSummary(corpusState.indexStatus);
   if(corpusState.resultCount!=null)renderSearchSummary(corpusState.resultCount);
   corpusResultButtons().forEach(translateCorpusResultButton);
+  corpusState.translateReader?.();
 }
 
 async function api(url, options){
@@ -55,6 +59,7 @@ async function api(url, options){
   const result = await response.json();
   if(!response.ok || !result.ok){
     const error=new Error(tm(result,'error') || tr('ui.request_failed_status',{status:response.status}));
+    if(Array.isArray(result.items))error.items=result.items;
     error.error_message=result.error_message;throw error;
   }
   return result;
@@ -163,6 +168,7 @@ function updateActions(){
   $('#btnImport').disabled = !native || !state.current || state.current.truncated ||
     !$('#cwd').value.trim() || (mode==='export-windows' && !$('#projectPath').value.trim()) || state.transferring;
   $('#btnMd').disabled = !state.current;
+  $('#btnConvertSession').disabled = !state.current || !!state.current.truncated;
   for(const id of ['#btnCopyHandoff','#btnClaudeHandoff','#btnGeminiHandoff','#btnChatHandoff','#btnGeminiSession']) $(id).disabled = !state.current;
   $('#btnStore').disabled = !state.current || state.current.truncated || state.transferring ||
     !!state.sources.find(s=>s.name===state.source)?.community;

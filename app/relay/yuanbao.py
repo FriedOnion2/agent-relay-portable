@@ -59,8 +59,8 @@ def import_file(path):
     return dict(result, ok=True, home=adapter.home, notes=[text('msg.yuanbao_export_limits')])
 
 
-def collect(adapter, sid, root):
-    conv = adapter.read(sid)
+def collect(adapter, sid, root, *, read=None):
+    conv = read() if read is not None else adapter.read(sid)
     raw = encode(conv.meta['export'])
     path = archive.storage_root(root) / 'conversations' / 'yuanbao' / (uuid.uuid4().hex + '.zip')
     if _inside(path, Path(adapter.root).resolve()):

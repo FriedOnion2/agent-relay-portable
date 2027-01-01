@@ -20,6 +20,28 @@ RELAY_LANG=en python3 app/cli.py doctor
 
 `--lang` 优先于环境变量；写了不认识的语言会回退到中文。语言**不会**从系统区域设置推断，所以已有脚本的输出不会变。`--json` 输出不受影响；`export` 生成的 Markdown 跟随所选语言。
 
+## 对话历史转换
+
+`convert-session <来源> <ID>` 读取一条本机会话并生成独立文件。使用 `list` 返回的完整 ID。读取限制按来源而定，输出最大 32 MiB。可用 `--preview` 先查看保留和省略内容。
+
+```bash
+python3 app/cli.py list grok
+python3 app/cli.py convert-session grok SESSION_ID --to messages-jsonl --redact-secrets --preview
+python3 app/cli.py convert-session grok SESSION_ID --to messages-jsonl --redact-secrets -o grok.jsonl
+```
+
+`convert-file <文件> --preview` 列出文件内的会话和导出统计。可用 `--number N` 从 1 开始选一条，省略时转换全部。预览不会创建文件，实际转换用 `-o` 指定新文件，已有文件不会被覆盖。
+
+```bash
+python3 app/cli.py convert-file conversations.json --preview
+python3 app/cli.py convert-file conversations.json --number 2 --to markdown --redact-secrets -o handoff.md
+python3 app/cli.py convert-file history.jsonl --to agentrelay-json -o archive.json
+```
+
+自动识别 ChatGPT 当前分支、Claude 和 Grok 网页导出、OpenCode、Gemini CLI、AgentRelay 和通用消息 JSON/JSONL。可用 `--from` 限定输入。七种输出为 `markdown`（默认）、`txt`、`messages-json`、`messages-jsonl`、`agentrelay-json`、`gemini-session` 和 `opencode-session`。
+
+两个命令都默认排除可读思考，按需加 `--include-thinking`。普通输出使用 `--redact-secrets` 开启脱敏。Gemini CLI 与 OpenCode 2 格式要求单选，强制只保留脱敏问答。`convert-file` 输入和输出各限 32 MiB，最多 4,096 个会话、100,000 条消息、64 层嵌套。转换不回写客户端目录。见[格式清单与可运行样例](../guide/convert-history.md)。
+
 ## 一键搬家与阅读导出
 
 `backup` 提供三个独立模式，输出 JSON（含持久包路径、数量和错误）；不选 `--agents` 时扫描内置本机来源。失败返回非零状态，部分导出的包会保留成功项并列出错误。
@@ -40,11 +62,12 @@ python3 app/cli.py import-backup <搬家包.zip> --mapping mapping.json --previe
 
 | 名称 | 含义 |
 |---|---|
-| `workbuddy` `dsh` `codebuddy` `claude` `claude_sdk` `codex` `yuanbao` | 本机上对应软件的会话 |
+| `workbuddy` `workbuddy_ai` `dsh` `codebuddy` `claude` `claude_sdk` `codex` | 可读写。CodeBuddy 跨软件迁入写至 CLI |
+| `yuanbao` `gemini` `antigravity` `gemini_apps` `grok` `dsh_sqlite` | 只读来源，可迁出到可写目标 |
 | `windows_<名称>` | 已挂载的 Windows 分区里的同款会话（Ubuntu 双系统，只读） |
 | `ubuntu_<名称>` | Windows 可访问的 Ubuntu 用户目录备份里的会话（只读） |
 
-`yuanbao` 只能由 `import-yuanbao` 导入的导出文件提供。**迁移目标**（`--to`）只支持 `workbuddy`、`dsh`、`claude`、`codex`；CodeBuddy、Claude Agent SDK、元宝目前只能读取和导出。
+`transfer --to` 和双系统前缀只支持表中第一行的 7 个标识。`grok` 读取 Grok Build 本机历史，Grok 网页导出请用 `convert-file`。`dsh_sqlite` 只读数据库，迁入 DSH 使用 `--to dsh`。元宝从兼容 JSON 文件读取。
 
 会话 id 用 `list` 输出里的完整 id（CodeBuddy 和 DSH 的 id 可能带路径前缀）；简写匹配到多个会话时会报错。
 

@@ -25,7 +25,7 @@ from pathlib import Path, PureWindowsPath
 from types import SimpleNamespace
 
 from .adapters.base import _norm_cwd
-from .adapters.workbuddy import WorkBuddyAdapter
+from .adapters.codebuddy import _CodeBuddyCliWriter
 from .adapters.dsh import read_records
 from .paths import read_jsonl, atomic_write, ensure_directory, validate_session_id
 from . import oplog
@@ -34,7 +34,7 @@ from .windows import WindowsSource
 MAX_BYTES = 32 * 1024 * 1024
 
 
-def _jsonl(path):
+def _jsonl(path, *, allow_final_record=False):
     if str(path).endswith('.jsonl.zst') or (Path(path).name.startswith('rollout-') and Path(path).stat().st_size > MAX_BYTES):
         from .adapters.codex import MAX_SCAN_BYTES
         if not str(path).endswith('.zst'):
@@ -54,10 +54,10 @@ def _jsonl(path):
         raw = stream.read(MAX_BYTES + 1)
     if not raw or len(raw) > MAX_BYTES:
         raise ValueError(message_text('err.native_session_is_empty_or_exceeds_32_mib_complete_migration_is_not_possible'))
-    if not raw.endswith(b"\n"):
+    if not raw.endswith(b"\n") and not allow_final_record:
         raise ValueError(message_text('err.native_session_last_line_is_incomplete_close_the_source_app_and_retry'))
     try:
-        rows = [json.loads(line) for line in raw.decode("utf-8-sig").splitlines() if line.strip()]
+        rows = [json.loads(line) for line in raw.decode("utf-8-sig").split("\n") if line.strip()]
     except (ValueError, UnicodeError) as exc:
         raise ValueError(message_text('err.native_session_contains_corrupt_records_migration_stopped')) from exc
     if not rows or any(not isinstance(row, dict) for row in rows):
@@ -67,11 +67,15 @@ def _jsonl(path):
 
 def _project_key(cwd):
     # Claude's official SDK sanitizer and signed 32-bit/base36 path hash.
-    key = re.sub(r"[^A-Za-z0-9]", "-", cwd)
+    # JavaScript regex and charCodeAt both operate on UTF-16 code units.
+    # A supplementary character contributes two separators and two hash terms.
+    encoded = cwd.encode('utf-16-le', errors='surrogatepass')
+    units = [int.from_bytes(encoded[i:i + 2], 'little') for i in range(0, len(encoded), 2)]
+    key = ''.join(chr(unit) if unit < 128 and chr(unit).isalnum() else '-' for unit in units)
     if len(key) > 200:
         value = 0
-        for char in cwd:
-            value = (value * 31 + ord(char)) & 0xFFFFFFFF
+        for unit in units:
+            value = (value * 31 + unit) & 0xFFFFFFFF
         value = abs(value if value < 0x80000000 else value - 0x100000000)
         hashed = ""
         while value:
@@ -88,11 +92,6 @@ def _exclusive_lock(path):
         yield
     finally:
         path.unlink()
-
-
-def _claude_project(adapter, cwd):
-    indexed = adapter._project_index().get(_norm_cwd(cwd))
-    return indexed or _project_key(cwd)
 
 
 def _units(text):
@@ -154,7 +153,7 @@ def _metadata(row, old_cwd, cwd, sid, old_id):
     for key in ("cwd", "workingDirectory", "projectPath", "workspaceRoot"):
         if key in row:
             row[key] = _map_path(row[key], old_cwd, cwd)
-    for key in ("workspace_roots", "writable_roots"):
+    for key in ("workspace_roots", "runtime_workspace_roots", "writable_roots"):
         if isinstance(row.get(key), list):
             row[key] = [_map_path(value, old_cwd, cwd) for value in row[key]]
     for key in ("sessionId", "session_id"):
@@ -171,8 +170,14 @@ def _find_native_id(rows, fallback):
 
 
 def _native_jsonl(source, target, conv, cwd, requested_id):
-    rows = _jsonl(conv.path)
     native = source.source
+    # Tencent clients can close a complete JSON object without a final LF.
+    # Parse all rows strictly before publishing canonical newline-delimited JSON.
+    rows = _jsonl(conv.path, allow_final_record=native in ('workbuddy', 'workbuddy_ai', 'codebuddy'))
+    if native == "codex" and any(
+            r.get("type") == "session_meta" and any((r.get("payload") or {}).get(k) is not None for k in
+                                                      ("history_base", "subagent_history_start_ordinal")) for r in rows):
+        raise ValueError(message_text('err.codex_dependent_native'))
     old_id = _find_native_id(rows, Path(conv.path).stem) if native in ("workbuddy", "workbuddy_ai", "codebuddy") else conv.id
     sid = validate_session_id(requested_id or old_id)
     if requested_id and native in ("claude", "claude_sdk", "codex"):
@@ -183,7 +188,7 @@ def _native_jsonl(source, target, conv, cwd, requested_id):
         if canonical != requested_id.lower():
             raise ValueError(message_text('err.new_claude_sdk_codex_session_ids_must_be_uuids_use_generate_new_id_in_the_web_interface'))
     if native == "codebuddy":
-        writer = WorkBuddyAdapter(home=target.root)
+        writer = _CodeBuddyCliWriter(home=target.root)
         path = Path(writer.home) / writer.project_dir_for(cwd) / (sid + ".jsonl")
         # CodeBuddy exposes path-prefixed IDs, so check native file basenames.
         if any(Path(row.path).stem == sid for row in target.discover() if row.id.startswith("cli:")):
@@ -192,7 +197,7 @@ def _native_jsonl(source, target, conv, cwd, requested_id):
         if target.find_path(sid):
             raise FileExistsError(message_text('err.target_session_id_already_exists_choose_a_new_session_id'))
         if native in ("claude", "claude_sdk"):
-            path = Path(target.home) / _claude_project(target, cwd) / (sid + ".jsonl")
+            path = Path(target.home) / target.project_dir_for(cwd) / (sid + ".jsonl")
         elif native == "codex":
             now = dt.datetime.now(dt.timezone.utc)
             path = Path(target.home) / now.strftime("%Y/%m/%d") / f"rollout-{now.strftime('%Y-%m-%dT%H-%M-%S')}-{sid}.jsonl"
@@ -214,6 +219,13 @@ def _native_jsonl(source, target, conv, cwd, requested_id):
                 payload["cwd"] = cwd
                 if isinstance(payload.get("sandbox_policy"), dict):
                     _metadata(payload["sandbox_policy"], conv.cwd, cwd, sid, old_id)
+        elif native == "codex" and row.get("type") == "event_msg":
+            event = row.get("payload")
+            # Only rewrite references to the very thread we are copying.
+            # Fork ancestry and tool arguments can refer to other threads.
+            if (isinstance(event, dict) and event.get("type") in ("item_started", "item_completed")
+                    and event.get("thread_id") == old_id):
+                event["thread_id"] = sid
         elif native in ("claude", "claude_sdk", "workbuddy", "workbuddy_ai", "codebuddy") and "cwd" in row:
             # A record may describe an old working directory; only map matching
             # roots, retaining the history of directory changes.
@@ -492,6 +504,8 @@ def _migrate(source, target, sid, cwd, session_id, dsh_compression, mode, target
     for root in getattr(target, "roots", [getattr(target, "root", target.home)]):
         _check_destination(root, source)
     conv = source.read(sid)
+    if conv.meta.get('native_blocker'):
+        raise ValueError(conv.meta['native_blocker'])
     if conv.truncated:
         raise ValueError(message_text('err.source_session_exceeds_the_read_limit_complete_migration_is_not_possible'))
     from . import preview

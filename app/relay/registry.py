@@ -4,6 +4,9 @@ from __future__ import annotations
 
 from .messages import text as message_text, join_text, error_text
 
+from collections import Counter
+from dataclasses import replace
+from functools import partial
 import hashlib
 import json
 import os
@@ -14,11 +17,14 @@ from .adapters.claude import ClaudeAdapter
 from .adapters.claude_sdk import ClaudeSdkAdapter
 from .adapters.codex import CodexAdapter
 from .adapters.dsh import DshAdapter
+from .adapters.dsh_sqlite import DshSqliteAdapter
 from .adapters.workbuddy import WorkBuddyAdapter
 from .adapters.workbuddy_ai import WorkBuddyAIAdapter
 from .adapters.codebuddy import CodeBuddyAdapter
 from .adapters.yuanbao import YuanbaoAdapter
 from .adapters.google import AntigravityAdapter, GeminiAdapter, GeminiAppsAdapter
+from .adapters.grok import GrokAdapter
+from .adapters.context import ContextSource
 from .adapters.markdown import render as render_markdown
 from .adapters.base import BaseAdapter
 from .windows import WindowsSource, selected_profile
@@ -27,7 +33,8 @@ from .ubuntu import UbuntuSource, selected_profile as selected_ubuntu
 _ADAPTERS = {"workbuddy": WorkBuddyAdapter, "workbuddy_ai": WorkBuddyAIAdapter, "dsh": DshAdapter,
              "codebuddy": CodeBuddyAdapter, "claude": ClaudeAdapter,
              "claude_sdk": ClaudeSdkAdapter, "codex": CodexAdapter, "yuanbao": YuanbaoAdapter,
-             "gemini": GeminiAdapter, "antigravity": AntigravityAdapter, "gemini_apps": GeminiAppsAdapter}
+             "gemini": GeminiAdapter, "antigravity": AntigravityAdapter, "gemini_apps": GeminiAppsAdapter,
+             "grok": GrokAdapter, "dsh_sqlite": DshSqliteAdapter}
 
 _CACHE: Dict[str, BaseAdapter] = {}
 
@@ -119,6 +126,82 @@ def sources_info() -> List[Dict[str, Any]]:
     return out
 
 
+def session_readers(adapter, stopped=lambda: False, *, indexing=False):
+    """Use the sessions selected by this scan, with bounded, source-specific readers."""
+    if isinstance(adapter, YuanbaoAdapter):
+        yield from adapter.session_readers(stopped)
+        return
+    if isinstance(adapter, ContextSource):
+        if isinstance(adapter, GrokAdapter):
+            readers = adapter.index_rows(include_hidden=indexing)
+        else:
+            readers = ((row, partial(adapter.read, row.id)) for row in adapter.discover())
+        for row, read in readers:
+            if stopped():
+                return
+            yield row, partial(_read_context, row, read)
+        return
+    if isinstance(adapter, CodeBuddyAdapter):
+        for row in adapter.discover():
+            if stopped():
+                return
+            yield row, partial(adapter._read_selected, row.id, row.path, row.id.split(':', 1)[0], row)
+        return
+    if not isinstance(adapter, (WorkBuddyAdapter, ClaudeAdapter, CodexAdapter, DshAdapter)):
+        for row in adapter.discover():
+            yield row, partial(adapter.read, row.id)
+        return
+
+    # Calling read(id) for every file would enumerate and parse the directory
+    # once per id. Only use paths produced by this scan, never cached locators.
+    options = {}
+    if isinstance(adapter, CodexAdapter):
+        from .adapters.codex_history import RolloutLookup
+        options = {'names': adapter._name_index(), 'lookup': RolloutLookup(adapter)}
+    rows = []
+    discovery = adapter.discover(stopped=stopped, **options) if isinstance(adapter, CodexAdapter) else adapter.discover()
+    for row in discovery:
+        if stopped():
+            return
+        rows.append(row)
+    counts = Counter(row.id for row in rows)
+    for row in rows:
+        if counts[row.id] > 1:
+            row = replace(row, readable=False, error=message_text(
+                'msg.several_records_share_this_session_id_use_a_distinct_selection_id_from_the_list'))
+        yield row, partial(_read_discovered, adapter, row, options)
+
+
+def _read_context(row, read):
+    conv = read()
+    row.check_current()
+    if conv.id != row.id or (conv.cwd or '') != (row.cwd or ''):
+        raise ValueError(message_text('err.session_changed_during_scan'))
+    return conv
+
+
+def _read_discovered(adapter, row, options):
+    from pathlib import Path
+    from . import archive
+
+    if not row.readable:
+        raise ValueError(row.error or message_text('msg.session_unreadable'))
+    row.check_current()
+    path = Path(row.path)
+    path.resolve().relative_to(Path(adapter.root).resolve())
+    if archive.is_link(path):
+        raise ValueError(message_text('err.only_regular_files_can_be_packaged_symbolic_links_are_excluded'))
+    conv = adapter._parse(row.path, **options)
+    row.check_current()
+    if isinstance(adapter, DshAdapter):
+        conv.id = row.id
+    elif not conv.truncated and conv.id != (row.native_id or row.id):
+        raise ValueError(message_text('err.session_changed_during_scan'))
+    if isinstance(adapter, WorkBuddyAdapter):
+        adapter._with_project(conv, row)
+    return conv
+
+
 def _matching_sessions(source: str, keyword: str, *, unreadable_only: bool = False):
     a = get(source)
     rows = []
@@ -170,7 +253,7 @@ def _write_roots(adapter) -> List[str]:
 def transfer(source: str, sid: str, target: str, cwd: str | None = None,
              session_id: str | None = None, remap_tools: bool = True,
              include_thinking: bool = True, new_title: str | None = None,
-             preview_token: str | None = None, redact_secrets: bool = False) -> Dict[str, Any]:
+             preview_token: str | None = None, redact_secrets: bool = False, *, _read=None) -> Dict[str, Any]:
     """把 source 的一个会话迁移到 target，返回会话信息与新文件路径。"""
     src = get(source)
     dst = get(target)
@@ -179,7 +262,7 @@ def transfer(source: str, sid: str, target: str, cwd: str | None = None,
     if isinstance(src, WindowsSource):
         if not cwd or not os.path.isabs(cwd) or not os.path.isdir(cwd):
             raise ValueError(message_text('err.migration_from_a_cross_system_source_requires_an_existing_local_project_directory_cwd'))
-    conv = src.read(sid)
+    conv = _read() if _read is not None else src.read(sid)
     if conv.truncated:
         raise ValueError(message_text('err.source_session_exceeds_the_read_limit_migration_stopped_you_can_export_the_portion_already'))
     if not conv.turns:
@@ -190,10 +273,9 @@ def transfer(source: str, sid: str, target: str, cwd: str | None = None,
         options['redact_secrets'] = True
     plan = preview.report(conv, target, options, dst.home)
     preview.check_token(preview_token, plan['token'])
-    conv = preview.prepare(conv, new_title)
-    if redact_secrets:
-        from . import sensitive
-        conv = sensitive.redact_conversation(conv)
+    if plan['blockers']:
+        raise ValueError(plan['blockers'][0])
+    conv = preview.prepare(conv, target, options)
     from . import oplog
     with oplog.track("transfer", _write_roots(dst), source=source, target=target, session=sid,
                      title=conv.title) as record:
@@ -217,8 +299,9 @@ def export_markdown(source: str, sid: str, include_thinking: bool = True,
     if redact_secrets:
         from . import sensitive
         conv = sensitive.redact_conversation(conv)
-    return render_markdown(conv, include_thinking=include_thinking,
+    body = render_markdown(conv, include_thinking=include_thinking,
                            include_tools=include_tools, max_text=max_text, lang=lang)
+    return sensitive.redact_text(body) if redact_secrets else body
 
 
 
@@ -228,12 +311,15 @@ def export_claude_handoff(source, sid, lang='zh'):
 
 def export_gemini_session(source, sid):
     """Make a text-only recording for Gemini CLI's official --session-file importer."""
+    return gemini_recording(read_conversation(source, sid))
+
+
+def gemini_recording(conv):
     from .paths import iso, uuid7
     from . import sensitive
-    conv = read_conversation(source, sid)
     if conv.truncated:
         raise ValueError(message_text('msg.the_source_session_is_incomplete_and_cannot_be_migrated'))
-    conv = sensitive.redact_conversation(conv)
+    conv = sensitive.redact_conversation(replace(conv, title=conv.export_title))
     started = conv.created_at or iso()
     messages = []
     for turn in conv.turns:

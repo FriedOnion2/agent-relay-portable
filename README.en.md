@@ -12,127 +12,103 @@
 
 [中文](README.md) | **English**
 
-**Your portable AI work history. Pick up where you left off, even when you switch computers, models, or apps.**
+**Take your work with you when you switch coding agents or computers.**
 
-AgentRelay Portable brings conversations and Skills from different AI coding assistants together on your device. Search and export your history, move sessions between clients, or create and restore full and incremental backups across Windows, macOS, and Linux.
+AgentRelay Portable moves and converts AI conversations offline. Say you tracked down a bug in Grok Build and want to finish the fix in Claude Code. Pick the conversation, see which messages and tool results will survive the move, then write a copy to the target project. To share your findings with a teammate, export a redacted Markdown file instead.
 
-> 🔒 **Local-first by design:** listens only on localhost, never uploads conversations, and never calls external models. Every migration previews `preserved / degraded / dropped / unknown` differences before writing, and supports undo based on recorded file writes.
+**13 built-in sources · 7 native write targets · 7 output formats · Windows, macOS and Linux**
 
-![AgentRelay task home: session migration, cross-device transfer, full-text search, and Skill assets](docs/images/task-home-en.jpg)
+[Download](https://github.com/FriedOnion2/agent-relay-portable/releases/latest) · [Migrate one session](docs/en/migrate-a-session.md) · [Convert a history file](docs/en/convert-history.md) · [Compatibility](docs/en/compatibility.md) · [Documentation](docs/en/README.md)
 
-## Key capabilities (by real resume level)
+> This page describes the source tree. Grok, DSH SQLite, standalone file conversion and the new workspace are in development. The stable release is [v1.6.1](https://github.com/FriedOnion2/agent-relay-portable/releases/tag/v1.6.1). To try the new features, run `python app/cli.py serve` from this branch.
 
-Different tools store transcripts differently. AgentRelay separates native session writes from read-only exports and handoff text instead of claiming lossless conversion everywhere:
+![Desktop workspace with task shortcuts and detected session sources](docs/images/task-home-en.jpg)
 
-- **Bidirectional native conversion (7 writable targets):** convert across **Claude Code, Claude Agent SDK, OpenAI Codex, DeepSeek Harness (DSH), WorkBuddy (Domestic), WorkBuddy AI (International), and CodeBuddy CLI** (42 directed pairs covered by regression checks), preserving representable text, reasoning, and tool history.
-- **Portable archives & incremental backup:** bundle conversations and complete Skill directories (`SKILL.md`, scripts, and assets) into SHA-256 verified native ZIPs; filter by project path and start date, run **incremental backups** against a prior baseline, run **Check backup**, map target directories, and preview conflicts (skip existing IDs by default or restore as independent copies).
-- **Dual-boot transfer & zero-dependency bundle:** migrate native records directly between **Windows ↔ Ubuntu** partitions or backup directories; the universal release bundles Python 3.12 and `zstandard`, and both the Web UI and CLI support switching `English / 中文` (`relay --lang en` / `RELAY_LANG=en`).
-- **Read-only ingestion & chat handoff:** read **Gemini CLI** JSON/JSONL and export redacted JSON for `gemini --session-file`, read **Google Antigravity** `transcript_full.jsonl` and artifacts, capture **Gemini Apps** (Windows open-chat snapshots & deduplicated Google Takeout JSON), import **Tencent Yuanbao** JSON exports, and generate/copy continuation prompts for **Claude Desktop / Gemini / Antigravity / Yuanbao**.
-- **Offline full-text search & evidence-backed Skill drafting:** local SQLite / FTS5 search with Chinese short-term segmentation and mixed-language queries (reasoning excluded by default); extract editable `SKILL.md` drafts from 3+ similar independent sessions with cited evidence — no model calls, auto-install, or script execution.
+## What are you starting with?
 
-## Use cases
-
-- **Switching coding assistants mid-task without losing context:** take an ongoing Codex debugging session into Claude Code or DSH, or bring a CodeBuddy / Yuanbao design discussion into your local CLI agent after previewing what stays intact.
-- **Moving to a new machine or dual-booting Windows ↔ Ubuntu:** export conversations and Skill folders into a portable ZIP (and incremental deltas afterward), map project paths on the target machine, and restore without overwriting existing sessions.
-- **Building a searchable local knowledge base across tools:** index fragmented chats from multiple desktop/CLI clients into one local SQLite database, filter by source, project, tool, or date, and turn repeated workflows into reviewed Skills.
-- **Offline / air-gapped portability with secret checks:** keep the universal bundle plus `storage/` and `index/` on a removable drive; single/batch conversion and Markdown exports (including batch reading archives) can redact suspected API keys and passwords (`[REDACTED:kind]`), while native ZIP backups scan and warn without altering original files and remain unencrypted.
-
-## Quick start
-
-**Latest stable release: [v1.6.1](https://github.com/FriedOnion2/agent-relay-portable/releases/tag/v1.6.1)** (see [compatibility summary](docs/en/compatibility.md) for client-resume vs. file-level test coverage).
-
-### 1. Portable release (recommended)
-
-Download `AgentRelay-<version>-universal.zip` from [GitHub Releases](https://github.com/FriedOnion2/agent-relay-portable/releases) (**do not** use GitHub's auto-generated Source code archives), extract the full folder, and run the launcher for your OS. No Python/Node.js installation or first-launch downloads required.
-
-| OS | Launcher | Supported systems |
+| You have | In AgentRelay | You get |
 |---|---|---|
-| Windows | `启动_AgentRelay.bat` | Windows 10 / 11 x64 |
-| macOS | `AgentRelay.app` or `bash 启动_AgentRelay.command` | Apple Silicon: macOS 14+; Intel: macOS 15+ |
-| Linux | `bash 启动_AgentRelay.sh` | Ubuntu 22.04+ / glibc 2.35+ x64 |
+| An unfinished task in a different agent | **Migrate sessions** → choose a project → review the preview | A new session and a record of the writes you can verify or undo |
+| A ChatGPT, Claude or Grok export | **Convert files** → drop a JSON or JSONL file → pick a chat or all chats | A readable copy, structured messages or a file another tool can import |
+| History on an old computer | **Move between devices** → save a full or incremental archive → map project paths on the new machine | A ZIP with a SHA-256 manifest and a conflict check before restore |
+| An error message or a tool name you remember | **Full-text search** → filter by project and date → jump between matches | The surrounding conversation and a link back to the original |
+| A workflow you keep repeating | Review evidence from at least three independent sessions, edit a draft, then use **Skill assets** | A `SKILL.md` draft or a packaged Skill directory with scripts and assets |
 
-The browser opens `http://127.0.0.1:8745/` (auto-retrying nearby ports if occupied). Click **Stop service** at the top right to shut down cleanly. For macOS Gatekeeper / unnotarized app steps, see [install and launch](docs/en/install.md).
+## Get started
 
-### 2. Install via pip / pipx (CLI & Web without USB portability)
+**Portable release** — Download `AgentRelay-<version>-universal.zip` from [Releases](https://github.com/FriedOnion2/agent-relay-portable/releases) and extract the whole archive. Python and Zstandard are included. First launch needs no downloads, separate interpreter, Node.js or database server. GitHub's automatic Source code archives only contain source files.
 
-```sh
-pipx install git+https://github.com/FriedOnion2/agent-relay-portable   # or pip install .
-relay serve
-relay list codex
-```
-
-Config, logs, and archives are stored in your per-user data directory (`~/.local/share/agent-relay` on Linux, `~/Library/Application Support/AgentRelay` on macOS, `%APPDATA%\AgentRelay` on Windows), or override with `RELAY_PORTABLE_ROOT`.
-
-### 3. Run from source (Python 3.8+)
-
-```sh
-python -m pip install -r requirements-optional.txt              # zstandard is required for compressed DSH logs
-python app/cli.py serve                                         # start the web UI
-python app/cli.py list codex                                    # list sessions
-python app/cli.py export codex <session-id> -o out.md           # export Markdown
-python app/cli.py transfer codex <session-id> --to dsh --dry-run   # preview migration without writing
-python app/cli.py --lang en list codex                          # English CLI output (or set RELAY_LANG=en)
-```
-
-On Ubuntu / macOS, run `Ubuntu首次准备.sh` or `Mac首次准备.command` to create an isolated virtual environment. Full instructions: [install and launch](docs/en/install.md).
-
-## Supported agents & coverage
-
-### 1. Bidirectional native conversion & portable backup (7 writable targets)
-
-| Source / Agent | Default session location | Read / Export | Native Write | Verification & notes |
-|---|---|:---:|:---:|---|
-| OpenAI Codex | `~/.codex/sessions` | ✅ | ✅ | Verified in real Codex client |
-| DeepSeek Harness (DSH) | `~/.dsh/sessions` | ✅ (v0–v4) | ✅ | Verified in real DSH client |
-| Claude Code | `~/.claude/projects` | ✅ | ✅ | Export verified; supports **Continue in Claude Desktop** TXT |
-| Claude Agent SDK | `~/.claude/projects` (shared with Claude Code) | ✅ | ✅ | Official SDK lists and reads migrated Q&A; labelled "Shared Claude records" |
-| WorkBuddy (Domestic) | `~/.workbuddy/projects` | ✅ | ✅ | File-level read/write & conversion checked |
-| WorkBuddy AI (International) | `~/.workbuddy-ai/[user-…/]projects` | ✅ | ✅ | 5.8.4 native read & ZIP roundtrip checked; desktop history index not registered, restored resume unverified |
-| CodeBuddy CLI | `~/.codebuddy/projects` | ✅ | ✅ | CodeBuddy Code 2.187.0 on Windows recognizes imported IDs |
-
-### 2. Read-only ingestion, export & chat handoff (including read-only CodeBuddy IDE)
-
-| Source / Agent | Default location / entry | Ingestion | Handoff / Restore |
-|---|---|---|---|
-| CodeBuddy IDE | IDE `Data` directory | Read-only browse & export | Migrate out to writable targets, or dual-boot restore into an existing workspace |
-| Gemini CLI | `~/.gemini/tmp/<project>/chats/` | Reads JSON/JSONL sessions, tool calls, and reasoning | Export redacted JSON for `gemini --session-file` |
-| Gemini Apps (Desktop / Web) | Google Takeout JSON / Windows sidebar | Deduplicated Takeout JSON & open-chat snapshots | Export or copy **Continue in Gemini** handoff text |
-| Google Antigravity | `~/.gemini/antigravity/` | Prefers `transcript_full.jsonl` & artifacts | Restore single artifacts/text or export new-chat handoff TXT |
-| Tencent Yuanbao JSON | Portable root `imports/yuanbao` | Import compatible JSON, search & migrate out | Restore into AgentRelay export folder or copy handoff text; no desktop DB or cloud access |
-
-### Source notes & verification boundaries
-
-- **Check unreadable sessions before moving:** when a source card reports unreadable sessions, choose **View unreadable sessions** to open the filtered list. Select a session to see the reason without changing the original file.
-- **Separate WorkBuddy editions:** domestic (`workbuddy` / `~/.workbuddy`) and international (`workbuddy_ai` / `~/.workbuddy-ai`) use separate sources, targets, directory settings, and native archive IDs — never merged automatically. DSH and CodeBuddy also remain separate; see the [WorkBuddy edition transfer matrix](docs/en/compatibility.md#workbuddy-edition-transfer-matrix).
-- **Gemini CLI / Apps & Antigravity:**
-  - **Gemini CLI:** click **Export Gemini CLI session** or run `relay gemini-session <source> <id> -o session-agentrelay.json`, then load it with `gemini --session-file session-agentrelay.json` (contains redacted Q&A text; excludes source tools, attachments, and reasoning).
-  - **Gemini Apps:** on Windows, open **Gemini Apps → Browse sessions** to snapshot loaded Q&A text from the active Gemini desktop chat (duplicates skipped). On all platforms, import **My Activity → Gemini Apps** JSON from [Google Takeout](https://support.google.com/gemini/answer/16920332) with deduplication, and export **Continue in Gemini** TXT.
-  - **Google Antigravity:** scans desktop, IDE, and CLI roots by default (or a single configured root in **Environment**), preferring `brain/<session>/.system_generated/logs/transcript_full.jsonl`; restores per artifact/text file and exports **Export TXT for a new chat**.
-- **Tencent Yuanbao:** open **Migrate sessions → Tencent Yuanbao** and provide the absolute path to a compatible local JSON export; see the [Yuanbao format guide](docs/reference/formats/yuanbao.md) (Chinese).
-- **Verification boundary:** "verified in real client" means opening and continuing a migrated/restored session in the actual vendor client; file-level regression checks do not guarantee native resume compatibility across future vendor updates. See [compatibility summary](docs/en/compatibility.md) and [known limitations](docs/en/limitations.md).
-
-## Documentation
-
-English docs start at [docs/en/README.md](docs/en/README.md); full Chinese index at [docs/README.md](docs/README.md).
-
-| Topic | Document |
+| System | Launcher |
 |---|---|
-| Download, install, launch & quit | [docs/en/install.md](docs/en/install.md) |
-| Tutorial: migrate a session (CLI) | [docs/en/migrate-a-session.md](docs/en/migrate-a-session.md) |
-| Web workflow, restore & Skill assets | [docs/guide/web-workflow.md](docs/guide/web-workflow.md) (Chinese) |
-| Batch storage, conversion & preview | [docs/guide/storage-and-migration.md](docs/guide/storage-and-migration.md) (Chinese) |
-| Full-text search & Skill drafting | [docs/guide/search-and-skills.md](docs/guide/search-and-skills.md) (Chinese) |
-| Portable archives & Ubuntu dual boot | [docs/guide/portable-storage.md](docs/guide/portable-storage.md) · [docs/guide/ubuntu-dual-boot.md](docs/guide/ubuntu-dual-boot.md) (Chinese) |
-| Configuration & troubleshooting | [docs/en/configuration.md](docs/en/configuration.md) · [docs/en/troubleshooting.md](docs/en/troubleshooting.md) |
-| Compatibility, limitations & formats | [docs/en/compatibility.md](docs/en/compatibility.md) · [docs/en/limitations.md](docs/en/limitations.md) · [docs/reference/source-formats.md](docs/reference/source-formats.md) (Chinese) |
-| Yuanbao compatibility scope | [docs/reference/yuanbao-compatibility.md](docs/reference/yuanbao-compatibility.md) (Chinese) |
-| Adapters, plugins & testing | [docs/dev/adapters.md](docs/dev/adapters.md) · [docs/dev/writing-a-plugin.md](docs/dev/writing-a-plugin.md) · [docs/dev/testing.md](docs/dev/testing.md) (Chinese) |
-| CLI reference | [docs/en/cli.md](docs/en/cli.md) (Quick start: [使用说明.md](使用说明.md)) |
+| Windows 10 / 11 x64 | Double-click `启动_AgentRelay.bat` |
+| macOS 14+ on Apple Silicon or 15+ on Intel | Open `AgentRelay.app` or run `bash 启动_AgentRelay.command` |
+| Linux x64 with glibc 2.35+, including Ubuntu 22.04+ | Run `bash 启动_AgentRelay.sh` |
 
-## Contributing
+The desktop browser opens a local page at `http://127.0.0.1:8745/`, trying nearby ports if needed. Click **Stop service** when done. For first-launch and permission issues, see [installation](docs/en/install.md).
 
-Issues and pull requests are welcome — please read [CONTRIBUTING.md](CONTRIBUTING.md) first. Report security issues privately via [SECURITY.md](SECURITY.md). See [CHANGELOG.md](CHANGELOG.md) for release history and [docs/dev/maintainers.md](docs/dev/maintainers.md) for maintainer workflows.
+**Development version** — Use Python 3.8+. Basic file conversion, search and the web app use the standard library. For Zstandard-compressed history, run `python -m pip install -r requirements-optional.txt` first. Reading DSH segment stores requires Python linked against SQLite 3.38+ with JSON support. Check with `python app/cli.py health`.
 
-## License
+```sh
+python app/cli.py --lang en serve
+```
 
-[MIT License](LICENSE)
+The web interface follows your browser language. Switch to English in the top bar. For an installed CLI, run `pipx install .` from the source directory and use `relay` or `agent-relay` in place of `python app/cli.py`. Installed copies use the system's per-user data directory. Override it with `RELAY_PORTABLE_ROOT`. See [configuration](docs/en/configuration.md).
+
+## Check what survives a migration
+
+Review **preserved, degraded, dropped and unknown** content before writing. AgentRelay keeps tool calls paired with their results where the target allows it. Batch migration starts with a dry run. After migration, compare the two histories or undo recorded writes. Undo protects files the client has since changed by default.
+
+![A Grok Build conversation selected for migration to Claude Code](docs/images/grok-session-en.jpg)
+
+```sh
+python app/cli.py --lang en list grok
+python app/cli.py --lang en transfer grok SESSION_ID --to claude --redact-secrets --dry-run
+```
+
+Replace `SESSION_ID` with the full ID from the list. This example only previews the move. Accounts, project files and running processes stay behind. Check the resulting conversation in the destination client after writing. For the same client on Windows and Ubuntu, see [native dual-boot transfer](docs/guide/ubuntu-dual-boot.md) (Chinese).
+
+### Which clients can receive a session?
+
+| Access | Tools and source keys | Details |
+|---|---|---|
+| Read and write | Codex `codex`, Claude Code `claude`, Claude Agent SDK `claude_sdk` | The Claude entries share history by default. Codex Desktop may depend on its own index |
+| Read and write | DeepSeek Harness `dsh`, WorkBuddy `workbuddy`, WorkBuddy AI `workbuddy_ai`, CodeBuddy CLI `codebuddy` | DSH receives a compatible log. WorkBuddy editions are separate. CodeBuddy IDE is a source only for conversion |
+| Read-only | Grok Build `grok`, DSH SQLite `dsh_sqlite` | Search, migrate out and save portable sessions. Restore into AgentRelay's imports folder |
+| Read-only | Gemini CLI `gemini`, Antigravity `antigravity`, Gemini Apps `gemini_apps`, Tencent Yuanbao `yuanbao` | Local sessions, logs and artifacts, Takeout or snapshots, and compatible JSON exports respectively |
+
+File-level regression tests cover **42 directed pairs** between the seven write targets. Client recognition, sidebar visibility and a successful follow-up turn each need separate verification. See the [tested versions and evidence](docs/en/compatibility.md).
+
+## Convert conversation history
+
+Unzip the export and drop in one JSON or JSONL file. Choose the conversation and output format, check the retained tools and omissions, then download. From a local session, choose **Convert files** or run `python app/cli.py --lang en convert-session grok SESSION_ID --to markdown --redact-secrets -o review.md`.
+
+![Choose a conversation, output format and privacy options alongside the export preview](docs/images/convert-history-en.jpg)
+
+- **For reading and handoff**, choose Markdown or plain text.
+- **For further processing**, choose Messages JSON, line-oriented Messages JSONL or AgentRelay JSON with typed blocks and tool associations.
+- **For another client**, create a Gemini CLI or OpenCode 2 session file. Both contain only redacted user and assistant text from one chat.
+
+```sh
+python app/cli.py --lang en convert-file docs/samples/conversations.json --preview
+python app/cli.py --lang en convert-file docs/samples/conversations.json --number 2 --to markdown --redact-secrets -o handoff.md
+python app/cli.py --lang en convert-file docs/samples/conversations.json --number 2 --to opencode-session -o session.json
+```
+
+These examples export the second conversation in the [included sample](docs/samples/conversations.json). Inputs include the current ChatGPT branch, Claude and Grok web exports, Gemini CLI, OpenCode, AgentRelay and generic messages. Input and output are each limited to 32 MiB. See the [format guide and examples](docs/en/convert-history.md).
+
+## Read a match in context
+
+The local SQLite index supports short Chinese terms, mixed-language queries and filters by source, project, tool and date. Move between results with the arrow keys, jump to individual matches in the right pane and press Esc to return from the reader to the selected result. Press Esc again for the search box. Thinking is excluded by default. Cached text remains readable after you detach an archive drive.
+
+![Search results and a side-by-side reader with the current match highlighted](docs/images/search-context-en.jpg)
+
+## Where does your data go?
+
+- The app listens on loopback only. AgentRelay never uploads chats or calls a model. Its local service processes files without retaining an upload copy.
+- Web conversion enables redaction by default. For ordinary CLI outputs, add `--redact-secrets`. Review the text before sharing. Detection can miss secrets, paths and personal details.
+- **Native ZIP backups and the local index are unencrypted.** Native backups preserve original content. Secret scans only warn. Protect the ZIP, index and drive, and make a separate reading copy for sharing.
+- Skill drafts require human review. Packaging and restoring a Skill does not run its scripts.
+
+[CLI reference](docs/en/cli.md) · [Backups](docs/guide/portable-storage.md) (Chinese) · [Search and Skills](docs/guide/search-and-skills.md) (Chinese) · [Limitations](docs/en/limitations.md) · [Troubleshooting](docs/en/troubleshooting.md) · [Changelog](CHANGELOG.md)
+
+[Issues](https://github.com/FriedOnion2/agent-relay-portable/issues) and [contributions](CONTRIBUTING.md) are welcome. Please use synthetic examples and report security concerns privately via [SECURITY.md](SECURITY.md). Released under the [MIT License](LICENSE).

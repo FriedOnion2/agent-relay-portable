@@ -30,7 +30,7 @@ storage/
 恢复时可保留原 ID（冲突即停止），或选择生成新 ID 的独立副本；也可手动填写 ID。填写项目和 ID 后仍需预览并确认。恢复前校验内容和路径；已有同 ID 对话或同名 Skill 不覆盖，可指定新 ID / 新目录名。
 迁移或对话恢复成功后，结果卡会跨页面保留，可复制路径和已提供的续聊命令、查看目标会话或操作记录；点击「收起结果」关闭。文件写入成功后仍需在对应客户端核对续聊。
 Skill 指令和脚本不会自动执行。包没有加密；应用不会将包上传 GitHub。
-对话包用于对应软件的原生恢复，跨软件转换使用「迁移到目标」。具体格式和限制见 [便携存储说明](portable-storage.md)。
+原生包用于对应软件恢复，Grok Build 和 DSH SQLite 等只读来源的标准化包恢复到 AgentRelay 导入目录。跨软件转换使用「迁移到目标」，生成阅读或交换文件请用[格式转换](convert-history.md)。具体格式和限制见 [便携存储说明](portable-storage.md)。
 
 ```sh
 python app/cli.py store-sessions codex <ID1> <ID2>
@@ -42,6 +42,8 @@ python app/cli.py store-skills codex --all --skills-dir <实际Skill根目录>
 python app/cli.py stored-skills --agent codex
 python app/cli.py restore-skill <Skill包.zip> --skills-dir <目标Skill根目录>
 ```
+
+按项目批量备份或迁移时，程序会复核本轮选定的记录。可见内容为空、禁用思考后没有可迁移内容，或文件在读取过程中被其他进程替换时，会报告相应条目。请检查失败原因，待源软件停止写入后再重试。
 
 ## 跨软件与双系统迁移
 
@@ -63,9 +65,9 @@ python3 app/cli.py windows-use "/media/Ubuntu用户名/Windows分区/Users/Windo
 bash 启动_AgentRelay.sh
 ```
 
-网页同时保留 Ubuntu 来源，并新增六个 **Windows 只读来源**，可浏览、导出和迁出。
+网页同时保留 Ubuntu 来源，并新增七个 **Windows 只读来源**，可浏览、导出和迁出。
 选择 Windows 会话、填写 Ubuntu 项目目录，点击 **“迁到 Ubuntu 对应软件”** 可保留原生记录迁入同款软件。
-支持 WorkBuddy、Claude、SDK、Codex、DSH v4 / v0 seed、CodeBuddy CLI/IDE；IDE 需先创建本机工作区。
+支持 WorkBuddy 两版、Claude、SDK、Codex、DSH v4 / v0 seed、CodeBuddy CLI/IDE；IDE 需先创建本机工作区。
 也可运行 `python3 app/cli.py import-windows codex <会话ID> --cwd /home/你的用户/项目`。
 迁出时填写已存在的 Ubuntu 项目目录；不会自动改写历史中的 Windows 路径。
 完整步骤和挂载排查见 [Ubuntu 双系统说明](ubuntu-dual-boot.md)。
@@ -138,4 +140,3 @@ python app/cli.py batch claude --to codex --ids a1,b2 --cwd ~/work/app --redact-
 撤销做三件事：删除这次**新建**的会话文件；把被**追加**内容的索引文件（例如 Codex 的 `session_index.jsonl`）截回原长度；删除因此变空的新建目录。
 它只动「仍和写入时一模一样」的文件：如果你在目标软件里已经续聊、文件被改过，这个文件会被**保留**并说明原因，
 确认可以丢弃再加 `--force`。AgentRelay 记录本次实际发布的文件和新建目录。索引追加只有在内容仍匹配时才截回，文件被替换后也会保留。既有文件的整份改写（例如 CodeBuddy IDE 工作区索引）仍需手动处理。旧日志继续按原有规则读取。撤销前请关闭目标 Agent。
-

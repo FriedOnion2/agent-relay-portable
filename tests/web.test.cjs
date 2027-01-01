@@ -392,6 +392,25 @@ test('index jobs capture disabled thought option and cancellation targets the ac
   assert.equal(t.app.corpusState.busy,false);assert.equal(t.el('#cancelCorpus').disabled,true);
 });
 
+test('starting a non-thinking index immediately clears private search evidence',async()=>{
+  const t=setup();t.app.bind();t.el('#searchThinking').checked=true;
+  const search=t.app.searchCorpus();
+  t.response(0,{ok:true,indexed:true,results:[{key:'private',title:'Private',snippet:'hiddenreason'}]});await search;
+  const opening=t.app.openCorpusDocument('private');
+  t.response(1,{ok:true,title:'Private',conversation:{turns:[{role:'assistant',blocks:[{kind:'thinking',text:'hiddenreason'}]}]}});await opening;
+  assert.ok(t.el('#corpusResults').children.length);
+  assert.ok(t.el('#corpusDocument').children.length);
+  t.el('#indexThinking').checked=false;
+  const indexing=t.app.startCorpusJob('index');
+  assert.equal(t.el('#corpusResults').children.length,0);
+  assert.equal(t.el('#corpusDocument').children.length,0);
+  assert.equal(t.el('#searchThinking').checked,false);
+  t.response(2,{ok:true,id:'job',status:'completed'});
+  await new Promise(resolve=>setImmediate(resolve));
+  t.response(3,{ok:true,id:'job',kind:'index',status:'completed',result:{}});
+  await indexing;
+});
+
 test('the search page does not adopt or cancel a backup job',async()=>{
   const t=setup();
   const poll=t.app.pollCorpusJob();
@@ -880,11 +899,11 @@ test('export failure is shown to the user and does not reject the event handler'
   assert.match(t.el('#toast').children[0].textContent,/offline/);
 });
 
-test('eleven source tabs and only supported writable targets are offered',()=>{
+test('source tabs and only supported writable targets are offered',()=>{
   const t=setup();
   t.app.buildTabs();
   assert.deepEqual(t.el('#tabs').children.map(x=>x.textContent),
-    ['WorkBuddy','WorkBuddy AI (International)','DeepSeek Harness','CodeBuddy','Claude Code','Claude Agent SDK','OpenAI Codex','Tencent Yuanbao','Gemini CLI','Google Antigravity','Gemini Apps']);
+    ['WorkBuddy','WorkBuddy AI (International)','DeepSeek Harness','CodeBuddy','Claude Code','Claude Agent SDK','OpenAI Codex','Tencent Yuanbao','Gemini CLI','Google Antigravity','Gemini Apps','Grok Build','DeepSeek Harness · SQLite']);
   t.app.state.source='dsh';
   t.app.buildTarget();
   assert.deepEqual(t.el('#target').children.map(x=>x.value),['workbuddy','workbuddy_ai','claude','codex']);
@@ -933,7 +952,7 @@ test('Windows sources appear separately with paths and never become writable tar
   t.app.state.source='windows_codex';
   t.app.buildTabs();
   t.app.buildTarget();
-  assert.equal(t.el('#tabs').children.length,12);
+  assert.equal(t.el('#tabs').children.length,14);
   assert.equal(t.el('#tabs').children.at(-1).textContent,'Windows · OpenAI Codex');
   assert.match(t.el('#sourceNote').textContent,/\/media\/Win/);
   assert.deepEqual(t.el('#target').children.map(x=>x.value),['workbuddy','workbuddy_ai','dsh','claude','codex']);
@@ -1641,4 +1660,238 @@ test('copy handoff button copies generated text and skill preview renders diff s
   t.response(4,{ok:false,error:'bad skill zip'},400);await previewErr;
   assert.equal(t.el('#previewSkill').disabled,false);
   assert.match(t.el('#toast').children[0].textContent,/bad skill zip/);
+});
+test('search marks original Unicode text, follows the submitted query and returns to the result',async()=>{
+  const t=setup();t.app.bind();t.app.showPage('corpus');
+  let scrolls=0;
+  t.el('#corpusFilters').scrollIntoView=()=>scrolls++;
+  t.el('#corpusQuery').value='tree';
+  const waiting=t.app.searchCorpus();
+  t.response(0,{ok:true,indexed:true,results:[{key:'r',title:'Tree',snippet:'🙂Tree <tag>',highlights:[[1,5]]}]});
+  await waiting;
+  assert.equal(t.el('#corpusResults').querySelectorAll('mark')[0].textContent,'Tree');
+  t.el('#corpusQuery').value='edited';
+  const button=t.el('#corpusResults').querySelectorAll('button')[0];
+  const pending=button.onclick();
+  assert.match(t.requests[1].url,/q=tree/);
+  t.response(1,{ok:true,title:'Tree',matches:[{field:'title',start:0,end:4},
+    {turn:0,block:0,field:'text',start:1,end:5}],conversation:{turns:[{
+    role:'user',blocks:[{kind:'text',text:'🙂tree <script>x</script>'}]}]}});
+  await pending;
+  const panel=t.el('#corpusDocument');
+  assert.equal(scrolls,1);
+  assert.equal(button['aria-current'],'true');
+  const [back,prev,next]=panel.querySelectorAll('button');
+  const marks=panel.querySelectorAll('mark');
+  assert.deepEqual(marks.map(m=>m.textContent),['Tree','tree']);
+  assert.equal(marks[0]['aria-current'],'true');
+  next.onclick();assert.equal(marks[1]['aria-current'],'true');
+  prev.onclick();assert.equal(marks[0]['aria-current'],'true');
+  t.app.setLang('en');assert.match(back.textContent,/results/i);
+  back.onclick();
+  assert.equal(button['aria-current'],'false');
+  assert.equal(t.document.activeElement,button);
+  assert.equal(panel.children.length,0);
+});
+
+test('search result cards show title and path once without displacing Unicode highlights',async()=>{
+  const t=setup();t.app.bind();
+  const pending=t.app.searchCorpus();
+  t.response(0,{ok:true,indexed:true,results:[{key:'unicode',source:'grok',title:'🙂ABC',cwd:'/🙂ABC',
+    snippet:'🙂ABC\n/🙂ABC\n🙂ABC',highlights:[[1,4],[7,10],[12,15]]}]});
+  await pending;
+  const [title,path,body,button]=t.el('#corpusResults').children[0].children;
+  for(const node of [title,path,body])assert.deepEqual(node.querySelectorAll('mark').map(m=>m.textContent),['ABC']);
+  assert.equal(body.children[0].textContent,'🙂');
+  assert.equal(button.dataset.title,'🙂ABC');
+});
+
+test('only the displayed search result stays current, including after stale requests',async()=>{
+  const t=setup();t.app.bind();t.app.showPage('corpus');
+  const pending=t.app.searchCorpus();
+  const rows=[{key:'old',title:'Old'},{key:'new',title:'New'}];
+  t.response(0,{ok:true,indexed:true,results:rows});await pending;
+  const buttons=t.el('#corpusResults').querySelectorAll('button');
+  const first=buttons[0].onclick(),second=buttons[1].onclick();
+  t.response(2,{ok:true,title:'New',conversation:{turns:[]}});await second;
+  t.response(1,{ok:true,title:'Old',conversation:{turns:[]}});await first;
+  assert.deepEqual(buttons.map(b=>b['aria-current']),['false','true']);
+  const fresh=t.app.searchCorpus();
+  t.response(3,{ok:true,indexed:true,results:rows});await fresh;
+  assert.equal(buttons[1]['aria-current'],'false');
+  assert.equal(t.el('#corpusDocument').children.length,0);
+});
+
+function conversionFixture(fields={}){
+  return {ok:true,token:'original',count:1,skipped:1,included:[2],redacted:true,
+    items:[{title:'Empty',source:'chatgpt-export',turns:0},{title:'Atlas',source:'opencode',turns:2}],
+    stats:{turns:2,tool_call:1,tool_result:1,thinking:0},omitted:{thinking:1,image:2},...fields};
+}
+
+test('a single dropped file replaces the session and a rejected drop clears pending and ready previews',async()=>{
+  const t=setup();t.app.bind();
+  t.app.state.current={source:'grok',id:'synthetic'};
+  const prev=t.el('#btnConvertSession').onclick();t.response(0,conversionFixture());await prev;
+  const area=t.el('#convertDrop'),file={name:'history.jsonl',size:72};
+  let prevented=0;
+  const event={preventDefault:()=>prevented++,dataTransfer:{types:['Files'],files:[file]}};
+  area.ondragover(event);
+  assert.equal(event.dataTransfer.dropEffect,'copy');
+  t.el('#convertThinking').checked=true;t.el('#convertRedact').checked=false;
+  const dropped=area.ondrop(event);
+  assert.equal(prevented,2);
+  assert.match(t.requests[1].url,/convert-file.*redact=1&thinking=0/);
+  assert.equal(t.requests[1].options.body,file);
+  assert.equal(t.el('#convertName').textContent,file.name);
+  t.response(1,conversionFixture());await dropped;
+  assert.equal(t.el('#convertDownload').disabled,false);
+  const stale=t.el('#convertRefresh').onclick();
+  event.dataTransfer.files=[file,file];
+  await area.ondrop(event);
+  t.response(2,conversionFixture());await stale;
+  assert.equal(t.el('#convertDownload').disabled,true);
+  assert.equal(t.el('#convertRefresh').disabled,true);
+  assert.equal(t.el('#convertName').textContent,'');
+  assert.match(t.el('#convertReport').textContent,/一个文件/);
+  t.app.setLang('en');
+  assert.match(t.el('#convertReport').textContent,/one file/);
+  await t.el('#convertDownload').onclick();
+  assert.equal(t.requests.length,3);
+  await t.el('#convertClear').onclick();
+  assert.match(t.el('#convertReport').textContent,/Select JSON/);
+});
+
+test('conversion previews the exported conversation, preserves selection and binds the download to the preview',async()=>{
+  const t=setup();t.app.bind();t.el('#homeConvert').onclick();
+  assert.equal(t.app.workflow.page,'convert');
+  const file={name:'export.json',size:124};t.el('#convertFile').files=[file];
+  const opening=t.el('#convertFile').onchange();
+  assert.equal(t.requests[0].options.body,file);
+  assert.match(t.requests[0].url,/^\/api\/convert-file\?target=markdown&lang=zh&redact=1&thinking=0$/);
+  assert.equal(t.el('#convertDownload').disabled,true);
+  t.response(0,conversionFixture());await opening;
+  assert.equal(t.el('#convertReport').children[1].textContent,'OpenCode → Markdown · 已启用密钥脱敏');
+  assert.equal(t.el('#convertReport').children[2].textContent,'Atlas');
+  assert.match(t.el('#convertReport').children[3].textContent,/跳过 1/);
+  const translating=t.app.setLang('en');
+  assert.equal(t.el('#convertDownload').disabled,true);
+  assert.match(t.requests[1].url,/lang=en/);
+  t.response(1,conversionFixture({token:'english'}));await translating;
+  assert.match(t.el('#convertReport').children[3].textContent,/Skipped 1/);
+  assert.equal(t.el('#convertRange').hidden,false);
+  t.el('#convertTarget').value='gemini-session';
+  const changing=t.el('#convertTarget').onchange();
+  assert.match(t.requests[2].url,/target=gemini-session&lang=en&redact=1&thinking=0&number=2$/);
+  assert.equal(t.el('#convertThinking').disabled,true);
+  assert.equal(t.el('#convertRedact').disabled,true);
+  t.response(2,conversionFixture({token:'gemini',skipped:0}));await changing;
+  assert.equal(t.el('#convertReport').children[1].textContent,'OpenCode → Gemini CLI · Secret redaction on');
+  assert.equal(t.el('#convertNumber').children.length,2);
+  assert.equal(t.el('#convertNumber').value,'2');
+  t.el('#convertTarget').value='messages-jsonl';
+  const changingBack=t.el('#convertTarget').onchange();
+  t.response(3,conversionFixture({skipped:0}));await changingBack;
+  assert.equal(t.el('#convertNumber').children.length,3);
+  assert.equal(t.el('#convertRedact').disabled,false);
+  t.el('#convertThinking').checked=true;t.el('#convertRedact').checked=false;
+  const updated=t.el('#convertThinking').onchange();
+  assert.match(t.requests[4].url,/redact=0&thinking=1&number=2$/);
+  t.response(4,conversionFixture({token:'checked',skipped:0,redacted:false}));await updated;
+  assert.equal(t.el('#convertReport').children[1].textContent,'OpenCode → Messages JSONL · Secret redaction off');
+  const download=t.el('#convertDownload').onclick();
+  assert.equal(t.requests[5].options.headers['X-Relay-Preview'],'checked');
+  assert.equal(t.requests[5].options.body,file);
+  assert.equal(t.requests[5].url,t.requests[4].url);
+  await t.el('#convertDownload').onclick();assert.equal(t.requests.length,6);
+  t.requests[5].resolve({ok:true,text:async()=>'{"content":"fixture"}'});await download;
+  assert.match(t.el('#toast').children.at(-1).textContent,/Download requested/);
+  await t.el('#convertClear').onclick();
+  assert.equal(t.el('#convertRedact').checked,true);
+  assert.equal(t.el('#convertThinking').checked,false);
+  assert.equal(t.el('#convertDownload').disabled,true);
+  assert.equal(t.el('#convertName').textContent,'');
+  assert.equal(t.el('#convertRange').hidden,true);
+});
+
+test('leaving conversion clears the local session and ignores stale previews and completed downloads',async()=>{
+  const t=setup();t.app.bind();
+  t.app.state.current={source:'grok',id:'synthetic'};
+  const opening=t.el('#btnConvertSession').onclick();
+  assert.match(t.requests[0].url,/^\/api\/convert-session\?/);
+  assert.deepEqual(JSON.parse(t.requests[0].options.body),{source:'grok',id:'synthetic'});
+  t.app.showPage('home');
+  t.response(0,conversionFixture());await opening;
+  assert.equal(t.el('#convertName').textContent,'');
+  assert.equal(t.el('#convertDownload').disabled,true);
+  const next=t.el('#btnConvertSession').onclick();
+  t.response(1,conversionFixture());await next;
+  const download=t.el('#convertDownload').onclick();
+  t.app.showPage('sessions');
+  t.requests[2].resolve({ok:true,text:async()=>'stale data'});await download;
+  assert.equal(t.el('#toast').children.length,0);
+  t.app.state.current.truncated=true;
+  await t.el('#btnConvertSession').onclick();
+  assert.equal(t.requests.length,3);
+});
+
+test('old conversion checks cannot enable download after an error or rejected file',async()=>{
+  const t=setup();t.app.bind();t.el('#btnConvert').onclick();
+  t.el('#convertFile').files=[{name:'first.json',size:100}];
+  const stale=t.el('#convertFile').onchange();
+  t.el('#convertFile').files=[{name:'second.json',size:100}];
+  const latest=t.el('#convertFile').onchange();
+  t.response(1,{ok:false,error:'Invalid export'},400);await latest;
+  t.response(0,conversionFixture());await stale;
+  assert.equal(t.el('#convertName').textContent,'second.json');
+  assert.equal(t.el('#convertReport').textContent,'Invalid export');
+  assert.equal(t.el('#convertDownload').disabled,true);
+  t.el('#convertFile').files=[{name:'large.json',size:32*1024*1024+1}];
+  await t.el('#convertFile').onchange();
+  assert.equal(t.requests.length,2);
+  assert.match(t.el('#convertReport').textContent,/32/);
+});
+
+test('a failed batch preview still offers individual sessions after a quick format switch',async()=>{
+  const t=setup();t.app.bind();t.el('#homeConvert').onclick();
+  t.el('#convertFile').files=[{name:'multi.json',size:230}];
+  const first=t.el('#convertFile').onchange();
+  t.el('#convertTarget').value='gemini-session';
+  const switched=t.el('#convertTarget').onchange();
+  t.response(1,{ok:false,items:conversionFixture().items,error:'Select one'},400);await switched;
+  assert.equal(t.el('#convertDownload').disabled,true);
+  assert.equal(t.el('#convertRange').hidden,false);
+  assert.equal(t.el('#convertNumber').children.length,2);
+  t.response(0,conversionFixture());await first;
+  assert.equal(t.el('#convertDownload').disabled,true);
+  t.el('#convertNumber').value='2';
+  const selected=t.el('#convertNumber').onchange();
+  assert.match(t.requests[2].url,/number=2/);
+  t.response(2,conversionFixture({token:'ok',skipped:0}));await selected;
+  assert.equal(t.el('#convertDownload').disabled,false);
+});
+test('OpenCode 2 exports a single redacted session with import instructions',async()=>{
+  const t=setup();t.app.bind();t.el('#homeConvert').onclick();
+  t.el('#convertFile').files=[{name:'export.json',size:28}];
+  const loading=t.el('#convertFile').onchange();
+  t.response(0,conversionFixture());await loading;
+  t.el('#convertTarget').value='opencode-session';
+  const choosing=t.el('#convertTarget').onchange();
+  assert.match(t.requests[1].url,/target=opencode-session&lang=zh&redact=1&thinking=0&number=2$/);
+  t.response(1,conversionFixture({skipped:0}));await choosing;
+  assert.equal(t.el('#convertRedact').disabled,true);
+  assert.equal(t.el('#convertThinking').disabled,true);
+  const saving=t.el('#convertDownload').onclick();
+  t.requests[2].resolve({ok:true,text:async()=>'{"content":"fixture"}'});await saving;
+  assert.match(t.el('#toast').children.at(-1).textContent,/opencode session import agentrelay-opencode-session.json/);
+});
+test('choosing a file keeps the requested single-session export and its privacy settings',async()=>{
+  const t=setup();t.app.bind();t.el('#homeConvert').onclick();
+  t.el('#convertTarget').value='opencode-session';
+  await t.el('#convertTarget').onchange();
+  t.el('#convertFile').files=[{name:'history.json',size:28}];
+  const loading=t.el('#convertFile').onchange();
+  assert.match(t.requests[0].url,/target=opencode-session&lang=zh&redact=1&thinking=0$/);
+  t.response(0,conversionFixture({skipped:0}));await loading;
+  assert.equal(t.el('#convertTarget').value,'opencode-session');
+  assert.equal(t.el('#convertThinking').disabled,true);
 });

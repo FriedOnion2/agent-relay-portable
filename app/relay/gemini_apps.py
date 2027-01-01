@@ -5,8 +5,8 @@ from html.parser import HTMLParser
 from pathlib import Path
 
 from . import archive, ir, oplog, registry
-from .adapters.google import encode_context
-from .google_context import context_home
+from .adapters.context import encode_context
+from .context_store import context_home
 from .messages import text
 from .native_import import _exclusive_lock
 from .paths import atomic_write, ensure_directory, parse_iso
@@ -95,6 +95,7 @@ def activity(record):
     fingerprint = json.dumps([timestamp, prompt, response], ensure_ascii=False).encode('utf-8')
     sid = 'activity-' + hashlib.sha256(fingerprint).hexdigest()
     return ir.Conversation(source=AGENT, id=sid, title=ir.summarize_line(prompt or response),
+                           meta={'display_title_only': True},
                            created_at=timestamp, updated_at=timestamp, turns=turns)
 
 

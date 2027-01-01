@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import json
+import re
 from typing import List
 
 from .. import ir
@@ -71,28 +72,32 @@ def render(conv: ir.Conversation, include_thinking: bool = True,
                     continue
                 lines.append(t("msg.md_tool_call", name=b.name))
                 lines.append("")
-                lines.append("```json")
-                lines.append(_clip(b.arguments, max_text, lang))
-                lines.append("```")
-                lines.append("")
+                lines.extend(_fenced(_clip(b.arguments, max_text, lang), "json"))
             elif b.kind == ir.TOOL_RESULT:
                 if not include_tools:
                     continue
                 tag = t("msg.md_tool_error") if b.is_error else t("msg.md_tool_result")
                 lines.append(f"**{tag}** `{b.call_id}`")
                 lines.append("")
-                lines.append("```")
-                lines.append(_clip(b.output, max_text, lang))
-                lines.append("```")
-                lines.append("")
+                lines.extend(_fenced(_clip(b.output, max_text, lang)))
             elif b.kind == ir.IMAGE:
                 lines.append(t("msg.md_image_omitted"))
                 lines.append("")
             elif b.kind == ir.RAW:
-                lines.extend([t("msg.md_raw_block"), "", "```json",
-                              _clip(json.dumps(b.meta, ensure_ascii=False, indent=2), max_text, lang), "```", ""])
+                lines.extend([t("msg.md_raw_block"), ""])
+                # Unknown blocks may contain resources or inline attachments.
+                # Preserve ordinary structured text after filtering private fields.
+                value = ir.tool_payload(b.meta, [])
+                if value:
+                    lines.extend(_fenced(_clip(json.dumps(value, ensure_ascii=False, indent=2), max_text, lang), "json"))
         lines.append("")
     return "\n".join(lines)
+
+
+def _fenced(body: str, language: str = "") -> List[str]:
+    longest = max((match.end() - match.start() for match in re.finditer(r"`{3,}", body)), default=2)
+    fence = "`" * (longest + 1)
+    return [fence + language, body, fence, ""]
 
 
 def _clip(s: str, max_text: int, lang: str = "zh") -> str:

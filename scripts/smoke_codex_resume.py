@@ -41,11 +41,26 @@ def synthetic():
     ])
 
 
+def codex_binary():
+    # A Windows npm .cmd can leave the child app-server holding our pipe and
+    # the fixture directory. Prefer the native executable when available.
+    return (os.environ.get('RELAY_CODEX_BIN') or (shutil.which('codex.exe') if os.name == 'nt' else None)
+            or shutil.which('codex'))
+
+
 class AppServer:
     def __init__(self, home, cwd):
-        self.proc = subprocess.Popen([shutil.which('codex'), 'app-server', '--listen', 'stdio://'], stdin=subprocess.PIPE,
+        env = {k: v for k, v in os.environ.items() if k.upper() in (
+            'PATH', 'PATHEXT', 'SYSTEMROOT', 'PROGRAMFILES', 'WINDIR', 'COMSPEC', 'PROCESSOR_ARCHITECTURE',
+            'TMP', 'TEMP', 'TMPDIR', 'LANG', 'LC_ALL')}
+        env.update(HOME=home, USERPROFILE=home, CODEX_HOME=home, LOCALAPPDATA=home, APPDATA=home)
+        # New app-servers refresh the default plugin catalog with git ls-remote.
+        # A slow remote can inherit stdio and hold cwd after the server exits.
+        # This fixture only needs local files, including when git is installed.
+        env.update(GIT_ALLOW_PROTOCOL='file', GIT_TERMINAL_PROMPT='0')
+        self.proc = subprocess.Popen([codex_binary(), 'app-server', '--listen', 'stdio://'], stdin=subprocess.PIPE,
                                      stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, encoding='utf-8', bufsize=1,
-                                     env=dict(os.environ, CODEX_HOME=home), cwd=cwd,
+                                     env=env, cwd=cwd,
                                      start_new_session=os.name != 'nt')
         self.next_id = 0
         # select() does not work on pipes on Windows, so a reader thread feeds a queue instead.
@@ -142,10 +157,10 @@ def history_problems(thread):
 
 
 def main():
-    if not shutil.which('codex'):
+    if not codex_binary():
         print('skip: codex CLI not found on PATH')
         return 77
-    version = subprocess.run([shutil.which('codex'), '--version'], capture_output=True,
+    version = subprocess.run([codex_binary(), '--version'], capture_output=True,
                              text=True, encoding='utf-8', timeout=30).stdout.strip()
     with temporary_directory() as home, temporary_directory() as cwd:
         CodexAdapter(home=home).write(synthetic(), session_id=SESSION_ID, cwd=cwd)

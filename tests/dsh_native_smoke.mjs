@@ -9,6 +9,38 @@ if (!modules || !home || !id) throw new Error('Expected DSH node_modules, synthe
 const load = name => import(pathToFileURL(join(modules, '@deepseek-ai', name, 'lib/index.js')).href);
 const {Context} = await load('cordis');
 const {default:Store} = await load('dsh-session');
+const {existsSync} = await import('node:fs');
+if (existsSync(join(modules, '@deepseek-ai', 'dsh-session-persistence-sqlite', 'lib/index.js'))) {
+  const plugin = await load('dsh-session-persistence-sqlite');
+  const context = new Context();
+  try {
+    await context.plugin(plugin, {root:join(home, 'sessions'), compression:'zstd', recovery:'report', coldAfterDays:0}).await();
+    const persistence = context.sessionPersistence;
+    assert((await persistence.list()).some(entry => entry.header.id === id));
+    const writer = await persistence.open(id, 'write');
+    try {
+      assert.equal(writer.header.version, 4);
+      const {events} = await writer.read();
+      const question = events.find(event => event.type === 'user/message');
+      assert.equal(question.data.content[0].text, '请读取文件');
+      await writer.append([{...question, seq:events.length, time:Date.now(),
+        data:{...question.data, id:'continue-user', content:[{type:'text',text:'继续导入的会话'}]}}]);
+      await writer.flush();
+    } finally {
+      await writer[Symbol.asyncDispose]();
+    }
+    const reader = await persistence.open(id,'read');
+    try {
+      assert.equal((await reader.read()).events.at(-1).data.content[0].text,'继续导入的会话');
+    } finally {
+      await reader[Symbol.asyncDispose]();
+    }
+    console.log('PASS: DSH lists, imports v0 into SQLite v4, appends, flushes and reopens');
+  } finally {
+    await context.fiber.dispose();
+  }
+  process.exit(0);
+}
 const {default:Persistence} = await load('dsh-session-persistence-jsonl');
 const ctx = new Context();
 await ctx.plugin(Store);

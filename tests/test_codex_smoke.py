@@ -53,6 +53,16 @@ class CodexSmokeTests(unittest.TestCase):
         server.reader.is_alive.return_value = False
         return server
 
+    def test_app_server_uses_isolated_home_and_local_only_git(self):
+        with patch.object(smoke.subprocess, 'Popen') as run, patch.object(smoke.threading, 'Thread'), patch.object(
+                smoke, 'codex_binary', return_value='codex'), patch.dict(smoke.os.environ, {'OPENAI_API_KEY': 'unused'}):
+            smoke.AppServer('fixture-home', 'fixture-project')
+        env = run.call_args.kwargs['env']
+        self.assertEqual(env['CODEX_HOME'], 'fixture-home')
+        self.assertNotIn('OPENAI_API_KEY', env)
+        self.assertEqual(env['GIT_ALLOW_PROTOCOL'], 'file')
+        self.assertEqual(env['GIT_TERMINAL_PROMPT'], '0')
+
     def test_shutdown_closes_input_waits_and_joins_reader_before_closing_output(self):
         server = self.server()
         server.close()

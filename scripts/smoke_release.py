@@ -14,22 +14,35 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'app'))
-from relay import ir
+from relay import ir, registry
 from relay.adapters.workbuddy import WorkBuddyAdapter
 from relay.adapters.workbuddy_ai import WorkBuddyAIAdapter
+
+
+def fixture_environment(profile, *, launcher=False):
+    """Keep host storage, account overrides and launcher caches out of package tests."""
+    profile.mkdir(parents=True, exist_ok=True)
+    env = {key: value for key, value in os.environ.items()
+           if not key.upper().startswith('RELAY_') and not key.upper().endswith('_HOME')
+           and key.upper() != 'CLAUDE_CONFIG_DIR'}
+    for key in ('USERPROFILE', 'HOME', 'APPDATA', 'LOCALAPPDATA', 'XDG_CONFIG_HOME', 'XDG_CACHE_HOME',
+                'XDG_STATE_HOME', 'XDG_DATA_HOME'):
+        env[key] = str(profile)
+    if not launcher:
+        env['PATH'] = ''  # The frozen program cannot rely on Python or Node from the host.
+    return env
 
 
 def smoke(binary):
     binary = Path(binary).resolve()
     with tempfile.TemporaryDirectory(prefix='AgentRelay release 中文 ') as folder:
         root = Path(folder)
-        homes = {name: str(root / name) for name in ('workbuddy', 'workbuddy_ai', 'dsh', 'codebuddy', 'claude', 'claude_sdk', 'codex', 'yuanbao', 'gemini', 'antigravity', 'gemini_apps')}
+        homes = {name: str(root / name) for name in registry._ADAPTERS}
         for home in homes.values():
             Path(home).mkdir()
         (root / 'config.json').write_text(json.dumps({'agent_homes': homes, 'open_browser': False}), encoding='utf-8')
-        env = dict(os.environ, RELAY_PORTABLE_ROOT=str(root))
-        # Runtime must not depend on Python/Node found on PATH.
-        env['PATH'] = ''
+        env = fixture_environment(root / 'profile')
+        env['RELAY_PORTABLE_ROOT'] = str(root)
         source = WorkBuddyAdapter(home=homes['workbuddy'])
         conversation = ir.Conversation(source='fixture', title='Release 打包测试', cwd=str(root), turns=[
             ir.Turn(ir.USER, [ir.Block.text_block('portable fixture')]),
@@ -58,6 +71,19 @@ def smoke(binary):
         health = json.loads(run('health', '--output', str(root / 'health-output')))
         assert health['ok'] and {row['agent'] for row in health['adapters']} == set(homes)
         assert all(row['native_resume'] == 'not-tested' for row in health['adapters'])
+        # Exercise both entry points in the frozen runtime, including readback
+        # from a separate file, without a host interpreter or a real profile.
+        converted = root / '便携会话.json'
+        convert = ('convert-session', 'workbuddy', 'fixture', '--to', 'agentrelay-json',
+                   '--redact-secrets', '-o', str(converted))
+        report = json.loads(run(*convert, '--preview'))
+        assert report['redacted'] and report['stats']['turns'] == 2 and not converted.exists(), report
+        run(*convert)
+        run(*convert, failure=True)
+        text_file = root / 'portable.txt'
+        run('convert-file', str(converted), '--to', 'txt', '-o', str(text_file))
+        exported_text = text_file.read_text(encoding='utf-8')
+        assert 'portable fixture' in exported_text and 'ready' in exported_text
         arguments = ('transfer', 'workbuddy', 'fixture', '--to', 'dsh', '--cwd', str(root), '--json')
         plan = json.loads(run(*arguments, '--dry-run'))
         assert not list(Path(homes['dsh']).rglob('session*'))
@@ -124,22 +150,29 @@ def smoke(binary):
         yuanbao_sid = next(row['id'] for row in yuanbao_rows if row['native_id'] == 'yuanbao-fixture')
         assert 'yuanbao reasoning' in run('export', 'yuanbao', yuanbao_sid)
         run('store-sessions', 'yuanbao', yuanbao_sid)
-        google_samples = {'gemini': '便携对话样本', 'antigravity': '便携产物样本'}
+        context_samples = {'gemini': '便携对话样本', 'antigravity': '便携产物样本', 'grok': 'Grok 便携记录'}
         chat = Path(homes['gemini']) / 'demo' / 'chats' / 'session-smoke.jsonl'
         chat.parent.mkdir(parents=True)
         chat.write_text('\n'.join(json.dumps(record, ensure_ascii=False) for record in [
             {'sessionId': 'smoke', 'projectHash': 'demo'},
-            {'id': 'question', 'type': 'user', 'content': google_samples['gemini']},
+            {'id': 'question', 'type': 'user', 'content': context_samples['gemini']},
         ]), encoding='utf-8')
-        (Path(homes['antigravity']) / 'sample.md').write_text('# ' + google_samples['antigravity'], encoding='utf-8')
+        (Path(homes['antigravity']) / 'sample.md').write_text('# ' + context_samples['antigravity'], encoding='utf-8')
+        grok = Path(homes['grok']) / 'sessions' / 'project' / 'grok-fixture'
+        grok.mkdir(parents=True)
+        (grok / 'summary.json').write_text(json.dumps({'info': {'id': grok.name}}), encoding='utf-8')
+        (grok / 'updates.jsonl').write_text(json.dumps({
+            'method': 'session/update', 'params': {'sessionId': grok.name, 'update': {
+                'sessionUpdate': 'user_message_chunk', 'content': {'type': 'text', 'text': context_samples['grok']}}}
+        }) + '\n', encoding='utf-8')
         gemini_activity = root / 'MyActivity.json'
         gemini_activity.write_text(json.dumps([{'header': 'Gemini Apps', 'time': '2026-01-01T00:00:00Z',
             'title': 'Prompted portable question', 'safeHtmlItem': [{'html': '<p>便携客户端答复</p>'}]}],
             ensure_ascii=False), encoding='utf-8')
         assert json.loads(run('import-gemini-apps', str(gemini_activity)))['imported'] == 1
         assert json.loads(run('import-gemini-apps', str(gemini_activity)))['skipped'] == 1
-        google_samples['gemini_apps'] = '便携客户端答复'
-        for agent, sample in google_samples.items():
+        context_samples['gemini_apps'] = '便携客户端答复'
+        for agent, sample in context_samples.items():
             sid = json.loads(run('list', agent, '--json'))[0]['id']
             assert sample in run('export', agent, sid)
             run('store-sessions', agent, sid)
@@ -180,7 +213,7 @@ def smoke(binary):
         run(*yuanbao_args, device_root=other, failure=True)
         copied = json.loads(run(*yuanbao_args, '--session-id', 'yuanbao-copy', device_root=other))
         assert copied['to']['native_id'] == 'yuanbao-copy'
-        for agent, sample in google_samples.items():
+        for agent, sample in context_samples.items():
             context_package = next((other / 'storage/conversations' / agent).glob('*.zip'))
             args = ('restore-session', str(context_package))
             context_plan = json.loads(run(*args, '--dry-run', device_root=other))
@@ -189,6 +222,7 @@ def smoke(binary):
             if agent in other_homes:
                 assert not list(Path(other_homes[agent]).iterdir())
             assert sample in run('export', agent, restored['to']['id'], device_root=other)
+        print('PASS: local session and file conversion, Grok and Google snapshots restored outside native stores')
         skill_package = next((other / 'storage/skills/workbuddy').glob('*.zip'))
         target_skills = other / 'skills'
         skill_args = ('restore-skill', str(skill_package), '--skills-dir', str(target_skills))
@@ -322,8 +356,7 @@ def smoke_relocation(binary):
         parent = Path(temporary).resolve()
         root = parent / 'before'
         shutil.copytree(distribution, root, symlinks=True)
-        homes = {name: 'fixtures/' + name for name in
-                 ('workbuddy', 'workbuddy_ai', 'dsh', 'codebuddy', 'claude', 'claude_sdk', 'codex', 'yuanbao', 'gemini', 'antigravity', 'gemini_apps')}
+        homes = {name: 'fixtures/' + name for name in registry._ADAPTERS}
         for home in homes.values():
             (root / home).mkdir(parents=True, exist_ok=True)
         (root / 'config.json').write_text(json.dumps({'agent_homes': homes, 'open_browser': False}), encoding='utf-8')
@@ -331,12 +364,7 @@ def smoke_relocation(binary):
             ir.Turn(ir.USER, [ir.Block.text_block('portable relocation marker')]),
             ir.Turn(ir.ASSISTANT, [ir.Block.text_block('ready')])])
         WorkBuddyAdapter(home=str(root / homes['workbuddy'])).write(conversation, session_id='relocation')
-        env = dict(os.environ)
-        # Exercise native default placement with no developer interpreter,
-        # inherited storage/log override or current-directory dependency.
-        for name in ('RELAY_PORTABLE_ROOT', 'RELAY_STORAGE_HOME', 'RELAY_LOG_HOME'):
-            env.pop(name, None)
-        env['PATH'] = ''
+        env = fixture_environment(parent / 'profile')
 
         def run(*args):
             result = subprocess.run([str(root / relative_binary), *args], cwd=parent, env=env,

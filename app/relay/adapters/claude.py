@@ -14,6 +14,7 @@ from ..messages import text as message_text, error_text
 
 import json
 import os
+import unicodedata
 from typing import Any, Dict, Iterable, List, Optional
 
 from .. import ir
@@ -22,6 +23,83 @@ from ..paths import iso, read_jsonl, safe_ms, atomic_write, uuid7, now_ms, valid
 from .base import BaseAdapter, SessionInfo, ToolNameMap
 
 MAX_SCAN_BYTES = 32 * 1024 * 1024
+TITLE_TYPES = ("summary", "custom-title", "ai-title")
+
+
+def _visible(entry):
+    return not any(entry.get(k) for k in ("isSidechain", "isMeta", "teamName"))
+
+
+def _response_key(entry):
+    message = entry.get("message") or {}
+    mid = message.get("id") if isinstance(message, dict) else None
+    if entry.get("type") == "assistant" and isinstance(mid, str) and mid and _visible(entry):
+        return (entry.get("agentId"), mid)
+    return None
+
+
+def _call_ids(entry, kind, key):
+    msg = entry.get("message")
+    if isinstance(msg, dict):
+        for block in _iter_content(msg):
+            value = block.get(key)
+            if block.get("type") == kind and isinstance(value, str) and value:
+                yield value
+
+
+def _parallel_tools(entries, chain, visited):
+    """Attach calls from the same response when tool results fork parentUuid."""
+    anchors = {key: r["uuid"] for r in chain if (key := _response_key(r))}
+    if not anchors:
+        return chain
+    owners, siblings, results = {}, {}, {}
+    for entry in entries:
+        key = _response_key(entry)
+        if not key:
+            continue
+        calls = list(_call_ids(entry, "tool_use", "id"))
+        for cid in calls:
+            if owners.setdefault(cid, key) != key:
+                owners[cid] = None  # an ambiguous call never joins two branches
+        if key in anchors and entry["uuid"] not in visited and calls:
+            siblings.setdefault(key, []).append(entry)
+
+    answered = {cid for r in chain for cid in _call_ids(r, "tool_result", "tool_use_id")}
+    groups = {entry["uuid"]: _response_key(entry) for entry in entries}
+    # Direct children of the tool-producing response take precedence over
+    # out-of-order recovery rows that only carry a matching tool ID.
+    for entry in sorted(entries, key=lambda row: groups.get(row.get("parentUuid")) not in anchors):
+        if (entry["uuid"] in visited or not _visible(entry) or entry.get("type") != "user"
+                or not entry.get("parentUuid")):
+            continue
+        ids = list(_call_ids(entry, "tool_result", "tool_use_id"))
+        if not ids or any(cid in answered for cid in ids):
+            continue
+        owner = owners.get(ids[0])
+        if not owner or owner not in anchors or owner[0] != entry.get("agentId"):
+            continue
+        parent = groups.get(entry.get("parentUuid"))
+        if parent and parent != owner:
+            continue
+        if any(owners.get(cid) != owner for cid in ids):
+            continue
+        # A mixed message on a different branch must never resurrect its
+        # user text. Only recover the correlated tool result blocks.
+        content = [b for b in _iter_content(entry["message"]) if b.get("type") == "tool_result"
+                   and b.get("tool_use_id") in ids]
+        results.setdefault(owner, []).append(dict(entry, message=dict(entry["message"], content=content)))
+        answered.update(ids)
+
+    if not siblings and not results:
+        return chain
+    merged = []
+    for entry in chain:
+        merged.append(entry)
+        key = _response_key(entry)
+        if key and anchors[key] == entry["uuid"]:
+            for group in (siblings, results):
+                merged.extend(sorted(group.get(key, ()), key=lambda row: str(row.get("timestamp") or "")))
+    return merged
 
 
 def active_chain(records):
@@ -32,6 +110,7 @@ def active_chain(records):
         return records, []
     indexed = {r["uuid"]:r for r in entries}
     positions = {r["uuid"]:i for i, r in enumerate(entries)}
+    entries = list(indexed.values())
     parents = {r.get("parentUuid") for r in entries if r.get("parentUuid")}
     leaves = []
     for terminal in entries:
@@ -40,18 +119,17 @@ def active_chain(records):
         current, visited = terminal, set()
         while current and current["uuid"] not in visited:
             visited.add(current["uuid"])
-            if current.get("type") in ("user", "assistant"):
+            if current.get("type") in ("user", "assistant") and not current.get("isMeta"):
                 leaves.append(current)
                 break
             current = indexed.get(current.get("parentUuid"))
-    visible = lambda r: not any(r.get(k) for k in ("isSidechain", "isMeta", "teamName"))
-    main_leaves = [r for r in leaves if visible(r)]
-    if not main_leaves:
+    main_leaves = [r for r in leaves if _visible(r)]
+    if not leaves:
         # A cycle is corrupt, not an empty conversation.
-        if not leaves and any(r.get("type") in ("user", "assistant") for r in entries):
+        if any(r.get("type") in ("user", "assistant") and _visible(r) for r in entries):
             raise ValueError(message_text('err.claude_parentuuid_chain_contains_a_cycle_cannot_determine_the_valid_session'))
-        return [r for r in records if r.get("type") in ("summary", "custom-title")], []
-    current = max(main_leaves, key=lambda r:positions[r["uuid"]])
+        return [r for r in records if r.get("type") in TITLE_TYPES], []
+    current = max(main_leaves or leaves, key=lambda r:positions[r["uuid"]])
     chain, visited = [], set()
     while current:
         uid = current["uuid"]
@@ -64,8 +142,9 @@ def active_chain(records):
             raise ValueError(message_text('err.claude_parentuuid_chain_has_missing_records_complete_migration_is_not_possible'))
         current = indexed.get(parent)
     chain.reverse()
-    result = [r for r in records if r.get("type") in ("summary", "custom-title")]
-    result.extend(r for r in chain if visible(r))
+    chain = _parallel_tools(entries, chain, visited)
+    result = [r for r in records if r.get("type") in TITLE_TYPES]
+    result.extend(r for r in chain if _visible(r))
     omitted = len(entries) - len(chain)
     notes = [message_text('msg.claude_branch_omitted', omitted=omitted)] if omitted else []
     return result, notes
@@ -118,11 +197,19 @@ class ClaudeAdapter(BaseAdapter):
 
     # ---------------- 发现 ----------------
 
+    def project_dir_for(self, cwd):
+        # Both the CLI and SDK list sessions by the same canonical project key.
+        from ..native_import import _project_key
+        if os.path.isdir(cwd):
+            cwd = os.path.realpath(cwd)
+        return _project_key(unicodedata.normalize('NFC', cwd))
+
     def discover(self) -> Iterable[SessionInfo]:
         for path in self._iter_files(self.home, "*.jsonl"):
             try:
-                info = self._cached_summary(path, lambda path=path: self._peek(path))
-            except ValueError as exc:
+                info = self._cached_summary(path, lambda path=path: self._peek(path),
+                                            content_limit=MAX_SCAN_BYTES, prefix=True)
+            except (OSError, ValueError) as exc:
                 st = self._stat(path)
                 info = SessionInfo(self.name, os.path.splitext(os.path.basename(path))[0],
                                    message_text('ui.claude_read_restricted'), "", "", None, st["updated_ms"], st["size"], 0,
@@ -137,7 +224,7 @@ class ClaudeAdapter(BaseAdapter):
             return SessionInfo(self.name, conv.id, message_text('ui.claude_read_restricted'), conv.cwd, conv.model or "",
                                None, st["updated_ms"], st["size"], 0, path, False,
                                message_text('err.claude_first_message_oversized'))
-        if not conv.turns and not conv.title:
+        if not conv.turns and not conv.title and not conv.meta.get("history_cleared"):
             return None
         return SessionInfo(
             source=self.name, id=conv.id, title=conv.title or conv.first_user_text(60) or message_text('ui.untitled_session'),
@@ -173,66 +260,71 @@ class ClaudeAdapter(BaseAdapter):
         if notes:
             conv.meta["notes"] = notes
         conv.meta["read_mode"] = "active-parent-chain"
+        for field in ("customTitle", "aiTitle", "summary"):
+            conv.title = next((r[field] for r in reversed(selected) if r.get("type") in TITLE_TYPES
+                               and not ir.hidden(r) and not ir.is_thought(r)
+                               and isinstance(r.get(field), str) and r[field].strip()), "")
+            if conv.title:
+                break
         for rec in selected:
             rt = rec.get("type")
             ts = safe_ms(rec.get("timestamp"))
             if not conv.cwd and rec.get("cwd"):
                 conv.cwd = rec["cwd"].replace("\\", "/")
-            if rt == "summary" and not conv.title:
-                conv.title = rec.get("summary") or ""
-                continue
-            if rt == "custom-title":
-                conv.title = rec.get("customTitle") or conv.title
-                continue
             if rt not in ("user", "assistant"):
                 continue
-            if any(rec.get(k) for k in ("isSidechain", "isMeta", "teamName")):
+            if not _visible(rec):
                 continue
 
             msg = rec.get("message") or {}
+            if ir.hidden(rec) or ir.hidden(msg):
+                continue
+            analysis = ir.is_thought(rec) or ir.is_thought(msg)
             role = msg.get("role") or rt
             model = msg.get("model")
             if model and not conv.model:
                 conv.model = model
 
             blocks: List[ir.Block] = []
-            tool_ids: List[str] = []
             for b in _iter_content(msg):
                 bt = b.get("type")
-                if bt == "text":
+                if ir.redacted_thought(b):
+                    conv.meta["encrypted_reasoning"] = conv.meta.get("encrypted_reasoning", 0) + 1
+                elif ir.hidden(b):
+                    continue
+                elif analysis or ir.is_thought(b):
+                    text = b.get("thinking") or b.get("text") or ""
+                    if self.clean:
+                        text = strip_scaffolding(text)
+                    if text:
+                        blocks.append(ir.Block.thinking_block(text))
+                elif bt == "text":
                     text = b.get("text") or ""
                     if self.clean:
                         text = strip_scaffolding(text)
                     if text:
                         blocks.append(ir.Block.text_block(text))
-                elif bt == "thinking":
-                    text = b.get("thinking") or ""
-                    if self.clean:
-                        text = strip_scaffolding(text)
-                    if text:
-                        blocks.append(ir.Block.thinking_block(text))
                 elif bt == "tool_use":
                     cid = b.get("id") or ""
-                    tool_ids.append(cid)
-                    args = b.get("input")
+                    args = ir.tool_payload(b.get("input"), blocks)
                     if not isinstance(args, str):
                         args = json.dumps(args or {}, ensure_ascii=False)
                     blocks.append(ir.Block.tool_call(cid, b.get("name") or "unknown", args))
                 elif bt == "tool_result":
-                    out = _stringify_tool_result(b.get("content"))
+                    out = _stringify_tool_result(ir.tool_payload(b.get("content"), blocks))
                     if self.clean:
                         out = strip_scaffolding(out)
                     blk = ir.Block.tool_result(b.get("tool_use_id") or "", out,
                                                is_error=bool(b.get("is_error")))
                     blocks.append(blk)
-                elif bt == "image":
-                    src = b.get("source") or {}
-                    data = src.get("data") if isinstance(src, dict) else None
-                    blocks.append(ir.Block(kind=ir.IMAGE,
-                                           media_type=src.get("media_type", "image/png") if isinstance(src, dict) else "image/png",
-                                           text=data or "", meta={"source": src}))
+                elif bt in ir.MEDIA_KINDS:
+                    # Native packages copy the file directly. Never treat base64
+                    # data or an attachment locator as a user-authored message.
+                    blocks.append(ir.Block(ir.IMAGE))
                 else:
-                    blocks.append(ir.Block(kind=ir.RAW, meta={"source_block":b}))
+                    cleaned = ir.tool_payload(b, blocks)
+                    if cleaned:
+                        blocks.append(ir.Block(kind=ir.RAW, meta={"source_block":cleaned}))
 
             if not blocks:
                 continue
@@ -245,10 +337,12 @@ class ClaudeAdapter(BaseAdapter):
                 if grouped and grouped[-1].role == block_role:
                     grouped[-1].blocks.append(block)
                 else:
-                    grouped.append(ir.Turn(role=block_role, blocks=[block], ts=iso(ts),
+                    grouped.append(ir.Turn(role=block_role, blocks=[block], ts=iso(ts) if ts is not None else None,
                                            model=model, source_type=rt,
                                            meta={k:rec[k] for k in ("uuid", "parentUuid", "isCompactSummary") if k in rec}))
             conv.turns.extend(grouped)
+        if not conv.turns and conv.meta.get("encrypted_reasoning"):
+            conv.meta["history_cleared"] = True
         return conv
 
     # ---------------- 写入 ----------------

@@ -5,7 +5,23 @@
 
 ## [Unreleased]
 
-（暂无未发布条目）
+### Added
+
+- 新增 Grok Build 与 DeepSeek Harness SQLite 两个只读来源。支持检索、迁出、导出和单会话备份，恢复到 AgentRelay 的导入目录。Grok 网页导出的 JSON 可单独转换。
+- 桌面「格式转换」和 CLI `convert-session`、`convert-file` 支持从本机会话、ChatGPT、Claude、Grok、Gemini CLI、OpenCode 及通用消息文件生成 Markdown、TXT、Messages JSON / JSONL、AgentRelay JSON、Gemini CLI 或 OpenCode 2 文件。可选择会话、预览省略项和脱敏。
+- 新增中英文操作指南、示例文件、桌面截图，以及 Grok Build、Gemini CLI core、OpenCode、Claude Code、Claude Agent SDK、CodeBuddy Code 的可选官方程序检查。
+
+### Changed
+
+- 桌面工作台按任务组织，优先显示已发现的来源。搜索结果与上下文并排显示，支持命中跳转、分页和键盘返回。搜索与批量备份复用本次扫描结果，减少重复读取。
+- Codex 重放分支祖先与回退，Claude 按活跃父链恢复并行工具，Gemini CLI 处理补丁与清空。更新两版 WorkBuddy、CodeBuddy CLI / IDE 的重发、分支、标题和工具结果识别。
+- 网页转换默认脱敏，普通 CLI 输出用 `--redact-secrets` 启用。可读思考默认排除。Gemini CLI 与 OpenCode 2 单会话文件始终脱敏，仅保留问答正文并生成新 ID。核心使用仍无需新增运行时依赖。
+
+### Fixed
+
+- 修复撤回、隐藏或清空记录后仍出现旧搜索结果，以及文件大小和时间未变时部分改写无法识别的问题。更新索引时按新版读取规则刷新相关缓存。
+- 修复部分工具结果错配、错误状态丢失和脱敏后关联冲突。排除已识别的隐藏内容、附件载荷、加密思考和私有字段，避免将临时标题中的首问或原生 ID 带入转换预览和输出。
+- 批量预演和执行使用相同的可写性检查，识别重复迁移，阻止空会话写入。备份和索引遇到所选来源在读取期间发生变化时拒绝混用记录。
 
 ## [1.6.1] - 2026-12-13
 

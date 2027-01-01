@@ -22,6 +22,15 @@ SDK 默认尊重 `CLAUDE_CONFIG_DIR`；独立覆盖为 `agent_homes.claude_sdk` 
 不会继承仅为 Claude Code 设置的 `RELAY_CLAUDE_HOME`。
 目录应填写工具根目录，不要填写其 `projects` / `sessions` 子目录。
 
+| 只读来源 | 设置与默认位置 |
+|---|---|
+| [Grok Build](../reference/formats/grok.md) | `agent_homes.grok`、`RELAY_GROK_HOME` 或 `GROK_HOME`，默认 `~/.grok`。指定包含 `sessions` 的目录 |
+| [DSH SQLite](../reference/formats/dsh_sqlite.md) | `agent_homes.dsh_sqlite` 或 `RELAY_DSH_SQLITE_HOME`。留空继承 DSH 根目录，读取 `sessions/.segments/sessions.sqlite` |
+| Gemini CLI | `RELAY_GEMINI_HOME` 或 `GEMINI_HISTORY_HOME`。默认 `~/.gemini/tmp`，也支持 `GEMINI_CLI_HOME` 下的 `.gemini/tmp` |
+| Gemini Apps、元宝 | 默认从便携根的 `imports/gemini_apps` 和 `imports/yuanbao` 读取 |
+
+同一设备的不同客户端建议分别指定目录。改变配置后重新扫描来源，并更新全文索引。转换导出的 JSON 或 JSONL 文件无需配置来源目录。
+
 **WorkBuddy AI 国际版** 使用独立键 `workbuddy_ai`、`RELAY_WORKBUDDY_AI_HOME` / `WORKBUDDY_AI_HOME`，默认 `~/.workbuddy-ai`；不继承国内版 WorkBuddy 或 CodeBuddy 的目录。设备根存在 `projects` 或 `workbuddy.db` 时使用设备根；仅在没有这些标记时，唯一 `user-…` 子目录才作为账号根，多个账号则要求明确选择。5.8.4 的 `user-*` 可能只存身份文件，不要把它误当会话根。目录不能填 `projects`。切换账号后重新选择本机目录。操作说明见[国际版格式契约](../reference/formats/workbuddy_ai.md)。
 
 `windows_user_home` / `RELAY_WINDOWS_USER_HOME` 指向 Ubuntu 挂载的 Windows 用户目录，只在 Linux 生效。

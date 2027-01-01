@@ -19,6 +19,11 @@ class ScanTextTests(unittest.TestCase):
         for kind, token in [('openai-key', OPENAI), ('github-token', GITHUB), ('aws-access-key', AWS), ('jwt', JWT)]:
             self.assertEqual(self.kinds('use ' + token + ' now'), [kind], kind)
 
+    def test_dense_overlapping_assignments_preserve_vendor_priority_and_order(self):
+        sample = 'token=' + OPENAI + '\npassword=Zx81QwErTy99\nBearer ' + JWT + '\n'
+        self.assertEqual(self.kinds(sample * 1500), ['openai-key', 'secret-assignment', 'jwt'] * 1500)
+        self.assertNotIn(OPENAI, sensitive.redact_text(sample * 20))
+
     def test_private_key_block_and_url_credentials(self):
         pem = '-----BEGIN RSA PRIVATE KEY-----\nMIIEabc\n-----END RSA PRIVATE KEY-----'
         self.assertEqual(self.kinds('x\n' + pem + '\ny'), ['private-key'])
@@ -51,6 +56,38 @@ def conversation():
 
 
 class ConversationTests(unittest.TestCase):
+    def test_metadata_is_redacted_without_collapsing_distinct_tool_pairs(self):
+        from relay import conversion
+        from unittest.mock import patch
+
+        ids = ['relay-redacted-1', GITHUB, GITHUB + '2']
+        calls = [ir.Block.tool_call(cid, OPENAI, '{}') for cid in ids]
+        results = [ir.Block.tool_result(cid, 'ok') for cid in reversed(ids)]
+        conv = ir.Conversation(source='grok', title=GITHUB, model=AWS, cwd='/project/' + OPENAI, turns=[
+            ir.Turn(ir.USER, [ir.Block.text_block('question')]),
+            ir.Turn(ir.ASSISTANT, calls + results, model=OPENAI)])
+        self.assertEqual(sensitive.scan_conversation(conv)['total'], 10)
+        plan = preview.report(conv, 'codex', dict(redact_secrets=True, cwd='/new'), '/dest')
+        self.assertNotIn(GITHUB, str(plan))
+        with patch.object(registry, 'get') as adapter:
+            adapter.return_value.read.return_value = conv
+            markdown = registry.export_markdown('grok', 'fixture', redact_secrets=True)
+        clean = sensitive.redact_conversation(conv)
+        self.assertEqual(clean.cwd, conv.cwd)  # Actual migration paths must remain usable.
+        for token in (GITHUB, OPENAI, AWS):
+            self.assertNotIn(token, markdown)
+            self.assertNotIn(token, str(clean.turns))
+        for target in ('agentrelay-json', 'messages-json', 'messages-jsonl'):
+            with self.subTest(target=target):
+                output = conversion.render([conv], target, redact_secrets=True)
+                blocks = [b for t in conversion.parse(output.encode())[0].turns for b in t.blocks]
+                call_ids = [b.call_id for b in blocks if b.kind == ir.TOOL_CALL]
+                result_ids = [b.call_id for b in blocks if b.kind == ir.TOOL_RESULT]
+                self.assertEqual(len(set(call_ids)), 3)
+                self.assertEqual(call_ids, result_ids[::-1])
+                self.assertEqual(call_ids[0], ids[0])
+                self.assertNotIn(GITHUB, output)
+
     def test_scan_counts_by_kind_with_locations(self):
         result = sensitive.scan_conversation(conversation())
         self.assertEqual({row['kind']: row['count'] for row in result['kinds']},
