@@ -23,6 +23,10 @@ MAX_TEXT = 200000
 MAX_DOCUMENTS = 10000
 MAX_SECONDS = 120
 REPLAY_VERSION = 'replay-v5'
+# A local row was last checked on its own device. Rank by the availability
+# reported by _public() before choosing one copy of each conversation.
+_RESULT_ORDER = (" ORDER BY (offline OR (origin='local' AND device IS NOT ?)),"
+                 " CASE origin WHEN 'package' THEN 0 ELSE 1 END, updated_ms DESC, key")
 
 
 def terms(value):
@@ -265,15 +269,17 @@ class Corpus:
         finally:
             db.close()
 
-    def _put(self, db, key, scope, source, sid, origin, owner, locator, stamp, conv, include_thinking, fts=None):
+    def _put(self, db, key, scope, source, sid, origin, owner, locator, stamp, conv, include_thinking, fts=None,
+             *, fallback_ms=None):
         payload, body, tools, thinking, partial = _snapshot(conv, include_thinking)
         native = source.removeprefix('windows_').removeprefix('ubuntu_') if hasattr(str, 'removeprefix') else re.sub(r'^(windows_|ubuntu_)', '', source)
         if native == 'claude_sdk':
             native = 'claude'
         # Same native session in Claude/SDK or copied packages is one independent evidence.
         evidence = digest([native, conv.id or sid, [dict(t, blocks=[b for b in t['blocks'] if b['kind'] != ir.THINKING]) for t in payload['turns']]])
+        updated_ms = parse_iso(conv.updated_at or conv.created_at)
         values = (key, scope, source, sid, origin, owner, locator, stamp, payload['title'], payload['cwd'],
-                  parse_iso(conv.updated_at or conv.created_at), body, tools, thinking,
+                  updated_ms if updated_ms is not None else fallback_ms, body, tools, thinking,
                   json.dumps(payload, ensure_ascii=False), evidence, int(partial), 0, int(include_thinking))
         fts = fts or _FtsRows(db)
         tokens = (' '.join(terms(payload['title'] + '\n' + payload['cwd'] + '\n' + body)),
@@ -349,8 +355,15 @@ class Corpus:
                                 raise ValueError(message_text('err.unreadable_session', detail=error_text(row.error) if row.error else message_text('msg.session_unreadable')))
                             dependency_stamp = _dependencies(adapter, row)
                             stamp = digest([dependency_stamp, row.title, row.cwd, include_thinking])
-                            old = db.execute('SELECT stamp FROM docs WHERE key=?', (key,)).fetchone()
+                            fallback_ms = row.updated_ms if row.updated_ms is not None else row.created_ms
+                            old = db.execute('SELECT stamp,updated_ms FROM docs WHERE key=?', (key,)).fetchone()
                             if old and old['stamp'] == stamp and source not in plugins.entries:
+                                # Backfill older v1 indexes without re-reading or re-tokenizing
+                                # the conversation. Never use ZIP creation time as a session date.
+                                if old['updated_ms'] is None and fallback_ms is not None:
+                                    with db:
+                                        db.execute('UPDATE docs SET updated_ms=? WHERE key=? AND stamp=? AND updated_ms IS NULL',
+                                                   (fallback_ms, key, stamp))
                                 state['unchanged'] += 1
                             else:
                                 if attempts >= max_documents:
@@ -370,7 +383,7 @@ class Corpus:
                                         _delete_document(db, fts, key)
                                 else:
                                     self._put(db, key, scope, source, row.id, 'local', owner, str(row.path), stamp, conv,
-                                              include_thinking, fts)
+                                              include_thinking, fts, fallback_ms=fallback_ms)
                                     state['indexed'] += 1
                             online.add(key)
                         except Exception as exc:
@@ -535,7 +548,8 @@ class Corpus:
         if db is None:
             return dict(ok=True, results=[], indexed=False, more=False)
         try:
-            clauses = ' FROM docs' + (' WHERE ' + ' AND '.join(where) if where else '') + " ORDER BY offline, CASE origin WHEN 'package' THEN 0 ELSE 1 END,updated_ms DESC,key"
+            clauses = ' FROM docs' + (' WHERE ' + ' AND '.join(where) if where else '') + _RESULT_ORDER
+            args.append(self.owner)
             return self._browse_page(db, clauses, args, include_thinking, limit, offset, matcher(words))
         finally:
             db.close()
@@ -578,7 +592,7 @@ class Corpus:
         if db is None:
             return []
         try:
-            rows = db.execute("SELECT * FROM docs WHERE partial=0 ORDER BY offline, CASE origin WHEN 'package' THEN 0 ELSE 1 END,updated_ms DESC,key")
+            rows = db.execute('SELECT * FROM docs WHERE partial=0' + _RESULT_ORDER, (self.owner,))
             documents, seen = [], set()
             for row in rows:
                 if row['canonical'] not in seen:
