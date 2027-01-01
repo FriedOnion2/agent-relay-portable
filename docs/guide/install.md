@@ -4,7 +4,7 @@ Release 总包与源码两种启动方式、端口与退出说明。回到 [READ
 
 ## Release 下载即用
 
-正式版：[v1.6.1](https://github.com/FriedOnion2/agent-relay-portable/releases/tag/v1.6.1)（Latest）。**滚动开发版**：[`dev`](https://github.com/FriedOnion2/agent-relay-portable/releases/tag/dev)（每次合并到 `main` 自动更新，始终只有这一个，可能不稳定）。
+下载 [v1.7.0 正式版](https://github.com/FriedOnion2/agent-relay-portable/releases/tag/v1.7.0)。如需试用后续改动，可选[滚动开发版](https://github.com/FriedOnion2/agent-relay-portable/releases/tag/dev)。开发版通过构建验证后更新，可能不稳定。
 
 普通用户下载 [GitHub Releases](https://github.com/FriedOnion2/agent-relay-portable/releases) 中的
 **`AgentRelay-<版本>-universal.zip`**，完整解压后按当前设备运行启动器。一个总包同时包含
@@ -26,6 +26,12 @@ Mac 应用未经过 Apple 公证。如被系统阻止，在可信解压目录运
 `~/.cache/agentrelay/<版本>/`（Linux 尊重 `XDG_CACHE_HOME`）。如运行库解压中断，删除该版本缓存后重试。
 Release 包只包含运行文件、启动入口、配置示例和「开始使用.txt」，不附带测试、开发资料、格式调研或个人数据。
 滚动开发版在 GitHub 标为 Pre-release，文件名带 `-dev.<提交哈希>`；正式版文件名是 `vX.Y.Z`；`SHA256SUMS.txt` 可用于验证下载的总包。
+
+## 从旧版升级
+
+1. 结束所有任务，点「退出服务」，备份整个旧目录。将新版完整解压到另一个空目录。
+2. 按需从旧目录复制 `config.json`、`storage/`、`index/`、`devices/`、`imports/` 和 `logs/`。保留新包的启动器、`version.json` 和 `runtimes/`。使用自定义存储目录时，核对原路径是否仍可用。
+3. 启动新版，在「环境与兼容」核对目录，再更新全文索引。确认已有对话包能打开后再归档旧目录。索引和备份均未加密。
 
 ## 源码启动
 

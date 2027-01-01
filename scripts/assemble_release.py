@@ -185,9 +185,14 @@ Linux 缓存：~/.cache/agentrelay/{tag}/（尊重 XDG_CACHE_HOME）。
 退出：网页右上角「退出服务」；终端启动也可 Ctrl+C。仅关闭网页不会停止服务。
 程序不会自动结束占用端口的其他进程。Mac 后台日志位于总包 logs/，或 ~/Library/Logs/AgentRelay/。
 
-对话：左侧选择来源，可预览、导出 Markdown 或迁移到可写目标。
+迁移会话：选择来源、对话与目标项目。确认预览后写入新会话，可在「操作记录」核对。
+格式转换：拖入解压后的 JSON 或 JSONL，或从本机会话详情打开。选择会话和格式，核对省略项后下载。
+  支持 Markdown、TXT、Messages JSON / JSONL、AgentRelay JSON、Gemini CLI 和 OpenCode 2。
+  网页默认脱敏并排除思考，分享前请复查。两种客户端文件仅保留脱敏后的问答正文。
+升级：先退出旧版并备份整个目录。完整解压新版到空目录，再按需复制旧版的 config.json、
+  storage/、index/、devices/、imports/ 和 logs/。请保留新版启动器、version.json 与 runtimes/。
 存储：勾选对话/Skill，或全选当前列表，点击「存储所选对话/Skill」。
-  Skill 在「Skill 存储」面板先选择 Agent 并查找，必要时填实际根目录。
+  Skill 在「Skill 资产」面板先选择 Agent 并查找，必要时填实际根目录。
   每项独立成包，成功项取消勾选，失败项保留勾选。全选仅限当前可读取列表。
 恢复：总包根目录的 storage/ 按 Agent 分类保存 ZIP。整个包随移动盘切换设备，或复制 storage/，
   在目标设备存储面板选包、填写本机项目/Skill 目录后恢复。网页恢复逐包操作。
@@ -208,9 +213,10 @@ Linux 缓存：~/.cache/agentrelay/{tag}/（尊重 XDG_CACHE_HOME）。
 社区插件：API v1 可信单文件 Python 读取插件，CLI 显式启用；换设备需重新批准。
   插件支持导出和迁出，暂不进行原生打包或写入；独立进程不是安全沙箱。
 
-通用写入目标：WorkBuddy 国内版、WorkBuddy AI 国际版、DSH、Claude Code、Codex。
+通用写入目标：WorkBuddy 国内版、WorkBuddy AI 国际版、DSH、CodeBuddy CLI、Claude Code、Claude Agent SDK、Codex。
 国内版 workbuddy/.workbuddy 与国际版 workbuddy_ai/.workbuddy-ai 分开识别和配置，不自动混合。
-CodeBuddy/SDK 支持读取及对应软件原生恢复。国际版恢复尚不登记桌面历史索引，续聊未通过验证。
+国际版恢复尚不登记桌面历史索引，续聊未通过验证。CodeBuddy IDE 与 CLI 的写入范围不同。
+Grok Build 和 DSH SQLite 可检索、迁出和备份。恢复副本保存在 imports/，不会写回客户端原生目录。
 DSH 导入写入 v0 历史；图片、加密思考及特有工具协议不能保证完整跨工具转换。
 Codex Desktop 的索引可能需要额外刷新，JSONL 写入不保证自动出现在桌面列表。
 Skill 只复制文件，不执行脚本、不安装依赖或转换目标工具接口。

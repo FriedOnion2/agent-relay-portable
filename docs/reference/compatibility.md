@@ -1,6 +1,6 @@
 # 兼容状态与验证证据
 
-本页按验证范围区分文件回读、官方客户端识别和实际续聊。以下为 **2026-12-31 开发版**。已发布包的功能以对应版本的[更新日志](../../CHANGELOG.md)为准。
+本页按验证范围区分文件回读、官方客户端识别和实际续聊。以下能力对应 **v1.7.0**，客户端对照使用 2026-12-31 的测试记录。已发布包的功能以对应版本的[更新日志](../../CHANGELOG.md)为准。
 
 ## 当前能力
 
@@ -34,6 +34,8 @@
 | CodeBuddy Code | `2.192.0` | `--resume` 写入前拒绝同一 ID，写入后识别该 ID，文件未变。未验证登录后的正文显示和续聊 |
 | Gemini CLI core | `0.74.1` | 读取生成的 JSON，核对 JSONL 补丁和回退 |
 | OpenCode | `2.7.0` | `opencode session import` 导入单会话，再导出核对正文 |
+
+[三系统实测](https://github.com/FriedOnion2/agent-relay-portable/actions/runs/53046393066)中，Codex CLI 0.180.0 和 DSH 0.4.0-rc.2 在 Windows、macOS 和 Linux 均通过上表的读取或导入检查。Codex 原生会话包还完成了 Windows → Ubuntu 22.04 → Windows 的两次迁移、续写与重启回读，回复由本机回环服务提供。
 
 仍待真实环境确认的项目包括 Claude 桌面续聊、两版 WorkBuddy 的恢复后续聊、CodeBuddy 账号续聊和真实 xAI 网页导出包。历史验证中，WorkBuddy AI 5.8.4 的原生读取和 ZIP 往返通过，但恢复副本未出现在桌面侧栏或全局搜索。客户端版本变化后请先用一条非敏感会话复核。
 
@@ -110,7 +112,7 @@ python app/cli.py health --output health-output
 
 ### Codex 同 ID 的多份 rollout
 
-开发版中，同一原生会话 ID 有多份 rollout 时，每个文件使用 `原生ID@选择后缀` 作为 Relay 选择 ID。CLI / UI 显示记录数、更新时间、轮次和文件路径；JSON 列表的 `native_id` 保留 Codex 原生 ID，`variant_count` 表示记录数量。单份记录的原生 ID 调用方式保持兼容。
+从 v1.7.0 起，同一原生会话 ID 有多份 rollout 时，每个文件使用 `原生ID@选择后缀` 作为 Relay 选择 ID。CLI / UI 显示记录数、更新时间、轮次和文件路径；JSON 列表的 `native_id` 保留 Codex 原生 ID，`variant_count` 表示记录数量。单份记录的原生 ID 调用方式保持兼容。
 
 读取、导出、原生打包或迁移时，使用列表中的选择 ID 明确指定文件。有多份记录时，仅提供原生 ID 或有歧义的短 ID 会停止操作；所选文件消失时不会回退到其他 rollout。原生恢复保留真正的 Codex ID，选择后缀不会写成目标客户端的会话 ID。
 

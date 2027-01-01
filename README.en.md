@@ -7,7 +7,7 @@
 [![Tests](https://github.com/FriedOnion2/agent-relay-portable/actions/workflows/tests.yml/badge.svg)](https://github.com/FriedOnion2/agent-relay-portable/actions/workflows/tests.yml)
 [![Lint](https://github.com/FriedOnion2/agent-relay-portable/actions/workflows/lint.yml/badge.svg)](https://github.com/FriedOnion2/agent-relay-portable/actions/workflows/lint.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![Release](https://img.shields.io/github/v/release/FriedOnion2/agent-relay-portable?include_prereleases)](https://github.com/FriedOnion2/agent-relay-portable/releases)
+[![Release](https://img.shields.io/github/v/release/FriedOnion2/agent-relay-portable)](https://github.com/FriedOnion2/agent-relay-portable/releases)
 ![Platforms](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey)
 
 [中文](README.md) | **English**
@@ -20,7 +20,7 @@ AgentRelay Portable moves and converts AI conversations offline. Say you tracked
 
 [Download](https://github.com/FriedOnion2/agent-relay-portable/releases/latest) · [Migrate one session](docs/en/migrate-a-session.md) · [Convert a history file](docs/en/convert-history.md) · [Compatibility](docs/en/compatibility.md) · [Documentation](docs/en/README.md)
 
-> This page describes the source tree. Grok, DSH SQLite, standalone file conversion and the new workspace are in development. The stable release is [v1.6.1](https://github.com/FriedOnion2/agent-relay-portable/releases/tag/v1.6.1). To try the new features, run `python app/cli.py serve` from this branch.
+> **[v1.7.0](https://github.com/FriedOnion2/agent-relay-portable/releases/tag/v1.7.0)** adds Grok Build, DSH SQLite and seven export formats. [Download the portable bundle](https://github.com/FriedOnion2/agent-relay-portable/releases/download/v1.7.0/AgentRelay-v1.7.0-universal.zip) or [try two sample conversations](docs/samples/conversations.json).
 
 ![Desktop workspace with task shortcuts and detected session sources](docs/images/task-home-en.jpg)
 
@@ -46,7 +46,7 @@ AgentRelay Portable moves and converts AI conversations offline. Say you tracked
 
 The desktop browser opens a local page at `http://127.0.0.1:8745/`, trying nearby ports if needed. Click **Stop service** when done. For first-launch and permission issues, see [installation](docs/en/install.md).
 
-**Development version** — Use Python 3.8+. Basic file conversion, search and the web app use the standard library. For Zstandard-compressed history, run `python -m pip install -r requirements-optional.txt` first. Reading DSH segment stores requires Python linked against SQLite 3.38+ with JSON support. Check with `python app/cli.py health`.
+**Run from source** — Use Python 3.8+. Basic file conversion, search and the web app use the standard library. For Zstandard-compressed history, run `python -m pip install -r requirements-optional.txt` first. Reading DSH segment stores requires Python linked against SQLite 3.38+ with JSON support. Check with `python app/cli.py health`.
 
 ```sh
 python app/cli.py --lang en serve

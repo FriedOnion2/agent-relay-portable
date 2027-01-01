@@ -4,11 +4,7 @@ The Release bundle and running from source, ports and quitting. Chinese original
 
 ## Release bundle (no Python needed)
 
-Version 1.2.0 adds three separate buttons at the top of **Move between devices**: full backup (conversations + Skills), sessions-only backup, and Markdown reading export. Select local agents and export once; a durable copy stays in `storage/backups/` and the browser downloads the ZIP. To import a native backup, choose its ZIP, map each project to an existing local directory, review the batch preview and confirm. Markdown archives cannot restore native sessions. Shared Claude/SDK file paths are exported once; custom Skill roots can still use the existing individual Skill storage.
-
-Existing IDs/names are skipped by default. Independent copies use stable new IDs/names so retries skip completed copies. Canceling keeps completed restores; errors are reported per item. Backups are unencrypted, omit account settings and project files, and do not automatically redact secrets in conversation text. Limits: 32 MiB per file, 256 MiB total original data and 4096 files. Preview blockers prevent all writes. Native-file restore does not establish client indexing or resume support.
-
-Stable release: [v1.6.1](https://github.com/FriedOnion2/agent-relay-portable/releases/tag/v1.6.1) (Latest). **Rolling dev build:** [`dev`](https://github.com/FriedOnion2/agent-relay-portable/releases/tag/dev) — rebuilt on every merge to `main`, always exactly one, may be unstable.
+Get the [v1.7.0 stable release](https://github.com/FriedOnion2/agent-relay-portable/releases/tag/v1.7.0). The [rolling development build](https://github.com/FriedOnion2/agent-relay-portable/releases/tag/dev) is for testing upcoming changes.
 
 Download **`AgentRelay-<version>-universal.zip`** from [GitHub Releases](https://github.com/FriedOnion2/agent-relay-portable/releases), extract it completely and run the launcher for your device. One bundle contains Windows x64, Mac (Apple Silicon / Intel) and Linux x64 runtimes, with Python and `zstandard` built in; you do not need to install Python or Node.js. Do not pick GitHub's automatically generated **Source code** archive; that is the development source.
 
@@ -28,6 +24,12 @@ Download **`AgentRelay-<version>-universal.zip`** from [GitHub Releases](https:/
 - Native-package validation now moves the complete distribution after saving an archive and building an index, removes the old path, clears PATH and runs without a data-root override. It checks relative source configuration, listing, archives, offline search, restore and operation logs. Windows passed locally; other systems are checked by their CI jobs. Physical disconnection and every filesystem are not simulated. See [portable storage](../guide/portable-storage.md) (Chinese).
 - A separate Windows run moved the latest standalone build from C: to D:, removed the original directory, and passed configuration, archive listing, offline search and restore with PATH empty. Both local volumes were NTFS; no external USB/exFAT drive was mounted for that run.
 - Dev builds are marked Pre-release on GitHub and carry `-dev.<commit>` in the file name. Verify downloads against `SHA256SUMS.txt`.
+
+## Upgrade an existing bundle
+
+1. Finish any running jobs, click **Stop service** and back up your previous folder. Extract the new bundle into a separate, empty directory.
+2. Copy over any `config.json`, `storage/`, `index/`, `devices/`, `imports/` and `logs/` that you want to keep. Use the new launchers, `version.json` and `runtimes/`. Check any custom storage paths.
+3. Launch the new version, confirm your directories and refresh the full-text index. Check that you can open your saved archives before retiring the old folder. Backups and indexes are unencrypted.
 
 ## Run from source
 

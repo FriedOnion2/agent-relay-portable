@@ -7,7 +7,7 @@
 [![Tests](https://github.com/FriedOnion2/agent-relay-portable/actions/workflows/tests.yml/badge.svg)](https://github.com/FriedOnion2/agent-relay-portable/actions/workflows/tests.yml)
 [![Lint](https://github.com/FriedOnion2/agent-relay-portable/actions/workflows/lint.yml/badge.svg)](https://github.com/FriedOnion2/agent-relay-portable/actions/workflows/lint.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![Release](https://img.shields.io/github/v/release/FriedOnion2/agent-relay-portable?include_prereleases)](https://github.com/FriedOnion2/agent-relay-portable/releases)
+[![Release](https://img.shields.io/github/v/release/FriedOnion2/agent-relay-portable)](https://github.com/FriedOnion2/agent-relay-portable/releases)
 ![Platforms](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey)
 
 **中文** | [English](README.en.md)
@@ -20,7 +20,7 @@ AgentRelay Portable 是一个离线的 AI 对话迁移与历史转换工具。�
 
 [下载正式版](https://github.com/FriedOnion2/agent-relay-portable/releases/latest) · [迁移一条会话](docs/guide/migrate-a-session.md) · [转换历史文件](docs/guide/convert-history.md) · [兼容性实测](docs/reference/compatibility.md) · [完整文档](docs/README.md)
 
-> 本页介绍当前源码。Grok、DSH SQLite、独立格式转换和新版工作台仍在开发中。[v1.6.1](https://github.com/FriedOnion2/agent-relay-portable/releases/tag/v1.6.1) 是已发布的稳定版。要体验新功能，请在本分支源码目录运行 `python app/cli.py serve`。
+> **[v1.7.0](https://github.com/FriedOnion2/agent-relay-portable/releases/tag/v1.7.0)** 已支持 Grok Build、DSH SQLite 和七种输出格式。[下载四平台便携包](https://github.com/FriedOnion2/agent-relay-portable/releases/download/v1.7.0/AgentRelay-v1.7.0-universal.zip)，或用[两条示例对话](docs/samples/conversations.json)试试转换。
 
 ![桌面工作台，按任务选择入口，已发现的本机来源优先显示](docs/images/task-home.jpg)
 
@@ -46,7 +46,7 @@ AgentRelay Portable 是一个离线的 AI 对话迁移与历史转换工具。�
 
 桌面浏览器会打开本机页面，默认地址为 `http://127.0.0.1:8745/`，端口占用时会顺延。结束时点击「退出服务」。首次运行和系统权限问题见[安装与启动](docs/guide/install.md)。
 
-**从源码体验开发版**　使用 Python 3.8+。基础转换、搜索和网页只需标准库。要读写 Zstandard 压缩记录，先执行 `python -m pip install -r requirements-optional.txt`。读取 DSH 分段库需 Python 自带支持 JSON 的 SQLite 3.38+。可用 `python app/cli.py health` 检查。
+**从源码运行**　使用 Python 3.8+。基础转换、搜索和网页只需标准库。要读写 Zstandard 压缩记录，先执行 `python -m pip install -r requirements-optional.txt`。读取 DSH 分段库需 Python 自带支持 JSON 的 SQLite 3.38+。可用 `python app/cli.py health` 检查。
 
 ```sh
 python app/cli.py serve
