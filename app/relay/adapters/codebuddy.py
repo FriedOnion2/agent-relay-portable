@@ -10,7 +10,7 @@ from pathlib import Path
 from .. import archive, ir
 from ..clean import strip_scaffolding
 from ..locations import resolve_home, default_home
-from ..paths import iso, safe_ms, validate_session_id
+from ..paths import compressed_workspace_name, is_windows_path, iso, safe_ms, validate_session_id
 from .base import SessionInfo
 from .workbuddy import WorkBuddyAdapter
 from .dsh import blocks, json_text
@@ -33,14 +33,12 @@ def object_value(value):
 
 class _CodeBuddyCliWriter(WorkBuddyAdapter):
     def project_dir_for(self, cwd):
-        # CodeBuddy preserves spaces, dots, underscores and Unicode in project keys.
-        directory = os.path.abspath(cwd).replace("\\", "/")
-        if len(directory) >= 2 and directory[1] == ":":
-            directory = directory[0].lower() + directory[2:]
-        return directory.replace("/", "-")
+        if not is_windows_path(cwd) and not cwd.startswith('/'):
+            cwd = os.path.abspath(cwd)
+        return compressed_workspace_name(cwd)
 
 
-class CodeBuddyAdapter(WorkBuddyAdapter):
+class CodeBuddyAdapter(_CodeBuddyCliWriter):
     name = "codebuddy"
     label = "CodeBuddy"
 

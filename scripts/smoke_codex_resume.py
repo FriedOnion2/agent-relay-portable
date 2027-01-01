@@ -53,6 +53,8 @@ def codex_environment(home):
         'PATH', 'PATHEXT', 'SYSTEMROOT', 'PROGRAMFILES', 'WINDIR', 'COMSPEC', 'PROCESSOR_ARCHITECTURE',
         'TMP', 'TEMP', 'TMPDIR', 'LANG', 'LC_ALL')}
     env.update(HOME=home, USERPROFILE=home, CODEX_HOME=home, LOCALAPPDATA=home, APPDATA=home)
+    # Keep the synthetic Responses endpoint local even with a system proxy on Windows.
+    env['NO_PROXY'] = '127.0.0.1,localhost,::1'
     # A plugin catalog refresh with git ls-remote can hold stdio and cwd after the server exits.
     env.update(GIT_ALLOW_PROTOCOL='file', GIT_TERMINAL_PROMPT='0')
     return env

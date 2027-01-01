@@ -104,6 +104,33 @@ def local_str(ms: int | None) -> str:
 
 # ---------------- 路径 slug ----------------
 
+def compressed_workspace_name(cwd: str) -> str:
+    """CodeBuddy Code and WorkBuddy AI share this case-preserving workspace naming scheme."""
+    native_absolute = os.path.isabs(cwd) and (os.name != 'nt' or is_windows_path(cwd))
+    canonical = cwd
+    if native_absolute:
+        try:
+            # Match the client's realpathSync try/catch: a missing full
+            # path stays unchanged, even when a parent is a macOS link.
+            canonical = str(Path(cwd).resolve(strict=True))
+        except (OSError, RuntimeError):
+            pass
+    value = re.sub(r'-+', '-', re.sub(r'[/\\:]', '-', canonical)).strip('-')
+    if value in ('.', '..'):
+        return 'unknown'
+    raw = value.encode('utf-8')
+    if len(raw) <= 255:
+        return value
+    hashed = 5381
+    for byte in raw:
+        hashed = ((hashed * 33) ^ byte) & 0xffffffff
+    suffix = ''
+    while hashed:
+        hashed, digit = divmod(hashed, 36)
+        suffix = '0123456789abcdefghijklmnopqrstuvwxyz'[digit] + suffix
+    return raw[:180].decode('utf-8', errors='ignore') + '-' + (suffix or '0')
+
+
 def slug_for(cwd: str) -> str:
     """工作目录 -> 项目目录名（启发式，仅在反查表没命中时兜底）。
 

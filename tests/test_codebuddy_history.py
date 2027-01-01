@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'app'))
 from relay import archive, conversion, corpus, preview
-from relay.adapters.codebuddy import CodeBuddyAdapter
+from relay.adapters.codebuddy import CodeBuddyAdapter, _CodeBuddyCliWriter
 from relay.adapters.workbuddy import WorkBuddyAdapter
 from relay.adapters.workbuddy_ai import WorkBuddyAIAdapter
 
@@ -41,6 +41,27 @@ class CodeBuddyReplayTests(unittest.TestCase):
         self.assertTrue(listed.readable)
         self.assertEqual(len(conv.turns), listed.turns)
         return conv
+
+    def test_cli_directories_match_official_workspace_names_across_platforms(self):
+        writer = _CodeBuddyCliWriter(home=str(self.home))
+        for cwd, expected in (
+                ('/home/alice/Atlas 3.0_测试', 'home-alice-Atlas 3.0_测试'),
+                ('/Users/alice/code--samples/-Atlas-', 'Users-alice-code-samples-Atlas'),
+                ('C:/Users/Alice/Dev--Space/中文 项目', 'C-Users-Alice-Dev-Space-中文 项目'),
+                ('/home/' + '中文😀-' * 80, 'home-' + '中文😀-' * 15 + '中文😀' + '-15s3koa')):
+            with self.subTest(cwd=cwd):
+                self.assertEqual(writer.project_dir_for(cwd), expected)
+
+    def test_cli_import_uses_canonical_project_and_keeps_legacy_directories_readable(self):
+        sample = self.read(self.origin)
+        project = self.root / 'Atlas--3.0_测试'
+        project.mkdir()
+        legacy = self.path.read_bytes()
+        path = Path(self.source.write(sample, cwd=str(project), session_id='cli-copy'))
+        self.assertTrue(path.parent.name.endswith('-Atlas-3.0_测试'))
+        self.assertFalse(path.parent.name.startswith('-'))
+        self.assertEqual(self.path.read_bytes(), legacy)
+        self.assertEqual({r.native_id for r in self.source.discover()}, {'session', 'cli-copy'})
 
     def test_shared_replay_respects_system_roles_hidden_context_and_snapshot_collisions(self):
         for cls in (WorkBuddyAdapter, WorkBuddyAIAdapter, CodeBuddyAdapter):

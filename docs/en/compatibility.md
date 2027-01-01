@@ -37,6 +37,8 @@ These Windows checks used temporary synthetic data without a real account, onlin
 
 In addition to the local Windows tests, [cross-platform checks](https://github.com/FriedOnion2/agent-relay-portable/actions/runs/53103311138) verified Codex CLI 0.180.0 and DSH 0.4.0-rc.2 on macOS and Linux. A native Codex archive traveled from Windows to Ubuntu 22.04 and back to Windows. After each move, the client continued the session with a local test response and read it back after a restart.
 
+**Development builds** correct a directory naming issue that can prevent CodeBuddy Code from finding sessions imported by v1.7.1 on Linux and macOS. Existing files remain in place and can still be read in AgentRelay. The [cross-platform workflow](https://github.com/FriedOnion2/agent-relay-portable/actions/workflows/real-clients.yml) reports individual versions and results for eight official clients and readers on all three systems. The two WorkBuddy desktop checks remain manual.
+
 On Windows, the v1.7.0 release created a full backup of 12 synthetic Codex sessions with ten title records each. After moving that archive, the v1.7.1 candidate skipped all 12 unchanged sessions and picked up just one after a rename. Both versions could continue the incremental chain. The original backup stayed intact.
 
 Claude desktop continuation, both WorkBuddy editions after restore, signed-in CodeBuddy continuation and real xAI web archives still need validation. In earlier WorkBuddy AI 5.8.4 checks, native reading and ZIP roundtrip passed but the restored copy was absent from the sidebar and global search.
