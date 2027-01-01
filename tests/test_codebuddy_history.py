@@ -53,6 +53,18 @@ class CodeBuddyReplayTests(unittest.TestCase):
             with self.subTest(cwd=cwd):
                 self.assertEqual(writer.project_dir_for(cwd), expected)
 
+    def test_workspace_names_do_not_resolve_paths_from_history(self):
+        writers = (self.source, WorkBuddyAIAdapter(str(self.home)))
+        for writer in writers:
+            for cwd, expected in (
+                    ('/var/tmp/Atlas--Docs', 'var-tmp-Atlas-Docs'),
+                    ('C:/Archived/Atlas--Docs', 'C-Archived-Atlas-Docs'),
+                    (r'\\server\share\Atlas--Docs', 'server-share-Atlas-Docs')):
+                with self.subTest(writer=writer.name, cwd=cwd), \
+                        patch.object(Path, 'resolve', side_effect=AssertionError('resolved history cwd')), \
+                        patch.object(os.path, 'realpath', side_effect=AssertionError('resolved history cwd')):
+                    self.assertEqual(writer.project_dir_for(cwd), expected)
+
     def test_cli_import_uses_canonical_project_and_keeps_legacy_directories_readable(self):
         sample = self.read(self.origin)
         project = self.root / 'Atlas--3.0_测试'

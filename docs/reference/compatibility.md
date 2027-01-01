@@ -39,6 +39,8 @@
 
 **开发版的兼容性变化**。v1.7.1 写入的 CodeBuddy CLI 会话在 Linux 和 macOS 上可能无法按项目找到。开发版已修正[项目目录命名](formats/codebuddy.md)。[三系统工作流](https://github.com/FriedOnion2/agent-relay-portable/actions/workflows/real-clients.yml)逐项报告八个官方客户端与读取器的版本和结果。两版 WorkBuddy 的桌面验证单独列为跳过。
 
+CodeBuddy Code 和 WorkBuddy AI 计算目录名时只处理路径文本，不访问历史记录指向的目录。若项目通过符号链接打开，迁入时请指定链接指向的实际项目路径。
+
 在 Windows 上还使用 v1.7.0 正式程序生成 12 条 Codex 会话的完整备份，每条含 10 条标题记录。移动该备份后，用 v1.7.1 候选程序继续增量备份。首次核对跳过 12 条，只改一个标题后重新打包 1 条。两个版本都能继续读取新的增量链，原始备份未变。
 
 仍待真实环境确认的项目包括 Claude 桌面续聊、两版 WorkBuddy 的恢复后续聊、CodeBuddy 账号续聊和真实 xAI 网页导出包。历史验证中，WorkBuddy AI 5.8.4 的原生读取和 ZIP 往返通过，但恢复副本未出现在桌面侧栏或全局搜索。客户端版本变化后请先用一条非敏感会话复核。

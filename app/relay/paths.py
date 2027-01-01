@@ -106,16 +106,9 @@ def local_str(ms: int | None) -> str:
 
 def compressed_workspace_name(cwd: str) -> str:
     """CodeBuddy Code and WorkBuddy AI share this case-preserving workspace naming scheme."""
-    native_absolute = os.path.isabs(cwd) and (os.name != 'nt' or is_windows_path(cwd))
-    canonical = cwd
-    if native_absolute:
-        try:
-            # Match the client's realpathSync try/catch: a missing full
-            # path stays unchanged, even when a parent is a macOS link.
-            canonical = str(Path(cwd).resolve(strict=True))
-        except (OSError, RuntimeError):
-            pass
-    value = re.sub(r'-+', '-', re.sub(r'[/\\:]', '-', canonical)).strip('-')
+    # A transcript may name a remote or unrelated directory. Only the caller
+    # validating an explicitly selected local project should resolve paths.
+    value = re.sub(r'-+', '-', re.sub(r'[/\\:]', '-', os.fspath(cwd))).strip('-')
     if value in ('.', '..'):
         return 'unknown'
     raw = value.encode('utf-8')

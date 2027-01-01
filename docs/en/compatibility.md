@@ -39,6 +39,8 @@ In addition to the local Windows tests, [cross-platform checks](https://github.c
 
 **Development builds** correct a directory naming issue that can prevent CodeBuddy Code from finding sessions imported by v1.7.1 on Linux and macOS. Existing files remain in place and can still be read in AgentRelay. The [cross-platform workflow](https://github.com/FriedOnion2/agent-relay-portable/actions/workflows/real-clients.yml) reports individual versions and results for eight official clients and readers on all three systems. The two WorkBuddy desktop checks remain manual.
 
+CodeBuddy Code and WorkBuddy AI derive directory names from path text without accessing the directories named in a transcript. For a project opened through a symlink, select the actual target directory when importing.
+
 On Windows, the v1.7.0 release created a full backup of 12 synthetic Codex sessions with ten title records each. After moving that archive, the v1.7.1 candidate skipped all 12 unchanged sessions and picked up just one after a rename. Both versions could continue the incremental chain. The original backup stayed intact.
 
 Claude desktop continuation, both WorkBuddy editions after restore, signed-in CodeBuddy continuation and real xAI web archives still need validation. In earlier WorkBuddy AI 5.8.4 checks, native reading and ZIP roundtrip passed but the restored copy was absent from the sidebar and global search.
