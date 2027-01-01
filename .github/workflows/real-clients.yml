@@ -16,6 +16,7 @@ on:
       - 'app/relay/adapters/google*.py'
       - 'app/relay/adapters/grok*.py'
       - 'app/relay/adapters/workbuddy.py'
+      - 'app/relay/backup.py'
       - 'app/relay/conversion.py'
       - 'app/relay/history_files.py'
       - 'app/relay/ir.py'

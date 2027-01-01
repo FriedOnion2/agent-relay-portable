@@ -48,6 +48,7 @@ class CodeBuddyReplayTests(unittest.TestCase):
                 ('/home/alice/Atlas 3.0_测试', 'home-alice-Atlas 3.0_测试'),
                 ('/Users/alice/code--samples/-Atlas-', 'Users-alice-code-samples-Atlas'),
                 ('C:/Users/Alice/Dev--Space/中文 项目', 'C-Users-Alice-Dev-Space-中文 项目'),
+                (r'\\server\share\Dev--Space\中文 项目', 'server-share-Dev-Space-中文 项目'),
                 ('/home/' + '中文😀-' * 80, 'home-' + '中文😀-' * 15 + '中文😀' + '-15s3koa')):
             with self.subTest(cwd=cwd):
                 self.assertEqual(writer.project_dir_for(cwd), expected)
@@ -62,6 +63,9 @@ class CodeBuddyReplayTests(unittest.TestCase):
         self.assertFalse(path.parent.name.startswith('-'))
         self.assertEqual(self.path.read_bytes(), legacy)
         self.assertEqual({r.native_id for r in self.source.discover()}, {'session', 'cli-copy'})
+        with self.assertRaises(FileExistsError):
+            self.source.write(sample, cwd=str(project), session_id='session')
+        self.assertEqual(self.path.read_bytes(), legacy)
 
     def test_shared_replay_respects_system_roles_hidden_context_and_snapshot_collisions(self):
         for cls in (WorkBuddyAdapter, WorkBuddyAIAdapter, CodeBuddyAdapter):

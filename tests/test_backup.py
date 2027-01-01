@@ -94,6 +94,60 @@ class BackupTests(unittest.TestCase):
         self.assertEqual(len(list(target.discover())), 2)
         self.assertEqual(backup.plan(package, options)['skip'], 2)
 
+    def test_legacy_codebuddy_backup_retry_checks_the_restored_id_after_remapping(self):
+        source = registry.get('codebuddy', home=str(self.root / 'old-codebuddy'))
+        legacy = Path(source.root) / 'projects' / '-old--workspace'
+        legacy.mkdir(parents=True)
+        for filename, native in [('renamed', 'inside'), ('fallback', None)]:
+            row = dict(type='message', id='user', role='user', cwd=str(self.project),
+                       content=[{'type': 'text', 'text': 'Atlas'}])
+            if native:
+                row['sessionId'] = native
+            (legacy / (filename + '.jsonl')).write_bytes(json.dumps(row).encode('utf-8-sig'))
+        registry._CACHE['codebuddy'] = source
+        package = backup.export('sessions', ['codebuddy'])['path']
+        target = registry.get('codebuddy', home=str(self.root / 'new-codebuddy'))
+        registry._CACHE['codebuddy'] = target
+        projects = {cwd: str(self.local) for cwd in backup.inspect(package)['projects']}
+        for policy in ('skip', 'copy'):
+            options = {'projects': projects, 'conflict': policy}
+            report = backup.plan(package, options)
+            self.assertEqual((report['ready'], report['blocked']), (2, 0), report)
+            result = backup.restore(package, options, report['token'])
+            self.assertTrue(result['ok'], result)
+            before = {r.native_id: Path(r.path).read_bytes() for r in target.discover()}
+            if policy == 'skip':
+                self.assertEqual(set(before), {'inside', 'fallback'})
+            else:
+                self.assertEqual(len(before), 4)
+            retry = backup.plan(package, options)
+            self.assertEqual((retry['ready'], retry['skip'], retry['blocked']), (0, 2, 0), retry)
+            self.assertTrue(backup.restore(package, options, retry['token'])['ok'])
+            self.assertEqual({r.native_id: Path(r.path).read_bytes() for r in target.discover()}, before)
+
+    def test_codebuddy_plan_reserves_empty_cli_files_but_ignores_subagents(self):
+        source = registry.get('codebuddy', home=str(self.root / 'source-cli'))
+        for sid in ('empty', 'unknown', 'nested'):
+            source.write(sample(), cwd=str(self.project), session_id=sid)
+        registry._CACHE['codebuddy'] = source
+        package = backup.export('sessions', ['codebuddy'])['path']
+        target = registry.get('codebuddy', home=str(self.root / 'target-cli'))
+        registry._CACHE['codebuddy'] = target
+        legacy = Path(target.root) / 'projects' / '-legacy'
+        (legacy / 'subagents').mkdir(parents=True)
+        empty = legacy / ('EMPTY.jsonl' if os.name == 'nt' else 'empty.jsonl')
+        empty.touch()
+        (legacy / 'unknown.jsonl').write_bytes(b'{}\n')
+        (legacy / 'subagents' / 'nested.jsonl').touch()
+        report = backup.plan(package)
+        self.assertEqual((report['ready'], report['skip'], report['blocked']), (1, 2, 0), report)
+        result = backup.restore(package, preview_token=report['token'])
+        self.assertTrue(result['ok'], result)
+        self.assertEqual(result['restored'][0]['result']['to']['native_id'], 'nested')
+        self.assertEqual(empty.read_bytes(), b'')
+        self.assertEqual((legacy / 'unknown.jsonl').read_bytes(), b'{}\n')
+        self.assertEqual(backup.plan(package)['skip'], 3)
+
     def test_dsh_missing_parent_cycle_subagent_and_copy_dependency_block_before_writes(self):
         for headers, conflict in [([('child', {'parentSession': 'missing'})], 'skip'),
                                   ([('child', {'parentSession': 'parent'}), ('parent', {'parentSession': 'child'})], 'skip'),

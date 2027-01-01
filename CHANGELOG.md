@@ -8,6 +8,7 @@
 ### Fixed
 
 - 修复 CodeBuddy Code 在 Linux、macOS 以及含连续短横线或超长项目名的目录下，写入成功却无法用 `--resume` 找到会话的问题。普通迁入与原生恢复使用相同的项目目录规则。已有文件保持原位，仍可在 AgentRelay 中读取。
+- CodeBuddy CLI 旧备份改映射到新项目后，重新预览时能识别已恢复的会话。空文件占用的 ID 也会提前提示跳过，避免重复写入。
 
 ### Changed
 

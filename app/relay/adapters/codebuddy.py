@@ -33,7 +33,8 @@ def object_value(value):
 
 class _CodeBuddyCliWriter(WorkBuddyAdapter):
     def project_dir_for(self, cwd):
-        if not is_windows_path(cwd) and not cwd.startswith('/'):
+        cwd = os.fspath(cwd)
+        if not is_windows_path(cwd) and not cwd.startswith(('/', '\\\\')):
             cwd = os.path.abspath(cwd)
         return compressed_workspace_name(cwd)
 
@@ -51,6 +52,8 @@ class CodeBuddyAdapter(_CodeBuddyCliWriter):
 
     def write(self, conv, **kwargs):
         # Only the CLI uses the shared Tencent projects/<slug>/<id>.jsonl format.
+        if kwargs.get('session_id') is not None:
+            self.require_new_cli_id(validate_session_id(kwargs['session_id']))
         return _CodeBuddyCliWriter(home=self.root, clean=self.clean).write(conv, **kwargs)
 
     def available(self):
@@ -61,13 +64,27 @@ class CodeBuddyAdapter(_CodeBuddyCliWriter):
         result["homes"] = self.roots
         return result
 
+    def _cli_files(self, root, pattern):
+        for path in self._iter_files(os.path.join(root, 'projects'), pattern):
+            rel = os.path.relpath(path, root).replace("\\", "/")
+            if "subagents" not in rel.split("/")[2:-1]:
+                yield rel, path
+
+    def require_new_cli_id(self, sid):
+        # Older versions can place the same project under a different key.
+        # Check exact CLI filenames without opening histories or IDE manifests.
+        for root in self.roots:
+            if next(self._cli_files(root, sid + '.jsonl'), None) is not None:
+                raise FileExistsError(message_text('err.target_codebuddy_cli_session_id_already_exists_choose_a_new_session_id'))
+
+    def existing_cli_ids(self):
+        """Include reserved filenames even if a file is empty or cannot be replayed."""
+        return {os.path.normcase(Path(path).stem) for root in self.roots
+                for _, path in self._cli_files(root, '*.jsonl')}
+
     def _candidates(self):
         for root_index, root in enumerate(self.roots):
-            projects = os.path.join(root, "projects")
-            for path in self._iter_files(projects, "*.jsonl"):
-                rel = os.path.relpath(path, root).replace("\\", "/")
-                if "subagents" in rel.split("/")[2:-1]:
-                    continue  # Nested agent logs cannot be restored as root sessions.
+            for rel, path in self._cli_files(root, "*.jsonl"):
                 yield f"cli:{root_index}:{rel}", path, "cli"
             for path in self._iter_files(root, "index.json"):
                 relative = os.path.relpath(path, root).replace("\\", "/")

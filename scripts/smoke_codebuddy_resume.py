@@ -40,7 +40,7 @@ def main():
     client = package / 'bin' / 'codebuddy'
     with tempfile.TemporaryDirectory(prefix='relay-codebuddy-') as folder:
         root = Path(folder).resolve()
-        project = root / 'Atlas--3.0_测试'
+        project = root / 'Atlas--3.0 中文_测试'
         project.mkdir()
         home = root / '.codebuddy'
         env = {k: v for k, v in os.environ.items() if k.upper() in (
