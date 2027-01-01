@@ -317,6 +317,30 @@ class CorpusTests(unittest.TestCase):
         self.assertEqual(self.store.search('" OR NOT * ; DROP TABLE docs')['results'],[])
         with self.assertRaises(ValueError):self.store.search('发布',before='bad date')
 
+    def test_date_filters_recover_missing_local_timestamps_without_reindexing_payloads(self):
+        folder = Path(self.source.home) / 'atlas'
+        folder.mkdir(exist_ok=True)
+        for day in (1, 2, 3):
+            path = folder / ('day%d.jsonl' % day)
+            row = {'type': 'message', 'role': 'user', 'cwd': '/atlas',
+                   'content': [{'type': 'input_text', 'text': 'untimed %d' % day}]}
+            path.write_bytes((json.dumps(row) + '\n').encode())
+            seconds = corpus.parse_iso('2026-01-0%dT12:00:00Z' % day) // 1000
+            os.utime(path, (seconds, seconds))
+        self.assertEqual(self.update()['indexed'], 4)
+        def matches(**filters):
+            return [hit['sid'] for hit in self.store.search('untimed', **filters)['results']]
+        self.assertEqual(matches(after='2026-01-02'), ['day3', 'day2'])
+        self.assertEqual(matches(before='2026-01-02'), ['day2', 'day1'])
+        with closing(self.store._connect(write=True)) as db, db:
+            db.execute("UPDATE docs SET updated_ms=NULL WHERE sid='day2'")
+        result, statements = self.trace_update(packages=False)
+        self.assertEqual(result['unchanged'], 4)
+        self.assertFalse(any('INSERT OR REPLACE' in sql for sql in statements))
+        self.assertEqual(matches(after='2026-01-02', before='2026-01-02'), ['day2'])
+        _, statements = self.trace_update(packages=False)
+        self.assertFalse(any(sql.startswith('UPDATE docs') for sql in statements))
+
     def test_blank_query_pages_canonical_results_in_original_priority(self):
         conv = workflow()
         conv.id = "shared"
@@ -505,6 +529,33 @@ class CorpusTests(unittest.TestCase):
             result=self.update()
         self.assertFalse(result['ok']);self.assertEqual(self.store.status()['documents'],1)
         self.assertTrue(self.store.search()['results'][0]['offline'])
+
+    def test_moved_index_prefers_current_device_before_deduplication(self):
+        self.store.owner = 'previous'
+        self.assertTrue(self.update()['ok'])
+        old = self.store.search('portable')['results'][0]
+        # Simulate a faster clock on the previous computer. Its row still
+        # says online in SQLite, but that status belongs to its owner.
+        with closing(self.store._connect(write=True)) as db, db:
+            db.execute("UPDATE docs SET updated_ms=updated_ms+3600000 WHERE device='previous'")
+        self.store.owner = 'current'
+        self.assertTrue(self.store.search()['results'][0]['offline'])
+        self.assertEqual(self.update()['indexed'], 1)
+        self.assertEqual(self.store.status()['documents'], 2)
+        for query in ('', 'portable', '发布流程'):
+            page = self.store.search(query, source='workbuddy', limit=1)
+            self.assertFalse(page['more'])
+            hit, = page['results']
+            self.assertFalse(hit['offline'])
+            self.assertNotEqual(hit['key'], old['key'])
+            self.assertTrue(self.store.document(hit['key'])['can_open'])
+        evidence, = self.store.evidence()
+        self.assertEqual(evidence['key'], hit['key'])
+        self.assertFalse(evidence['offline'])
+        self.assertTrue(self.store.document(old['key'])['offline'])
+        self.store.owner = 'previous'
+        self.assertEqual(self.store.search('portable')['results'][0]['key'], old['key'])
+        self.assertFalse(self.store.evidence()[0]['offline'])
 
     def test_package_and_database_relocation_deduplicate_evidence(self):
         with patch.dict(registry._CACHE,{'workbuddy':self.source},clear=True):
