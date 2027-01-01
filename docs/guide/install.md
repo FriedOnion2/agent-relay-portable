@@ -4,7 +4,7 @@ Release 总包与源码两种启动方式、端口与退出说明。回到 [READ
 
 ## Release 下载即用
 
-下载 [v1.7.0 正式版](https://github.com/FriedOnion2/agent-relay-portable/releases/tag/v1.7.0)。如需试用后续改动，可选[滚动开发版](https://github.com/FriedOnion2/agent-relay-portable/releases/tag/dev)。开发版通过构建验证后更新，可能不稳定。
+下载 [v1.7.1 正式版](https://github.com/FriedOnion2/agent-relay-portable/releases/tag/v1.7.1)。如需试用后续改动，可选[滚动开发版](https://github.com/FriedOnion2/agent-relay-portable/releases/tag/dev)。开发版通过构建验证后更新，可能不稳定。
 
 普通用户下载 [GitHub Releases](https://github.com/FriedOnion2/agent-relay-portable/releases) 中的
 **`AgentRelay-<版本>-universal.zip`**，完整解压后按当前设备运行启动器。一个总包同时包含
@@ -32,6 +32,8 @@ Release 包只包含运行文件、启动入口、配置示例和「开始使用
 1. 结束所有任务，点「退出服务」，备份整个旧目录。将新版完整解压到另一个空目录。
 2. 按需从旧目录复制 `config.json`、`storage/`、`index/`、`devices/`、`imports/` 和 `logs/`。保留新包的启动器、`version.json` 和 `runtimes/`。使用自定义存储目录时，核对原路径是否仍可用。
 3. 启动新版，在「环境与兼容」核对目录，再更新全文索引。确认已有对话包能打开后再归档旧目录。索引和备份均未加密。
+
+v1.7.1 可继续使用 v1.7.0 的增量备份链。如果以前在备份过程中切换过来源目录，旧清单可能记录了错误的来源。建议核对目录后创建新的完整备份，用它作为后续增量备份的基线。保留原有的完整包和增量包，便于恢复早期记录。
 
 ## 源码启动
 

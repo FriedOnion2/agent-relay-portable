@@ -20,7 +20,7 @@ AgentRelay Portable moves and converts AI conversations offline. Say you tracked
 
 [Download](https://github.com/FriedOnion2/agent-relay-portable/releases/latest) · [Migrate one session](docs/en/migrate-a-session.md) · [Convert a history file](docs/en/convert-history.md) · [Compatibility](docs/en/compatibility.md) · [Documentation](docs/en/README.md)
 
-> **[v1.7.0](https://github.com/FriedOnion2/agent-relay-portable/releases/tag/v1.7.0)** adds Grok Build, DSH SQLite and seven export formats. [Download the portable bundle](https://github.com/FriedOnion2/agent-relay-portable/releases/download/v1.7.0/AgentRelay-v1.7.0-universal.zip) or [try two sample conversations](docs/samples/conversations.json).
+> **[v1.7.1](https://github.com/FriedOnion2/agent-relay-portable/releases/tag/v1.7.1)** fixes backup inconsistencies when you rename a Codex chat or switch source folders mid-backup. Batch backups run faster and long conversation previews use less memory. [Download the portable bundle](https://github.com/FriedOnion2/agent-relay-portable/releases/download/v1.7.1/AgentRelay-v1.7.1-universal.zip) · [Benchmarks](docs/dev/testing.md) · [Try two sample conversations](docs/samples/conversations.json)
 
 ![Desktop workspace with task shortcuts and detected session sources](docs/images/task-home-en.jpg)
 

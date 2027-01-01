@@ -1,6 +1,6 @@
 # AgentRelay Portable documentation (English)
 
-AgentRelay Portable moves, converts and searches AI conversations offline. Version 1.7.0 has 13 built-in sources, seven native write targets and seven output formats. Start with a [sample export](../samples/conversations.json) or return to the [project home](../../README.en.md).
+AgentRelay Portable moves, converts and searches AI conversations offline. Version 1.7.1 has 13 built-in sources, seven native write targets and seven output formats. Start with a [sample export](../samples/conversations.json) or return to the [project home](../../README.en.md).
 
 > **About these pages.** The English documentation is a translation of selected Chinese pages and is **not complete**. The Chinese pages are the source of truth: when they differ, the Chinese text wins. Pages not translated yet are linked in Chinese.
 

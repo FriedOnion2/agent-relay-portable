@@ -20,7 +20,7 @@ AgentRelay Portable 是一个离线的 AI 对话迁移与历史转换工具。�
 
 [下载正式版](https://github.com/FriedOnion2/agent-relay-portable/releases/latest) · [迁移一条会话](docs/guide/migrate-a-session.md) · [转换历史文件](docs/guide/convert-history.md) · [兼容性实测](docs/reference/compatibility.md) · [完整文档](docs/README.md)
 
-> **[v1.7.0](https://github.com/FriedOnion2/agent-relay-portable/releases/tag/v1.7.0)** 已支持 Grok Build、DSH SQLite 和七种输出格式。[下载四平台便携包](https://github.com/FriedOnion2/agent-relay-portable/releases/download/v1.7.0/AgentRelay-v1.7.0-universal.zip)，或用[两条示例对话](docs/samples/conversations.json)试试转换。
+> **[v1.7.1](https://github.com/FriedOnion2/agent-relay-portable/releases/tag/v1.7.1)** 修复了备份时改名或切换目录引起的记录不一致，加快批量备份，降低长对话转换的内存占用。[下载四平台便携包](https://github.com/FriedOnion2/agent-relay-portable/releases/download/v1.7.1/AgentRelay-v1.7.1-universal.zip) · [查看实测](docs/dev/testing.md) · [试用两条示例对话](docs/samples/conversations.json)
 
 ![桌面工作台，按任务选择入口，已发现的本机来源优先显示](docs/images/task-home.jpg)
 

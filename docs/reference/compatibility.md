@@ -1,6 +1,6 @@
 # 兼容状态与验证证据
 
-本页按验证范围区分文件回读、官方客户端识别和实际续聊。以下能力对应 **v1.7.0**，客户端对照使用 2026-12-31 的测试记录。已发布包的功能以对应版本的[更新日志](../../CHANGELOG.md)为准。
+本页按验证范围区分文件回读、官方客户端识别和实际续聊。以下能力对应 **v1.7.1**，客户端对照于 2027-01-01 复测。已发布包的功能以对应版本的[更新日志](../../CHANGELOG.md)为准。
 
 ## 当前能力
 
@@ -35,7 +35,9 @@
 | Gemini CLI core | `0.74.1` | 读取生成的 JSON，核对 JSONL 补丁和回退 |
 | OpenCode | `2.7.0` | `opencode session import` 导入单会话，再导出核对正文 |
 
-[三系统实测](https://github.com/FriedOnion2/agent-relay-portable/actions/runs/53046393066)中，Codex CLI 0.180.0 和 DSH 0.4.0-rc.2 在 Windows、macOS 和 Linux 均通过上表的读取或导入检查。Codex 原生会话包还完成了 Windows → Ubuntu 22.04 → Windows 的两次迁移、续写与重启回读，回复由本机回环服务提供。
+除 Windows 本机测试外，[跨系统检查](https://github.com/FriedOnion2/agent-relay-portable/actions/runs/53103311138)还验证了 macOS 和 Linux 上的 Codex CLI 0.180.0 和 DSH 0.4.0-rc.2。Codex 原生会话包完成了 Windows → Ubuntu 22.04 → Windows 的两次迁移、续写与重启回读，回复由本机回环服务提供。
+
+在 Windows 上还使用 v1.7.0 正式程序生成 12 条 Codex 会话的完整备份，每条含 10 条标题记录。移动该备份后，用 v1.7.1 候选程序继续增量备份。首次核对跳过 12 条，只改一个标题后重新打包 1 条。两个版本都能继续读取新的增量链，原始备份未变。
 
 仍待真实环境确认的项目包括 Claude 桌面续聊、两版 WorkBuddy 的恢复后续聊、CodeBuddy 账号续聊和真实 xAI 网页导出包。历史验证中，WorkBuddy AI 5.8.4 的原生读取和 ZIP 往返通过，但恢复副本未出现在桌面侧栏或全局搜索。客户端版本变化后请先用一条非敏感会话复核。
 
