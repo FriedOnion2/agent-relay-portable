@@ -7,7 +7,7 @@ import os
 import re
 from .. import ir
 from ..locations import resolve_home
-from ..paths import iso, safe_ms
+from ..paths import iso, read_bounded, safe_ms
 from .base import BaseAdapter, SessionInfo
 
 MAX_SCAN_BYTES = 32 * 1024 * 1024
@@ -59,8 +59,8 @@ def blocks(content):
 def read_records(path):
     """Fail closed on corrupt/incomplete logs; bound encoded and decoded data."""
     with open(path, "rb") as f:
-        raw = f.read(MAX_SCAN_BYTES + 1)
-    if len(raw) > MAX_SCAN_BYTES:
+        raw = read_bounded(f, MAX_SCAN_BYTES)
+    if raw is None:
         raise ValueError(message_text('err.dsh_log_exceeds_the_32_mib_read_limit'))
     if path.endswith(".zstd"):
         try:

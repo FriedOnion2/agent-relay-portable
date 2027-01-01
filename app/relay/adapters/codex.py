@@ -22,7 +22,8 @@ from typing import Any, Dict, Iterable, List, Optional
 
 from .. import ir
 from ..clean import strip_scaffolding, looks_like_system_prompt
-from ..paths import ensure_directory, iso, parse_jsonl_lines, read_jsonl, safe_ms, atomic_write, uuid7, now_ms, validate_session_id
+from ..paths import (ensure_directory, iso, parse_jsonl_lines, read_bounded, read_jsonl, safe_ms,
+                     atomic_write, uuid7, now_ms, validate_session_id)
 from .base import BaseAdapter, SessionInfo, ToolNameMap
 from .codex_history import History, RolloutLookup
 
@@ -248,9 +249,8 @@ class CodexAdapter(BaseAdapter):
         # Compare a bounded byte snapshot, not timestamps: external clients can
         # rewrite equal-length titles without a distinguishable mtime.
         with open(self.index_path, "rb") as handle:
-            snapshot = (handle.read(NAME_CACHE_BYTES + 1)
-                        if os.fstat(handle.fileno()).st_size <= NAME_CACHE_BYTES else None)
-        if snapshot is not None and len(snapshot) <= NAME_CACHE_BYTES:
+            snapshot = read_bounded(handle, NAME_CACHE_BYTES)
+        if snapshot is not None:
             cached = self._name_cache
             if cached is not None and cached[0] == snapshot:
                 return cached[1]
@@ -317,16 +317,17 @@ class CodexAdapter(BaseAdapter):
         suffix = hashlib.sha256(relative.encode("utf-8")).hexdigest()[:16]
         return (row.native_id or row.id) + "@" + suffix
 
-    def find_path(self, sid: str) -> Optional[str]:
+    def find_path(self, sid: str, *, rows=None) -> Optional[str]:
         if isinstance(sid, str) and "@" in sid:
             # Keep a previously selected rollout addressable even when its
             # sibling disappears; resolve only enumerated files, never a path
             # supplied by a caller. Hash collisions are rejected, not guessed.
-            matches = [row.path for row in self._rollouts() if self._selector(row) == sid]
+            candidates = self._rollouts() if rows is None else rows
+            matches = [row.path for row in candidates if self._selector(row) == sid]
             if len(matches) > 1:
                 raise ValueError(message_text('msg.the_selection_id_matches_several_records_reading_was_stopped'))
             return matches[0] if matches else None
-        return super().find_path(sid)
+        return super().find_path(sid, rows=rows)
 
     def _peek(self, path: str, lookup=None) -> Optional[SessionInfo]:
         st = self._stat(path)
@@ -678,8 +679,8 @@ class CodexAdapter(BaseAdapter):
             original = b""
             if os.path.exists(self.index_path):
                 with open(self.index_path, "rb") as handle:
-                    original = handle.read(MAX_INDEX_BYTES + 1)
-                if len(original) > MAX_INDEX_BYTES:
+                    original = read_bounded(handle, MAX_INDEX_BYTES)
+                if original is None:
                     raise ValueError(message_text('err.target_codex_title_index_is_too_large_migration_stopped'))
             entry = json.dumps({"id": sid, "thread_name": title, "updated_at": iso(timestamp)},
                                ensure_ascii=False).encode("utf-8") + b"\n"
@@ -690,7 +691,7 @@ class CodexAdapter(BaseAdapter):
                 current = b""
                 if os.path.exists(self.index_path):
                     with open(self.index_path, "rb") as handle:
-                        current = handle.read(MAX_INDEX_BYTES + 1)
+                        current = read_bounded(handle, MAX_INDEX_BYTES)
                 if current != original:
                     raise ValueError(message_text('err.codex_title_index_is_changing_close_the_app_and_retry'))
                 atomic_write(self.index_path, [original, separator, entry], encoding=None, append_to=original)

@@ -7,10 +7,27 @@ from pathlib import Path
 from .messages import text as message_text
 
 import os
+import stat
 import secrets
 import tempfile
 import re
 import datetime as dt
+
+
+def read_bounded(stream, limit):
+    """Read a newly opened regular file. Return None if it exceeds the byte budget."""
+    info = os.fstat(stream.fileno())
+    if not stat.S_ISREG(info.st_mode):
+        raise ValueError(message_text('err.only_regular_files_can_be_packaged_symbolic_links_are_excluded'))
+    if info.st_size > limit:
+        return None
+    # read(limit + 1) reserves the whole budget even for tiny files on Windows.
+    # Probe one byte past the expected EOF so a growing file cannot be clipped.
+    data = stream.read(info.st_size + 1)
+    if len(data) != info.st_size:
+        raise ValueError(message_text('err.session_changed_during_scan'))
+    return data
+
 
 # ---------------- ID ----------------
 

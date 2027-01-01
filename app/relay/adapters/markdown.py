@@ -21,6 +21,11 @@ ROLE_CODES = {
 
 def render(conv: ir.Conversation, include_thinking: bool = True,
            include_tools: bool = True, max_text: int = 0, lang: str = "zh") -> str:
+    return "\n".join(render_lines(conv, include_thinking, include_tools, max_text, lang))
+
+
+def render_lines(conv: ir.Conversation, include_thinking: bool = True,
+                 include_tools: bool = True, max_text: int = 0, lang: str = "zh") -> List[str]:
     def t(code, **params):
         return lang_text(lang, code, **params)
 
@@ -91,7 +96,7 @@ def render(conv: ir.Conversation, include_thinking: bool = True,
                 if value:
                     lines.extend(_fenced(_clip(json.dumps(value, ensure_ascii=False, indent=2), max_text, lang), "json"))
         lines.append("")
-    return "\n".join(lines)
+    return lines
 
 
 def _fenced(body: str, language: str = "") -> List[str]:

@@ -2,6 +2,7 @@
 import json
 import sys
 import tempfile
+import tracemalloc
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -508,6 +509,84 @@ class ConversionTests(unittest.TestCase):
             for method in (conversion.preview, conversion.render):
                 with self.assertRaises(ValueError):
                     method(rows, 'agentrelay-json')
+
+    def test_multilingual_preview_and_file_size_include_the_exact_final_newline(self):
+        turns = [ir.Turn(ir.USER, [ir.Block.text_block('测试 🧰 "x"\n\n')]),
+                 ir.Turn(ir.ASSISTANT, [ir.Block.text_block('done\n\n\n')])]
+        conv = ir.Conversation(title='工作', created_at='2026-12-31T00:00:00Z', turns=turns)
+        for target in conversion.TARGETS:
+            rows = [conv] if target in conversion.SESSION_TARGETS else [conv, conv]
+            with self.subTest(target=target), tempfile.TemporaryDirectory() as root:
+                content = conversion.render(rows, target).encode('utf-8')
+                self.assertTrue(content.endswith(b'\n'))
+                self.assertFalse(content.endswith(b'\n\n'))
+                self.assertIn('测试 🧰'.encode(), content)
+                output = Path(root) / 'file'
+                with patch.object(conversion.archive, 'MAX_FILE', len(content) - 1):
+                    for method in (conversion.preview, conversion.render):
+                        with self.assertRaises(ValueError):
+                            method(rows, target)
+                    with self.assertRaises(ValueError):
+                        conversion.dump(rows, output, target)
+                    with self.assertRaises(ValueError):
+                        conversion.dump(rows, Path(root) / 'new' / 'nested' / 'file', target)
+                    self.assertEqual(list(Path(root).iterdir()), [])
+                with patch.object(conversion.archive, 'MAX_FILE', len(content)):
+                    self.assertTrue(conversion.preview(rows, target)['ok'])
+                    self.assertEqual(conversion.dump(rows, output, target), len(rows))
+                    self.assertEqual(output.stat().st_size, len(content))
+                    if target not in conversion.SESSION_TARGETS:
+                        self.assertEqual(output.read_bytes(), content)
+
+    def test_preview_and_file_export_do_not_buffer_a_whole_large_transcript(self):
+        # Separate small blocks with a final supplementary character: concatenating
+        # them first would widen the whole transcript to four bytes per character.
+        turns = [ir.Turn(ir.USER, [ir.Block.text_block('a' * 8192)]) for _ in range(256)]
+        turns.append(ir.Turn(ir.ASSISTANT, [ir.Block.text_block('📦')]))
+        rows = [ir.Conversation(title='Atlas', turns=turns)]
+        for target in ('agentrelay-json', 'messages-json', 'messages-jsonl', 'markdown', 'txt'):
+            with self.subTest(target=target), tempfile.TemporaryDirectory() as root:
+                output = Path(root) / 'converted'
+                tracemalloc.start()
+                try:
+                    self.assertTrue(conversion.preview(rows, target)['ok'])
+                    self.assertEqual(conversion.dump(rows, output, target), 1)
+                    peak = tracemalloc.get_traced_memory()[1]
+                finally:
+                    tracemalloc.stop()
+                self.assertGreater(output.stat().st_size, 2 * 1024 * 1024)
+                self.assertLess(peak, 2 * 1024 * 1024)
+
+    def test_one_long_message_is_encoded_in_chunks_without_changing_escapes_or_newlines(self):
+        body = ('a' * 65535 + '"\\\n测试\t\x00') * 32 + '📦' + '\n' * 131080
+        rows = [ir.Conversation(title='Atlas', turns=[
+            ir.Turn(ir.USER, [ir.Block.text_block(body)]),
+            ir.Turn(ir.ASSISTANT, [ir.Block.text_block('next\n\n')])])]
+        for target in ('markdown', 'txt', 'messages-json', 'agentrelay-json', 'messages-jsonl'):
+            with self.subTest(target=target), tempfile.TemporaryDirectory() as root:
+                out = Path(root) / 'converted'
+                tracemalloc.start()
+                try:
+                    self.assertTrue(conversion.preview(rows, target)['ok'])
+                    conversion.dump(rows, out, target)
+                    peak = tracemalloc.get_traced_memory()[1]
+                finally:
+                    tracemalloc.stop()
+                self.assertLess(peak, 2 * 1024 * 1024)
+                raw = out.read_bytes()
+                if target in ('markdown', 'txt'):
+                    self.assertIn(body.encode(), raw)
+                    self.assertTrue(raw.endswith(b'next\n'))
+                else:
+                    data = conversion.parse(raw)
+                    self.assertEqual(data[0].turns[0].blocks[0].text, body)
+                    self.assertEqual(data[0].turns[1].blocks[0].text, 'next\n\n')
+                    if target == 'messages-jsonl':
+                        expected = ''.join(json.dumps(json.loads(line), ensure_ascii=False) + '\n'
+                                           for line in raw.splitlines())
+                    else:
+                        expected = json.dumps(json.loads(raw), ensure_ascii=False, indent=2) + '\n'
+                    self.assertEqual(raw, expected.encode())
 
     def test_explicit_hidden_analysis_and_grok_thought_markers(self):
         for data in [

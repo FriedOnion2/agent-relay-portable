@@ -12,9 +12,103 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from . import archive, registry, native_import
-from .paths import iso, validate_session_id
+from .paths import iso, read_bounded, validate_session_id
 
 KIND = "agentrelay-session"
+
+
+class CodexTitles:
+    """One native packaging job's title history, separate from the forgiving list cache."""
+
+    def __init__(self, source):
+        self.source = source
+        self.adapter = getattr(source, 'adapter', source)
+        self.path = Path(self.adapter.index_path)
+        self._readers = None
+        self._exact = {}
+        self.names = {}
+        self.history = {}
+        self.invalid_ids = set()
+        self.error = None
+        self.used = False
+        try:
+            raw = self._read()
+            self.digest = self._digest(raw)
+            if raw:
+                for row in native_import._jsonl_objects(raw):
+                    key = row.get('id') or row.get('thread_id')
+                    if not key:
+                        continue
+                    key = str(key)
+                    title = row.get('thread_name')
+                    if title is not None and not isinstance(title, str):
+                        self.invalid_ids.add(key)
+                        continue
+                    # Match the canonical bytes of older incremental backups.
+                    try:
+                        line = (json.dumps(row, ensure_ascii=False) + '\n').encode('utf-8')
+                    except (UnicodeEncodeError, RecursionError):
+                        self.invalid_ids.add(key)
+                        continue
+                    self.names[key] = {'name': title or ''}
+                    self.history.setdefault(key, bytearray()).extend(line)
+        except (OSError, ValueError) as exc:
+            # A filtered-out Codex source must not block unrelated agents or Skills.
+            self.names.clear()
+            self.history.clear()
+            self.error = error_text(exc)
+
+    def _read(self):
+        try:
+            if archive.is_link(self.path) or not self.path.is_file():
+                raise ValueError(message_text('err.only_regular_files_can_be_packaged_symbolic_links_are_excluded'))
+            with self.path.open('rb') as stream:
+                raw = read_bounded(stream, native_import.MAX_BYTES)
+        except FileNotFoundError:
+            return None
+        if raw is None:
+            raise ValueError(message_text('err.native_session_is_empty_or_exceeds_32_mib_complete_migration_is_not_possible'))
+        return raw
+
+    @staticmethod
+    def _digest(raw):
+        return None if raw is None else hashlib.sha256(raw).digest()
+
+    def for_session(self, adapter, sid):
+        if self.error is not None:
+            raise ValueError(self.error)
+        if sid in self.invalid_ids:
+            raise ValueError(message_text('err.native_session_contains_corrupt_records_migration_stopped'))
+        if Path(adapter.index_path) != self.path:
+            raise ValueError(message_text('err.session_changed_during_scan'))
+        self.used = True
+        return bytes(self.history.get(sid, b''))
+
+    def select(self, sid):
+        # Explicit IDs keep the normal short-ID and variant lookup rules but
+        # use a single discovery pass and the same names as native history.
+        if self._readers is None:
+            readers = registry.session_readers(self.source, codex_names=self.names)
+            self._readers = {row.path: (row, read) for row, read in readers}
+            for row, _ in self._readers.values():
+                if '@' not in row.id or row.variant_count > 1:
+                    self._exact[row.id] = row.path if row.id not in self._exact else None
+        if isinstance(sid, str) and sid.strip() and self._exact.get(sid):
+            return self._readers[self._exact[sid]]
+        path = self.adapter.find_path(sid, rows=(row for row, _ in self._readers.values()))
+        if not path:
+            raise FileNotFoundError(message_text('err.codex_session_not_found_sid', sid=sid))
+        return self._readers[path]
+
+    def check_current(self):
+        if self.used and self._digest(self._read()) != self.digest:
+            raise ValueError(message_text('err.codex_title_index_is_changing_close_the_app_and_retry'))
+
+
+def title_snapshot(source):
+    if getattr(source, 'source', source.name) == 'codex':
+        return CodexTitles(source)
+    return None
 
 
 def store_session(agent, sid, root=None):
@@ -22,8 +116,9 @@ def store_session(agent, sid, root=None):
     return archive.write_package(path, manifest, files)
 
 
-def collect_session(agent, sid, root=None, *, read=None):
-    source = registry.get(agent)
+def collect_session(agent, sid, root=None, *, read=None, source=None, codex_titles=None):
+    if source is None:
+        source = registry.get(agent)
     if getattr(source, 'portable_context', False):
         from . import context_store
         return context_store.collect(source, sid, root, read=read)
@@ -34,6 +129,10 @@ def collect_session(agent, sid, root=None, *, read=None):
         raise ValueError(message_text('err.community_plugins_only_support_reading_and_conversion_native_session_packaging_is_not_avai'))
     native = getattr(source, "source", source.name)
     adapter = getattr(source, "adapter", source)
+    titles = codex_titles or title_snapshot(source)
+    selected = None
+    if titles and read is None:
+        selected, read = titles.select(sid)
     conv = read() if read is not None else source.read(sid)
     if conv.meta.get('native_blocker'):
         raise ValueError(conv.meta['native_blocker'])
@@ -103,11 +202,13 @@ def collect_session(agent, sid, root=None, *, read=None):
         index["conversations"] = entries
         add(workspace_index, (json.dumps(index, ensure_ascii=False) + "\n").encode("utf-8"))
     if native == "codex":
-        path = Path(adapter.index_path)
-        if path.is_file() and path.stat().st_size:
-            rows = [row for row in native_import._jsonl(path) if str(row.get("id") or row.get("thread_id")) == conv.id]
-            if rows:
-                add(path, ("".join(json.dumps(row, ensure_ascii=False) + "\n" for row in rows)).encode("utf-8"))
+        if selected is not None:
+            selected.check_current()
+        history = titles.for_session(adapter, conv.id)
+        if history:
+            add(titles.path, history)
+        if codex_titles is None:
+            titles.check_current()
     manifest = {"kind":KIND, "agent":native, "created_at":iso(), "platform":platform.system(),
                 "source":agent, "root_count":len(roots), "entry":entry,
                 # A ZIP contains only the chosen rollout. Keep its native ID
@@ -128,8 +229,11 @@ def store_sessions(agent, ids=None, all_sessions=False, root=None):
         raise ValueError(message_text('err.all_cannot_be_used_together_with_specific_session_ids'))
     # Consume one export at a time. Holding every bound reader here would
     # keep the contents of all multi-conversation JSON exports in memory.
+    source = registry.get(agent)
+    titles = title_snapshot(source)
     if all_sessions:
-        selected = ((row.id, row, read) for row, read in registry.session_readers(registry.get(agent)))
+        readers = registry.session_readers(source, codex_names=titles.names if titles else None)
+        selected = ((row.id, row, read) for row, read in readers)
     else:
         selected = ((sid, None, None) for sid in dict.fromkeys(ids))
     results, errors = [], []
@@ -139,18 +243,21 @@ def store_sessions(agent, ids=None, all_sessions=False, root=None):
             continue
         seen.add(sid)
         try:
+            if row is not None and not row.readable:
+                raise ValueError(row.error or message_text('msg.session_unreadable'))
+            package = collect_session(agent, sid, root, read=read, source=source, codex_titles=titles)
             if row is not None:
-                if not row.readable:
-                    raise ValueError(row.error or message_text('msg.session_unreadable'))
-                package = collect_session(agent, sid, root, read=read)
                 row.check_current()
-                results.append(archive.write_package(*package))
-            else:
-                results.append(store_session(agent, sid, root))
+            results.append(archive.write_package(*package))
         except (OSError, ValueError, KeyError) as exc:
             errors.append({"id":sid, "error":error_text(exc)})
     if not seen:
         raise ValueError(message_text('err.select_session_ids_or_all_no_readable_sessions_found'))
+    if titles:
+        try:
+            titles.check_current()
+        except (OSError, ValueError) as exc:
+            errors.append({'id': '', 'error': error_text(exc)})
     return {"ok":not errors, "stored":results, "errors":errors}
 
 

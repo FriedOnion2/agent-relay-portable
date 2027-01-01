@@ -196,13 +196,15 @@ class BaseAdapter:
 
     # ---------------- 通用辅助 ----------------
 
-    def find_path(self, sid: str) -> Optional[str]:
+    def find_path(self, sid: str, *, rows=None) -> Optional[str]:
         """通过 会话id（或文件名的模糊匹配）定位会话文件。"""
         if not isinstance(sid, str) or not sid.strip():
             raise ValueError(message_text('err.missing_session_id'))
         exact = []
         matches = []
-        for s in self.discover():
+        if rows is None:
+            rows = self.discover()
+        for s in rows:
             if s.id == sid or s.native_id == sid:
                 exact.append(s.path)
             elif sid in os.path.basename(s.path):
