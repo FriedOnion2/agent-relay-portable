@@ -4,7 +4,7 @@ The Release bundle and running from source, ports and quitting. Chinese original
 
 ## Release bundle (no Python needed)
 
-Get the [v1.7.0 stable release](https://github.com/FriedOnion2/agent-relay-portable/releases/tag/v1.7.0). The [rolling development build](https://github.com/FriedOnion2/agent-relay-portable/releases/tag/dev) is for testing upcoming changes.
+Get the [v1.7.1 stable release](https://github.com/FriedOnion2/agent-relay-portable/releases/tag/v1.7.1). The [rolling development build](https://github.com/FriedOnion2/agent-relay-portable/releases/tag/dev) is for testing upcoming changes.
 
 Download **`AgentRelay-<version>-universal.zip`** from [GitHub Releases](https://github.com/FriedOnion2/agent-relay-portable/releases), extract it completely and run the launcher for your device. One bundle contains Windows x64, Mac (Apple Silicon / Intel) and Linux x64 runtimes, with Python and `zstandard` built in; you do not need to install Python or Node.js. Do not pick GitHub's automatically generated **Source code** archive; that is the development source.
 
@@ -30,6 +30,8 @@ Download **`AgentRelay-<version>-universal.zip`** from [GitHub Releases](https:/
 1. Finish any running jobs, click **Stop service** and back up your previous folder. Extract the new bundle into a separate, empty directory.
 2. Copy over any `config.json`, `storage/`, `index/`, `devices/`, `imports/` and `logs/` that you want to keep. Use the new launchers, `version.json` and `runtimes/`. Check any custom storage paths.
 3. Launch the new version, confirm your directories and refresh the full-text index. Check that you can open your saved archives before retiring the old folder. Backups and indexes are unencrypted.
+
+Version 1.7.1 can continue an incremental backup chain from 1.7.0. If you switched source folders while an earlier backup was running, that archive may have recorded the wrong source. Verify the folders and make a fresh full backup to use as the new baseline. Keep the older archives for restoring earlier records.
 
 ## Run from source
 
