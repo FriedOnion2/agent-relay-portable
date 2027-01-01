@@ -48,19 +48,26 @@ def codex_binary():
             or shutil.which('codex'))
 
 
+def codex_environment(home):
+    env = {k: v for k, v in os.environ.items() if k.upper() in (
+        'PATH', 'PATHEXT', 'SYSTEMROOT', 'PROGRAMFILES', 'WINDIR', 'COMSPEC', 'PROCESSOR_ARCHITECTURE',
+        'TMP', 'TEMP', 'TMPDIR', 'LANG', 'LC_ALL')}
+    env.update(HOME=home, USERPROFILE=home, CODEX_HOME=home, LOCALAPPDATA=home, APPDATA=home)
+    # A plugin catalog refresh with git ls-remote can hold stdio and cwd after the server exits.
+    env.update(GIT_ALLOW_PROTOCOL='file', GIT_TERMINAL_PROMPT='0')
+    return env
+
+
+def codex_version(home, cwd):
+    return subprocess.check_output([codex_binary(), '--version'], cwd=cwd, env=codex_environment(home),
+                                   encoding='utf-8', timeout=30).strip()
+
+
 class AppServer:
     def __init__(self, home, cwd):
-        env = {k: v for k, v in os.environ.items() if k.upper() in (
-            'PATH', 'PATHEXT', 'SYSTEMROOT', 'PROGRAMFILES', 'WINDIR', 'COMSPEC', 'PROCESSOR_ARCHITECTURE',
-            'TMP', 'TEMP', 'TMPDIR', 'LANG', 'LC_ALL')}
-        env.update(HOME=home, USERPROFILE=home, CODEX_HOME=home, LOCALAPPDATA=home, APPDATA=home)
-        # New app-servers refresh the default plugin catalog with git ls-remote.
-        # A slow remote can inherit stdio and hold cwd after the server exits.
-        # This fixture only needs local files, including when git is installed.
-        env.update(GIT_ALLOW_PROTOCOL='file', GIT_TERMINAL_PROMPT='0')
         self.proc = subprocess.Popen([codex_binary(), 'app-server', '--listen', 'stdio://'], stdin=subprocess.PIPE,
                                      stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, encoding='utf-8', bufsize=1,
-                                     env=env, cwd=cwd,
+                                     env=codex_environment(home), cwd=cwd,
                                      start_new_session=os.name != 'nt')
         self.next_id = 0
         # select() does not work on pipes on Windows, so a reader thread feeds a queue instead.
@@ -160,9 +167,8 @@ def main():
     if not codex_binary():
         print('skip: codex CLI not found on PATH')
         return 77
-    version = subprocess.run([codex_binary(), '--version'], capture_output=True,
-                             text=True, encoding='utf-8', timeout=30).stdout.strip()
     with temporary_directory() as home, temporary_directory() as cwd:
+        version = codex_version(home, cwd)
         CodexAdapter(home=home).write(synthetic(), session_id=SESSION_ID, cwd=cwd)
         server = AppServer(home, cwd)
         try:

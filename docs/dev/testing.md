@@ -89,9 +89,15 @@ python scripts/smoke_all.py --json smoke-results.json
 | `smoke_claude_code.py` | 原生 `claude` 或 `RELAY_CLAUDE_BIN` | 空输入运行 `--resume`，核对写入前的缺失 ID、写入后的识别及文件不变 |
 | `smoke_codebuddy_resume.py` | Node、`RELAY_CODEBUDDY_MODULES` | 临时项目下对同一 ID 执行两次空输入 `--resume`，对照写入前后的错误事件，核对文件不变 |
 
-`*_MODULES` 指向测试安装的 `node_modules` 目录。可分别安装 `@deepseek-ai/dsh`、`@google/gemini-cli-core`、`@anthropic-ai/claude-agent-sdk` 与 `@tencent-ai/codebuddy-code`。不同客户端版本依赖可能不同，建议分目录安装。工作流 [Real client compatibility](../../.github/workflows/real-clients.yml) 在三系统安装 Codex 和 DSH，其余检查按实际可用环境运行。Claude Code 登录续聊、CodeBuddy 账号续聊和两版 WorkBuddy 桌面侧栏另行人工验证。
+`*_MODULES` 指向测试安装的 `node_modules` 目录。本地运行只检查已安装的客户端，缺少的项目标为跳过，不会自动下载。不同客户端的依赖可能冲突，建议分目录安装。
 
-实际每个系统的通过情况以最近一次工作流运行摘要为准。
+[Real client compatibility](../../.github/workflows/real-clients.yml) 在 Windows x64、macOS ARM64 和 Linux x64 上分别运行上表全部八项检查。[准备脚本](../../scripts/smoke_prepare.py)只在测试机的临时目录安装客户端。便携包不包含这些客户端，用户启动、导入和转换时也不会触发安装。
+
+- Codex、DSH 会话及 SQLite 组件、Gemini CLI core、Claude Agent SDK 和 CodeBuddy Code 跟随 npm 默认发布渠道。测试使用 Node.js 24，安装时禁用生命周期脚本。Claude Code 取自同一次安装的 SDK 平台包。
+- Grok Build 1.0.122 和 OpenCode 2.7.0 使用固定版本的官方程序。每个平台都在解包和运行前校验 SHA-256。升级时需同步核对三个平台的下载地址、文件名与摘要。
+- CI 使用 `--require-all`，只运行准备步骤指定的客户端。安装失败会显示为跳过，任何一项自动检查跳过或失败都会让该系统的作业失败。查看运行摘要可核对版本和跳过原因，各系统的 `smoke-*.json` 保留详细结果。两版 WorkBuddy 的桌面侧栏与真实续聊始终单列为人工检查。
+
+这些检查使用临时目录和合成会话。Codex 另有 Windows → Ubuntu → Windows 原生会话往返，使用本地回环服务验证续写及重启后恢复。Claude Code 与 CodeBuddy 的空输入检查只验证客户端能识别迁入的会话。真实账号登录与在线模型续聊需另行验证。
 
 Codex 冒烟测试逐项核对两轮会话的正文、可读思考、工具参数、成功结果和失败结果，不能仅靠轮次与项目数量判通过。
 测试会先关闭客户端输入、等待进程和输出读取线程退出，再清理临时目录；Windows 的短暂文件占用做有限重试，持续失败仍报告错误。
